@@ -98,6 +98,10 @@
             margin-bottom: 15px;
             border: 1px solid var(--border);
         }
+        .panel.archived-panel {
+            opacity: 0.72;
+            border-style: dashed;
+        }
 
         /* Forms & Inputs */
         .flex { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
@@ -128,6 +132,7 @@
         }
         button.btn-danger { background: #d32f2f; }
         button.btn-secondary { background: var(--border); color: var(--text); }
+        button.btn-archive { background: #546e7a; color: white; }
         
         .badge { 
             display: inline-block;
@@ -239,6 +244,9 @@
         .day-col.today {
             background: var(--highlight);
         }
+        .day-col.inactive {
+            cursor: default;
+        }
         
         .day-box {
             width: 100%;
@@ -252,7 +260,14 @@
             transition: all 0.15s ease;
             background: var(--bg);
         }
-        .day-box.today-box:not(.done):not(.bonus-active):not(.perfect-active) {
+        .day-box.inactive-box {
+            border-color: transparent;
+            background: transparent;
+            color: var(--text-muted);
+            opacity: 0.25;
+            font-size: 0.9em;
+        }
+        .day-box.today-box:not(.done):not(.bonus-active):not(.perfect-active):not(.inactive-box) {
             border-color: var(--primary-light); 
         }
         .day-box.done {
@@ -410,7 +425,7 @@
             -webkit-tap-highlight-color: transparent;
             border-radius: 50%;
             transition: transform 0.1s;
-            border: 2px solid transparent; /* Keeps layout stable when border activates */
+            border: 2px solid transparent;
         }
         .report-day-cell:active {
             transform: scale(0.9);
@@ -485,10 +500,9 @@
 
     <!-- TRACK HABITS TAB -->
     <div id="log" class="tab-content active">
-        
         <div class="week-navigator">
             <button onclick="changeTrackWeek(-1)">&lt;</button>
-            <span id="track-week-label">Oct 20 - Oct 26</span>
+            <span id="track-week-label"></span>
             <button onclick="changeTrackWeek(1)">&gt;</button>
         </div>
 
@@ -499,7 +513,7 @@
     <div id="reports" class="tab-content">
         <div class="week-navigator" style="margin-bottom: 20px;">
             <button onclick="changeReportMonth(-1)">&lt;</button>
-            <span id="report-month-label">October 2026</span>
+            <span id="report-month-label"></span>
             <button onclick="changeReportMonth(1)">&gt;</button>
         </div>
             
@@ -528,6 +542,7 @@
         </div>
         
         <div id="habits-list"></div>
+        <div id="archived-habits-list"></div>
 
         <!-- Data Management Section -->
         <div class="panel">
@@ -545,6 +560,7 @@
         // State Management
         let state = { members: [], habits: [], logs: {}, bonuses: {} };
         const STORAGE_KEY = 'family_habit_tracker_data';
+        const LEGACY_START_DATE = '1970-01-01';
         
         // Color Palette for Members
         const accentColors = ['#b388ff', '#ffb74d', '#81c784', '#4fc3f7', '#f48fb1', '#fff59d'];
@@ -554,7 +570,6 @@
         const XP_PER_LEVEL = 500; 
 
         // Date Utilities
-        const today = new Date();
         const getLocalDateStr = (d) => {
             return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
         };
@@ -571,14 +586,50 @@
         let currentReportDate = new Date();
         currentReportDate.setDate(1);
         
-        // Tab Array for Gestures updated to match UI: Log -> Reports -> Setup
+        // Tab Array for Gestures: Log -> Reports -> Setup
         const tabsOrder = ['log', 'reports', 'setup'];
+
+        // Ensure legacy habits/backups have valid start & archive fields
+        function normalizeStateDates() {
+            if (!state.bonuses) state.bonuses = {};
+            state.habits.forEach(h => {
+                if (!h.createdDate) h.createdDate = LEGACY_START_DATE;
+                if (!h.assignedDates) h.assignedDates = {};
+                if (typeof h.archivedDate === 'undefined') h.archivedDate = null;
+                h.assignees.forEach(m => {
+                    if (!h.assignedDates[m]) h.assignedDates[m] = h.createdDate;
+                });
+            });
+        }
+
+        function getHabitStartDateForMember(habit, member) {
+            if (habit.assignedDates && habit.assignedDates[member]) {
+                return habit.assignedDates[member];
+            }
+            return habit.createdDate || LEGACY_START_DATE;
+        }
+
+        // Check if a habit counts for a member on a specific date
+        function isHabitActiveOnDate(habit, member, dateStr) {
+            if (!habit.assignees.includes(member)) return false;
+            const startDate = getHabitStartDateForMember(habit, member);
+            const isAfterStart = dateStr >= startDate;
+            const isBeforeArchive = !habit.archivedDate || dateStr < habit.archivedDate;
+
+            if (isAfterStart && isBeforeArchive) return true;
+            // Honor any tick already logged on that date so past history is never lost
+            return Boolean(state.logs[dateStr]?.[member]?.[habit.id]);
+        }
+
+        function getActiveHabitsForMemberOnDate(member, dateStr) {
+            return state.habits.filter(h => isHabitActiveOnDate(h, member, dateStr));
+        }
 
         function loadData() {
             const data = localStorage.getItem(STORAGE_KEY);
             if (data) {
                 state = JSON.parse(data);
-                if (!state.bonuses) state.bonuses = {}; // Ensure backwards compatibility
+                normalizeStateDates();
             }
         }
 
@@ -612,7 +663,6 @@
             const diffX = touchstartX - touchendX;
             const diffY = touchstartY - touchendY;
             
-            // Only trigger tab switch if horizontal swipe is dominant and crosses threshold
             if (Math.abs(diffX) > SWIPE_THRESHOLD && Math.abs(diffX) > Math.abs(diffY)) {
                 if (diffX > 0) {
                     const nextIndex = (currentIndex + 1) % tabsOrder.length;
@@ -636,7 +686,10 @@
         }
         function removeMember(name) {
             state.members = state.members.filter(m => m !== name);
-            state.habits.forEach(h => h.assignees = h.assignees.filter(m => m !== name));
+            state.habits.forEach(h => {
+                h.assignees = h.assignees.filter(m => m !== name);
+                if (h.assignedDates) delete h.assignedDates[name];
+            });
             saveData();
         }
         function addHabit() {
@@ -646,12 +699,37 @@
             const assignees = Array.from(checkboxes).map(cb => cb.value);
 
             if (name && assignees.length > 0) {
-                state.habits.push({ id: Date.now().toString(), name, assignees });
+                const todayStr = getLocalDateStr(new Date());
+                const assignedDates = {};
+                assignees.forEach(m => { assignedDates[m] = todayStr; });
+
+                state.habits.push({
+                    id: Date.now().toString(),
+                    name,
+                    assignees,
+                    createdDate: todayStr,
+                    assignedDates,
+                    archivedDate: null
+                });
                 input.value = '';
                 checkboxes.forEach(cb => cb.checked = false);
                 saveData();
             } else {
                 alert("Please enter a habit name and select at least one member.");
+            }
+        }
+        function archiveHabit(id) {
+            const habit = state.habits.find(h => h.id === id);
+            if (habit) {
+                habit.archivedDate = getLocalDateStr(new Date());
+                saveData();
+            }
+        }
+        function restoreHabit(id) {
+            const habit = state.habits.find(h => h.id === id);
+            if (habit) {
+                habit.archivedDate = null;
+                saveData();
             }
         }
         function removeHabit(id) {
@@ -662,10 +740,13 @@
         function toggleHabitAssignment(habitId, memberName, isAssigned) {
             const habit = state.habits.find(h => h.id === habitId);
             if (habit) {
+                if (!habit.assignedDates) habit.assignedDates = {};
                 if (isAssigned && !habit.assignees.includes(memberName)) {
                     habit.assignees.push(memberName);
+                    habit.assignedDates[memberName] = getLocalDateStr(new Date());
                 } else if (!isAssigned) {
                     habit.assignees = habit.assignees.filter(m => m !== memberName);
+                    delete habit.assignedDates[memberName];
                 }
                 saveData();
             }
@@ -693,7 +774,7 @@
                     const importedData = JSON.parse(e.target.result);
                     if (importedData.members && importedData.habits && importedData.logs) {
                         state = importedData;
-                        if (!state.bonuses) state.bonuses = {};
+                        normalizeStateDates();
                         saveData();
                         alert("Data imported successfully!");
                     } else {
@@ -722,16 +803,16 @@
             saveData();
         }
 
-        // --- Bonus Award Logic ---
+        // Bonus Award Logic
         function toggleBonus(dateStr, member) {
             if (!state.bonuses) state.bonuses = {};
             if (!state.bonuses[dateStr]) state.bonuses[dateStr] = {};
             
             if (state.bonuses[dateStr][member]) {
-                delete state.bonuses[dateStr][member]; // Toggle off
+                delete state.bonuses[dateStr][member];
                 if (Object.keys(state.bonuses[dateStr]).length === 0) delete state.bonuses[dateStr];
             } else {
-                state.bonuses[dateStr][member] = 50; // Toggle on for 50 flat XP
+                state.bonuses[dateStr][member] = 50;
             }
             saveData();
         }
@@ -788,12 +869,22 @@
                 `<label class="checkbox-label"><input type="checkbox" class="assign-cb" value="${m}" style="transform: scale(1.2); margin-right: 6px;"> ${m}</label>`
             ).join('');
 
+            const activeHabits = state.habits.filter(h => !h.archivedDate);
+            const archivedHabits = state.habits.filter(h => h.archivedDate);
+
             const hList = document.getElementById('habits-list');
-            hList.innerHTML = state.habits.map(h => `
+            hList.innerHTML = activeHabits.map(h => {
+                const addedLabel = (h.createdDate && h.createdDate !== LEGACY_START_DATE)
+                    ? `<span style="font-size:0.75em; color:var(--text-muted); margin-left:6px; font-weight:normal;">(Added ${h.createdDate})</span>`
+                    : '';
+                return `
                 <div class="panel habit-row" style="display:flex; flex-direction:column; margin-bottom:10px;">
-                    <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom: 8px;">
-                        <strong style="font-size:0.95em;">${h.name}</strong>
-                        <button class="btn btn-danger" style="width:auto; padding:4px 10px; font-size:0.8em;" onclick="removeHabit('${h.id}')">Delete</button>
+                    <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; margin-bottom: 8px;">
+                        <strong style="font-size:0.95em;">${h.name}${addedLabel}</strong>
+                        <div style="display:flex; gap:6px; flex-shrink:0;">
+                            <button class="btn btn-archive" style="width:auto; padding:4px 10px; font-size:0.8em;" onclick="archiveHabit('${h.id}')">Archive</button>
+                            <button class="btn btn-danger" style="width:auto; padding:4px 10px; font-size:0.8em;" onclick="removeHabit('${h.id}')">Delete</button>
+                        </div>
                     </div>
                     <div style="display:flex; flex-wrap:wrap; gap:6px;">
                         ${state.members.map(m => `
@@ -803,7 +894,31 @@
                         `).join('')}
                     </div>
                 </div>
-            `).join('');
+            `;
+            }).join('');
+
+            const aList = document.getElementById('archived-habits-list');
+            if (archivedHabits.length > 0) {
+                aList.innerHTML = `
+                    <h3 style="font-size:0.95em; color:var(--text-muted); margin: 18px 0 8px 4px; text-transform: uppercase; letter-spacing: 0.5px;">Archived Habits</h3>
+                    ${archivedHabits.map(h => `
+                        <div class="panel archived-panel" style="display:flex; flex-direction:column; margin-bottom:10px;">
+                            <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; margin-bottom: 6px;">
+                                <strong style="font-size:0.95em;">${h.name} <span style="font-size:0.75em; color:var(--text-muted); font-weight:normal;">(Archived ${h.archivedDate})</span></strong>
+                                <div style="display:flex; gap:6px; flex-shrink:0;">
+                                    <button class="btn btn-secondary" style="width:auto; padding:4px 10px; font-size:0.8em;" onclick="restoreHabit('${h.id}')">Restore</button>
+                                    <button class="btn btn-danger" style="width:auto; padding:4px 10px; font-size:0.8em;" onclick="removeHabit('${h.id}')">Delete</button>
+                                </div>
+                            </div>
+                            <div style="font-size:0.8em; color:var(--text-muted);">
+                                ${h.assignees.map(m => `<span class="badge">${m}</span>`).join('')}
+                            </div>
+                        </div>
+                    `).join('')}
+                `;
+            } else {
+                aList.innerHTML = '';
+            }
         }
 
         function renderLog() {
@@ -815,6 +930,7 @@
                 d.setDate(d.getDate() + i);
                 days.push(d);
             }
+            const weekDateStrs = days.map(d => getLocalDateStr(d));
             
             document.getElementById('track-week-label').innerText = `${formatMonthDay(days[0])} - ${formatMonthDay(days[6])}`;
 
@@ -833,9 +949,13 @@
 
             sortedMembers.forEach((member) => {
                 const memberIndex = state.members.indexOf(member);
-                const memberHabits = state.habits.filter(h => h.assignees.includes(member));
+                // Show a habit in this week only if it is active on at least one day of the week
+                const memberWeekHabits = state.habits.filter(h =>
+                    h.assignees.includes(member) &&
+                    weekDateStrs.some(dateStr => isHabitActiveOnDate(h, member, dateStr))
+                );
                 
-                if (memberHabits.length > 0) {
+                if (memberWeekHabits.length > 0) {
                     habitsFound = true;
                     const cardAccent = accentColors[memberIndex % accentColors.length];
                     
@@ -853,7 +973,7 @@
                     }
 
                     // Render Habits
-                    memberHabits.forEach((h, index) => {
+                    memberWeekHabits.forEach((h) => {
                         html += `
                             <div class="habit-info">
                                 <div class="habit-info-title">${h.name}</div>
@@ -862,16 +982,25 @@
                         
                         days.forEach((day) => {
                             const dateStr = getLocalDateStr(day);
+                            const isActive = isHabitActiveOnDate(h, member, dateStr);
                             const isDone = state.logs[dateStr]?.[member]?.[h.id] || false;
                             const isToday = dateStr === todayStr;
 
-                            html += `
-                                <div class="day-col ${isToday ? 'today' : ''}" onclick="toggleHabitDirect('${dateStr}', '${member}', '${h.id}', ${!isDone})">
-                                    <div class="day-box ${isDone ? 'done' : ''} ${isToday ? 'today-box' : ''}">
-                                        ${!isDone ? `<span style="color: var(--text-muted); font-size: 0.85em; opacity: 0.5;">${day.getDate()}</span>` : ''}
+                            if (!isActive) {
+                                html += `
+                                    <div class="day-col inactive ${isToday ? 'today' : ''}">
+                                        <div class="day-box inactive-box">—</div>
                                     </div>
-                                </div>
-                            `;
+                                `;
+                            } else {
+                                html += `
+                                    <div class="day-col ${isToday ? 'today' : ''}" onclick="toggleHabitDirect('${dateStr}', '${member}', '${h.id}', ${!isDone})">
+                                        <div class="day-box ${isDone ? 'done' : ''} ${isToday ? 'today-box' : ''}">
+                                            ${!isDone ? `<span style="color: var(--text-muted); font-size: 0.85em; opacity: 0.5;">${day.getDate()}</span>` : ''}
+                                        </div>
+                                    </div>
+                                `;
+                            }
                         });
                         html += `<div class="grid-separator"></div>`;
                     });
@@ -898,7 +1027,7 @@
                     
                     html += `<div class="grid-separator"></div>`;
 
-                    // Render Auto Perfect Day Row
+                    // Render Auto Perfect Day Row (uses only habits active on that specific date)
                     html += `
                         <div class="habit-info">
                             <div class="habit-info-title" style="color: #ff9800;">🔥 Perfect Day</div>
@@ -907,14 +1036,15 @@
                     days.forEach((day) => {
                         const dateStr = getLocalDateStr(day);
                         const isToday = dateStr === todayStr;
+                        const activeHabits = getActiveHabitsForMemberOnDate(member, dateStr);
                         
                         let dayCompleted = 0;
-                        memberHabits.forEach(h => {
-                            if (state.logs[dateStr] && state.logs[dateStr][member] && state.logs[dateStr][member][h.id]) {
+                        activeHabits.forEach(h => {
+                            if (state.logs[dateStr]?.[member]?.[h.id]) {
                                 dayCompleted++;
                             }
                         });
-                        const isPerfect = (dayCompleted === memberHabits.length && memberHabits.length > 0);
+                        const isPerfect = (activeHabits.length > 0 && dayCompleted === activeHabits.length);
 
                         html += `
                             <div class="day-col ${isToday ? 'today' : ''}" style="cursor: default;">
@@ -930,13 +1060,13 @@
             });
             
             if (!habitsFound) {
-                 html = "<p style='color: var(--text-muted); font-size:0.9em;'>No habits assigned. Go to Setup.</p>";
+                 html = "<p style='color: var(--text-muted); font-size:0.9em;'>No active habits for this week. Go to Setup.</p>";
             }
             
             container.innerHTML = html;
         }
 
-        // --- NEW LEADERBOARD RENDER LOGIC WITH HOLO FOIL RINGS ---
+        // --- LEADERBOARD RENDER LOGIC (DAY-BY-DAY DATE-AWARE & ARCHIVE-SAFE) ---
         function renderReports() {
             const container = document.getElementById('reports-container');
             const monthNames = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
@@ -967,14 +1097,13 @@
                 <div class="report-day-name">Sun</div>
             `;
 
-            // Step 1: Calculate Fair XP for everyone first and store in an array
             let memberStats = [];
 
             state.members.forEach((member, memberIndex) => {
                 const memberHabits = state.habits.filter(h => h.assignees.includes(member));
                 if (memberHabits.length === 0) return;
 
-                let totalCompleted = 0;
+                let totalBaseXP = 0;
                 let totalBonusXP = 0;
                 let gridHtml = '';
                 
@@ -984,32 +1113,32 @@
 
                 for (let i = 1; i <= daysInMonth; i++) {
                     const dateStr = `${monthPrefix}-${i.toString().padStart(2, '0')}`;
+                    const activeHabits = getActiveHabitsForMemberOnDate(member, dateStr);
+                    const dayExpected = activeHabits.length;
                     let dayCompleted = 0;
-                    let dayExpected = memberHabits.length;
 
-                    // Standard Habits
                     if (state.logs[dateStr] && state.logs[dateStr][member]) {
-                        memberHabits.forEach(h => {
+                        activeHabits.forEach(h => {
                             if (state.logs[dateStr][member][h.id]) {
                                 dayCompleted++;
-                                totalCompleted++;
                             }
                         });
                     }
-                    
+
+                    // Divide 100 daily XP strictly among habits active on this specific date
+                    const dayScore = dayExpected === 0 ? 0 : (dayCompleted / dayExpected);
+                    totalBaseXP += dayScore * MAX_DAILY_XP;
+
                     const isPerfect = (dayExpected > 0 && dayCompleted === dayExpected);
                     const hasBonus = (state.bonuses && state.bonuses[dateStr] && state.bonuses[dateStr][member]);
 
-                    // Auto Perfect Day Bonus
                     if (isPerfect) {
                         totalBonusXP += 50; 
                     }
-                    // Manual Extra Bonus
                     if (hasBonus) {
                         totalBonusXP += state.bonuses[dateStr][member];
                     }
                     
-                    // Determine Foil Ring Class
                     let ringClass = '';
                     if (isPerfect && hasBonus) {
                         ringClass = 'cell-ultimate';
@@ -1019,10 +1148,8 @@
                         ringClass = 'cell-perfect';
                     }
 
-                    const dayScore = dayExpected === 0 ? 0 : (dayCompleted / dayExpected);
                     const circleSize = dayScore > 0 ? (dayScore * 85) + 10 : 0; 
                     const textColor = dayScore > 0.6 ? '#121212' : 'var(--text)'; 
-                    
                     const cardAccent = accentColors[memberIndex % accentColors.length];
 
                     gridHtml += `
@@ -1033,10 +1160,7 @@
                     `;
                 }
                 
-                // FAIR SCORING: Normalize XP (max 100/day) + Add Bonuses
-                const baseXP = memberHabits.length > 0 ? Math.round((totalCompleted / memberHabits.length) * MAX_DAILY_XP) : 0;
-                const totalXP = baseXP + totalBonusXP;
-                
+                const totalXP = Math.round(totalBaseXP) + totalBonusXP;
                 const currentLevel = Math.floor(totalXP / XP_PER_LEVEL) + 1;
                 const progressToNextLevel = ((totalXP % XP_PER_LEVEL) / XP_PER_LEVEL) * 100;
 
@@ -1050,10 +1174,8 @@
                 });
             });
 
-            // Step 2: Sort the array by XP (Highest to Lowest)
             memberStats.sort((a, b) => b.xp - a.xp);
 
-            // Step 3: Render the summary medal tally
             let html = `
                 <div class="medal-tally-container">
                     <div class="medal-tally-header">🏆 Monthly Leaderboard</div>
@@ -1081,8 +1203,7 @@
             });
             html += `</div></div>`; 
 
-            // Step 4: Render the individual detailed calendar cards
-            memberStats.forEach((stat, rankIndex) => {
+            memberStats.forEach((stat) => {
                 const cardAccent = accentColors[stat.originalIndex % accentColors.length];
                 
                 html += `
