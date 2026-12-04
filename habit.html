@@ -23,7 +23,7 @@
         body {
             font-family: system-ui, -apple-system, sans-serif;
             margin: 0;
-            padding: 10px;
+            padding: 10px 10px 85px 10px;
             background: var(--bg);
             color: var(--text);
             max-width: 800px;
@@ -36,7 +36,7 @@
         /* Top Header Layout */
         .top-header {
             display: flex;
-            justify-content: space-between;
+            justify-content: center;
             align-items: center;
             margin-bottom: 15px;
             position: relative;
@@ -53,33 +53,56 @@
         }
         .brand-header span { color: var(--text); }
 
-        /* Navigation (Icons) */
-        nav { 
-            display: flex; 
-            gap: 8px; 
+        /* Fixed Bottom Navigation Bar */
+        .bottom-nav {
+            position: fixed;
+            bottom: 0;
+            left: 0;
+            right: 0;
+            background: rgba(24, 24, 24, 0.96);
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+            border-top: 1px solid var(--border);
+            z-index: 1000;
+            padding: 6px 10px calc(6px + env(safe-area-inset-bottom, 0px)) 10px;
         }
-        nav button {
+        .bottom-nav-inner {
+            max-width: 800px;
+            margin: 0 auto;
             display: flex;
+            justify-content: space-around;
+            gap: 8px;
+        }
+        .bottom-nav button {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
             align-items: center;
             justify-content: center;
-            width: 42px;
-            height: 42px;
-            border: 1px solid var(--border);
-            background: var(--card-bg);
+            gap: 3px;
+            padding: 6px 4px;
+            border: 1px solid transparent;
+            background: transparent;
             color: var(--text-muted);
-            border-radius: 8px;
+            border-radius: 10px;
             cursor: pointer;
             transition: all 0.2s;
+            -webkit-tap-highlight-color: transparent;
         }
-        nav button svg {
+        .bottom-nav button svg {
             width: 22px;
             height: 22px;
             fill: currentColor;
         }
-        nav button.active { 
-            background: var(--primary); 
-            color: white; 
-            border-color: var(--primary);
+        .bottom-nav button span {
+            font-size: 0.68em;
+            font-weight: 600;
+            letter-spacing: 0.2px;
+        }
+        .bottom-nav button.active { 
+            background: rgba(46, 125, 50, 0.18);
+            color: var(--primary-light); 
+            border-color: rgba(76, 175, 80, 0.35);
         }
 
         /* Containers */
@@ -776,7 +799,7 @@
         }
 
         @media (min-width: 600px) {
-            body { padding: 20px; }
+            body { padding: 20px 20px 90px 20px; }
             .flex { flex-direction: row; align-items: center; }
             input[type="text"], input[type="number"], input[type="month"], input[type="date"] { flex: 1; }
             button.btn { width: auto; }
@@ -790,21 +813,6 @@
 
     <header class="top-header">
         <h2 class="brand-header">🏡 Hab<span>IT</span></h2>
-        
-        <nav>
-            <button onclick="switchTab('log')" id="nav-log" class="active" title="Track" aria-label="Track">
-                <svg viewBox="0 0 24 24"><path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-9 14l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/></svg>
-            </button>
-            <button onclick="switchTab('reports')" id="nav-reports" title="Leaderboard" aria-label="Leaderboard">
-                <svg viewBox="0 0 24 24"><path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zM9 17H7v-7h2v7zm4 0h-2V7h2v10zm4 0h-2v-4h2v4z"/></svg>
-            </button>
-            <button onclick="switchTab('rewards')" id="nav-rewards" title="Treats" aria-label="Treats">
-                <svg viewBox="0 0 24 24"><path d="M20 6h-2.18c.11-.31.18-.65.18-1 0-1.66-1.34-3-3-3-1.05 0-1.96.54-2.5 1.35l-.5.67-.5-.68C10.96 2.54 10.05 2 9 2 7.34 2 6 3.34 6 5c0 .35.07.69.18 1H4c-1.11 0-1.99.89-1.99 2L2 19c0 1.11.89 2 2 2h16c1.11 0 2-.89 2-2V8c0-1.11-.89-2-2-2zm-5-2c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zM9 4c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zm11 15H4v-2h16v2zm0-5H4V8h5.08L7 10.83 8.62 12 11 8.76l1-1.36 1 1.36L15.38 12 17 10.83 14.92 8H20v6z"/></svg>
-            </button>
-            <button onclick="switchTab('setup')" id="nav-setup" title="Setup" aria-label="Setup">
-                <svg viewBox="0 0 24 24"><path d="M19.14,12.94c0.04-0.3,0.06-0.61,0.06-0.94c0-0.32-0.02-0.64-0.06-0.94l2.03-1.58c0.18-0.14,0.23-0.41,0.12-0.61 l-1.92-3.32c-0.12-0.22-0.37-0.29-0.59-0.22l-2.39,0.96c-0.5-0.38-1.03-0.7-1.62-0.94L14.4,2.81c-0.04-0.24-0.24-0.41-0.48-0.41 h-3.84c-0.24,0-0.43,0.17-0.47,0.41L9.25,5.35C8.66,5.59,8.12,5.92,7.63,6.29L5.24,5.33c-0.22-0.08-0.47,0-0.59,0.22L2.73,8.87 C2.62,9.08,2.66,9.34,2.86,9.48l2.03,1.58C4.84,11.36,4.8,11.69,4.8,12s0.02,0.64,0.06,0.94l-2.03,1.58 c-0.18,0.14-0.23,0.41-0.12,0.61l1.92,3.32c0.12,0.22,0.37,0.29,0.59,0.22l2.39-0.96c0.5,0.38,1.03,0.7,1.62,0.94l0.36,2.54 c0.05,0.24,0.24,0.41,0.48,0.41h3.84c0.24,0,0.43-0.17,0.47-0.41l0.36-2.54c0.59-0.24,1.13-0.56,1.62-0.94l2.39,0.96 c0.22,0.08,0.47,0,0.59-0.22l1.92-3.32c0.12-0.22,0.07-0.49-0.12-0.61L19.14,12.94z M12,15.6c-1.98,0-3.6-1.62-3.6-3.6 s1.62-3.6,3.6-3.6s3.6,1.62,3.6,3.6S13.98,15.6,12,15.6z"/></svg>
-            </button>
-        </nav>
     </header>
 
     <!-- TRACK HABITS TAB -->
@@ -838,20 +846,9 @@
         </div>
 
         <div id="rewards-redeem-container"></div>
-
-        <div class="panel">
-            <h3 style="font-size:1.05em;">Configure Treats</h3>
-            <div class="flex">
-                <input type="text" id="new-treat-name" placeholder="Treat name (e.g., Book, Bun, Football Cards)">
-                <input type="number" id="new-treat-cost" placeholder="XP Cost (e.g., 500)" min="1">
-                <input type="number" id="new-treat-max" placeholder="Max / month (e.g., 2)" min="1">
-            </div>
-            <button class="btn" onclick="addTreat()">Add Treat</button>
-            <div id="treats-config-list" style="margin-top: 12px;"></div>
-        </div>
     </div>
     
-    <!-- SETUP TAB -->
+    <!-- SETUP / SETTINGS TAB -->
     <div id="setup" class="tab-content">
         <div class="panel">
             <h3 style="font-size:1.1em;">Family Members</h3>
@@ -876,6 +873,18 @@
         <div id="habits-list"></div>
         <div id="archived-habits-list"></div>
 
+        <!-- Configure Treats (Moved to Setup) -->
+        <div class="panel">
+            <h3 style="font-size:1.1em;">Configure Treats</h3>
+            <div class="flex">
+                <input type="text" id="new-treat-name" placeholder="Treat name (e.g., Book, Bun, Football Cards)">
+                <input type="number" id="new-treat-cost" placeholder="XP Cost (e.g., 500)" min="1">
+                <input type="number" id="new-treat-max" placeholder="Max / month (e.g., 2)" min="1">
+            </div>
+            <button class="btn" onclick="addTreat()">Add Treat</button>
+            <div id="treats-config-list" style="margin-top: 12px;"></div>
+        </div>
+
         <!-- Data Management Section -->
         <div class="panel">
             <h3 style="font-size:1.1em;">Data Management</h3>
@@ -887,6 +896,28 @@
             </div>
         </div>
     </div>
+
+    <!-- FIXED BOTTOM NAVIGATION -->
+    <nav class="bottom-nav" aria-label="Main navigation">
+        <div class="bottom-nav-inner">
+            <button onclick="switchTab('log')" id="nav-log" class="active" title="Track" aria-label="Track">
+                <svg viewBox="0 0 24 24"><path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-9 14l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/></svg>
+                <span>Track</span>
+            </button>
+            <button onclick="switchTab('reports')" id="nav-reports" title="Leaderboard" aria-label="Leaderboard">
+                <svg viewBox="0 0 24 24"><path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zM9 17H7v-7h2v7zm4 0h-2V7h2v10zm4 0h-2v-4h2v4z"/></svg>
+                <span>Calendar</span>
+            </button>
+            <button onclick="switchTab('rewards')" id="nav-rewards" title="Treats" aria-label="Treats">
+                <svg viewBox="0 0 24 24"><path d="M20 6h-2.18c.11-.31.18-.65.18-1 0-1.66-1.34-3-3-3-1.05 0-1.96.54-2.5 1.35l-.5.67-.5-.68C10.96 2.54 10.05 2 9 2 7.34 2 6 3.34 6 5c0 .35.07.69.18 1H4c-1.11 0-1.99.89-1.99 2L2 19c0 1.11.89 2 2 2h16c1.11 0 2-.89 2-2V8c0-1.11-.89-2-2-2zm-5-2c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zM9 4c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zm11 15H4v-2h16v2zm0-5H4V8h5.08L7 10.83 8.62 12 11 8.76l1-1.36 1 1.36L15.38 12 17 10.83 14.92 8H20v6z"/></svg>
+                <span>Treats</span>
+            </button>
+            <button onclick="switchTab('setup')" id="nav-setup" title="Setup" aria-label="Setup">
+                <svg viewBox="0 0 24 24"><path d="M19.14,12.94c0.04-0.3,0.06-0.61,0.06-0.94c0-0.32-0.02-0.64-0.06-0.94l2.03-1.58c0.18-0.14,0.23-0.41,0.12-0.61 l-1.92-3.32c-0.12-0.22-0.37-0.29-0.59-0.22l-2.39,0.96c-0.5-0.38-1.03-0.7-1.62-0.94L14.4,2.81c-0.04-0.24-0.24-0.41-0.48-0.41 h-3.84c-0.24,0-0.43,0.17-0.47,0.41L9.25,5.35C8.66,5.59,8.12,5.92,7.63,6.29L5.24,5.33c-0.22-0.08-0.47,0-0.59,0.22L2.73,8.87 C2.62,9.08,2.66,9.34,2.86,9.48l2.03,1.58C4.84,11.36,4.8,11.69,4.8,12s0.02,0.64,0.06,0.94l-2.03,1.58 c-0.18,0.14-0.23,0.41-0.12,0.61l1.92,3.32c0.12,0.22,0.37,0.29,0.59,0.22l2.39-0.96c0.5,0.38,1.03,0.7,1.62,0.94l0.36,2.54 c0.05,0.24,0.24,0.41,0.48,0.41h3.84c0.24,0,0.43-0.17,0.47-0.41l0.36-2.54c0.59-0.24,1.13-0.56,1.62-0.94l2.39,0.96 c0.22,0.08,0.47,0,0.59-0.22l1.92-3.32c0.12-0.22,0.07-0.49-0.12-0.61L19.14,12.94z M12,15.6c-1.98,0-3.6-1.62-3.6-3.6 s1.62-3.6,3.6-3.6s3.6,1.62,3.6,3.6S13.98,15.6,12,15.6z"/></svg>
+                <span>Settings</span>
+            </button>
+        </div>
+    </nav>
 
     <script>
         // State Management
@@ -918,9 +949,6 @@
         let currentReportDate = new Date();
         currentReportDate.setDate(1);
         let selectedRewardMember = null;
-        
-        // Tab Array for Gestures: Log -> Reports -> Rewards -> Setup
-        const tabsOrder = ['log', 'reports', 'rewards', 'setup'];
 
         // Ensure legacy habits/backups have valid fields
         function normalizeStateDates() {
@@ -1008,7 +1036,7 @@
             renderAll();
         }
 
-        // --- Swipe Gesture Logic ---
+        // --- In-Page Swipe Gesture Logic ---
         let touchstartX = 0;
         let touchstartY = 0;
         let touchendX = 0;
@@ -1027,21 +1055,33 @@
         }, {passive: true});
 
         function handleSwipe() {
-            const currentTab = document.querySelector('.tab-content.active').id;
-            const currentIndex = tabsOrder.indexOf(currentTab);
+            const activeTab = document.querySelector('.tab-content.active');
+            if (!activeTab) return;
+            const currentTab = activeTab.id;
             
             const diffX = touchstartX - touchendX;
             const diffY = touchstartY - touchendY;
             
             if (Math.abs(diffX) > SWIPE_THRESHOLD && Math.abs(diffX) > Math.abs(diffY)) {
-                if (diffX > 0) {
-                    const nextIndex = (currentIndex + 1) % tabsOrder.length;
-                    switchTab(tabsOrder[nextIndex]);
-                } else {
-                    const prevIndex = (currentIndex - 1 + tabsOrder.length) % tabsOrder.length;
-                    switchTab(tabsOrder[prevIndex]);
+                const direction = diffX > 0 ? 1 : -1; // Swipe left = +1 (next), Swipe right = -1 (prev)
+
+                if (currentTab === 'log') {
+                    changeTrackWeek(direction);
+                } else if (currentTab === 'reports') {
+                    changeReportMonth(direction);
+                } else if (currentTab === 'rewards') {
+                    cycleRewardMember(direction);
                 }
             }
+        }
+
+        function cycleRewardMember(offset) {
+            if (state.members.length <= 1) return;
+            const currentIndex = state.members.indexOf(selectedRewardMember);
+            const startIndex = currentIndex === -1 ? 0 : currentIndex;
+            const nextIndex = (startIndex + offset + state.members.length) % state.members.length;
+            selectedRewardMember = state.members[nextIndex];
+            renderRewards();
         }
 
         // Setup Functions
@@ -1176,6 +1216,7 @@
                 treat[field] = parsed;
                 saveData();
             } else {
+                renderSetup();
                 renderRewards();
             }
         }
@@ -1331,7 +1372,7 @@
         // Render UI
         function switchTab(tabId) {
             document.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
-            document.querySelectorAll('nav button').forEach(b => b.classList.remove('active'));
+            document.querySelectorAll('.bottom-nav button').forEach(b => b.classList.remove('active'));
             document.getElementById(tabId).classList.add('active');
             if(document.getElementById('nav-' + tabId)) {
                 document.getElementById('nav-' + tabId).classList.add('active');
@@ -1415,6 +1456,29 @@
             } else {
                 aList.innerHTML = '';
             }
+
+            // Render Configured Treats Management List (in Setup)
+            const configList = document.getElementById('treats-config-list');
+            if (state.treats.length === 0) {
+                configList.innerHTML = `<p style="font-size:0.85em; color:var(--text-muted); margin:0;">No treats configured yet. Add one above.</p>`;
+            } else {
+                configList.innerHTML = state.treats.map(t => `
+                    <div class="treat-row">
+                        <div style="flex:1;">
+                            <strong>${t.name}</strong>
+                            <div class="treat-edit-controls">
+                                <label>⭐ XP:
+                                    <input type="number" class="treat-inline-input" min="1" value="${t.cost}" onchange="updateTreat('${t.id}', 'cost', this.value)">
+                                </label>
+                                <label>Max/mo:
+                                    <input type="number" class="treat-inline-input" min="1" value="${t.maxPerMonth}" onchange="updateTreat('${t.id}', 'maxPerMonth', this.value)">
+                                </label>
+                            </div>
+                        </div>
+                        <button class="btn btn-danger" style="width:auto; padding:5px 10px; font-size:0.8em; flex-shrink:0;" onclick="removeTreat('${t.id}')">Delete</button>
+                    </div>
+                `).join('');
+            }
         }
 
         function renderLog() {
@@ -1431,7 +1495,7 @@
             document.getElementById('track-week-label').innerText = `${formatMonthDay(days[0])} - ${formatMonthDay(days[6])}`;
 
             if (state.members.length === 0) {
-                container.innerHTML = "<p>Please add members and habits in the Setup tab.</p>";
+                container.innerHTML = "<p>Please add members and habits in Settings.</p>";
                 return;
             }
 
@@ -1552,7 +1616,7 @@
             });
             
             if (!habitsFound) {
-                 html = "<p style='color: var(--text-muted); font-size:0.9em;'>No active habits for this week. Go to Setup.</p>";
+                 html = "<p style='color: var(--text-muted); font-size:0.9em;'>No active habits for this week. Go to Settings.</p>";
             }
             
             container.innerHTML = html;
@@ -1570,7 +1634,7 @@
             document.getElementById('report-month-label').innerText = `${monthNames[monthIndex]} ${year}`;
 
             if (state.members.length === 0) {
-                container.innerHTML = "<p>Please add members and habits in the Setup tab.</p>";
+                container.innerHTML = "<p>Please add members and habits in Settings.</p>";
                 return;
             }
 
@@ -1709,7 +1773,7 @@
             });
             
             if (memberStats.length === 0) {
-                 html = "<p style='color: var(--text-muted);'>No habits assigned. Go to Setup.</p>";
+                 html = "<p style='color: var(--text-muted);'>No habits assigned. Go to Settings.</p>";
             }
 
             container.innerHTML = html;
@@ -1724,32 +1788,9 @@
             document.getElementById('rewards-month-label').innerText = `${monthNames[monthIndex]} ${year}`;
 
             const redeemContainer = document.getElementById('rewards-redeem-container');
-            const configList = document.getElementById('treats-config-list');
-
-            // Render Configured Treats Management List with Inline XP & Limit Editing
-            if (state.treats.length === 0) {
-                configList.innerHTML = `<p style="font-size:0.85em; color:var(--text-muted); margin:0;">No treats configured yet. Add one above.</p>`;
-            } else {
-                configList.innerHTML = state.treats.map(t => `
-                    <div class="treat-row">
-                        <div style="flex:1;">
-                            <strong>${t.name}</strong>
-                            <div class="treat-edit-controls">
-                                <label>⭐ XP:
-                                    <input type="number" class="treat-inline-input" min="1" value="${t.cost}" onchange="updateTreat('${t.id}', 'cost', this.value)">
-                                </label>
-                                <label>Max/mo:
-                                    <input type="number" class="treat-inline-input" min="1" value="${t.maxPerMonth}" onchange="updateTreat('${t.id}', 'maxPerMonth', this.value)">
-                                </label>
-                            </div>
-                        </div>
-                        <button class="btn btn-danger" style="width:auto; padding:5px 10px; font-size:0.8em; flex-shrink:0;" onclick="removeTreat('${t.id}')">Delete</button>
-                    </div>
-                `).join('');
-            }
 
             if (state.members.length === 0) {
-                redeemContainer.innerHTML = `<div class="panel"><p style="margin:0; color:var(--text-muted);">Please add family members in the Setup tab first.</p></div>`;
+                redeemContainer.innerHTML = `<div class="panel"><p style="margin:0; color:var(--text-muted);">Please add family members in Settings first.</p></div>`;
                 return;
             }
 
@@ -1813,7 +1854,7 @@
             `;
 
             if (state.treats.length === 0) {
-                html += `<div class="panel"><p style="font-size:0.88em; color:var(--text-muted); text-align:center; margin:0;">Add treats in Configure Treats below to populate the catalog.</p></div>`;
+                html += `<div class="panel"><p style="font-size:0.88em; color:var(--text-muted); text-align:center; margin:0;">No treats configured yet. Go to Settings to add treats.</p></div>`;
             } else {
                 html += `<div class="catalog-grid">`;
                 state.treats.forEach(t => {
