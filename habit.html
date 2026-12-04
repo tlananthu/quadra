@@ -492,7 +492,7 @@
             transition: width 0.3s, height 0.3s;
         }
 
-        /* REWARDS / TREATS TAB */
+        /* REWARDS / CREDIT CARD REDEMPTION INTERFACE */
         .member-pills {
             display: flex;
             flex-wrap: wrap;
@@ -510,29 +510,242 @@
             cursor: pointer;
             transition: all 0.15s;
         }
-        .balance-grid {
-            display: grid;
-            grid-template-columns: repeat(3, 1fr);
-            gap: 8px;
-            text-align: center;
+
+        /* Credit Card Hero */
+        .cc-card {
+            position: relative;
+            border-radius: 16px;
+            padding: 20px;
+            margin-bottom: 18px;
+            background: linear-gradient(135deg, #23252a 0%, #16181c 60%, #101114 100%);
+            border: 1px solid var(--border);
+            overflow: hidden;
+            box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45);
         }
-        .balance-stat {
+        .cc-card::before {
+            content: '';
+            position: absolute;
+            top: -50px;
+            right: -50px;
+            width: 170px;
+            height: 170px;
+            border-radius: 50%;
+            background: var(--cc-accent, #4caf50);
+            opacity: 0.14;
+            filter: blur(18px);
+            pointer-events: none;
+        }
+        .cc-top-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 18px;
+        }
+        .cc-brand {
+            font-size: 0.75em;
+            font-weight: 700;
+            letter-spacing: 2px;
+            text-transform: uppercase;
+            color: var(--text-muted);
+        }
+        .cc-tier {
+            font-size: 0.72em;
+            font-weight: bold;
+            padding: 3px 9px;
+            border-radius: 12px;
+            border: 1px solid var(--cc-accent, #4caf50);
+            color: var(--cc-accent, #4caf50);
+            text-transform: uppercase;
+            letter-spacing: 0.8px;
+        }
+        .cc-mid-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-end;
+            margin-bottom: 16px;
+        }
+        .cc-chip {
+            width: 38px;
+            height: 28px;
+            border-radius: 6px;
+            background: linear-gradient(135deg, #e0c278 0%, #b38f3d 55%, #f0d791 100%);
+            border: 1px solid rgba(255, 255, 255, 0.25);
+            position: relative;
+        }
+        .cc-chip::after {
+            content: '';
+            position: absolute;
+            inset: 5px;
+            border: 1px solid rgba(0, 0, 0, 0.35);
+            border-radius: 3px;
+        }
+        .cc-balance-block {
+            text-align: right;
+        }
+        .cc-balance-label {
+            font-size: 0.72em;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            color: var(--text-muted);
+        }
+        .cc-balance-value {
+            font-size: 2em;
+            font-weight: 800;
+            line-height: 1.1;
+            letter-spacing: -0.5px;
+            color: #fff;
+        }
+        .cc-balance-value span {
+            font-size: 0.45em;
+            font-weight: 700;
+            color: var(--cc-accent, #4caf50);
+            margin-left: 3px;
+        }
+        .cc-util-bar {
+            width: 100%;
+            height: 5px;
+            background: rgba(255, 255, 255, 0.08);
+            border-radius: 3px;
+            overflow: hidden;
+            margin-bottom: 12px;
+        }
+        .cc-util-fill {
+            height: 100%;
+            background: var(--cc-accent, #4caf50);
+            border-radius: 3px;
+            transition: width 0.35s ease;
+        }
+        .cc-footer-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-size: 0.8em;
+            color: var(--text-muted);
+        }
+        .cc-holder {
+            font-weight: 700;
+            letter-spacing: 1.5px;
+            text-transform: uppercase;
+            color: var(--text);
+        }
+
+        /* Rewards Catalog Grid */
+        .catalog-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin: 4px 2px 10px 2px;
+        }
+        .catalog-title {
+            font-size: 0.85em;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            color: var(--text-muted);
+        }
+        .catalog-grid {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 10px;
+            margin-bottom: 18px;
+        }
+        .voucher-card {
+            background: var(--card-bg);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 13px;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            gap: 10px;
+            transition: border-color 0.2s, transform 0.1s;
+        }
+        .voucher-card.eligible {
+            border-color: rgba(255, 255, 255, 0.18);
+        }
+        .voucher-top {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            gap: 6px;
+        }
+        .voucher-name {
+            font-weight: 700;
+            font-size: 0.98em;
+            line-height: 1.25;
+            word-break: break-word;
+        }
+        .voucher-quota {
+            font-size: 0.7em;
+            font-weight: 600;
+            padding: 2px 7px;
+            border-radius: 10px;
             background: var(--bg);
-            padding: 10px 6px;
-            border-radius: 8px;
+            color: var(--text-muted);
+            white-space: nowrap;
             border: 1px solid var(--border);
         }
-        .balance-stat-label {
-            font-size: 0.72em;
-            color: var(--text-muted);
-            text-transform: uppercase;
-            letter-spacing: 0.5px;
+        .voucher-quota.exhausted {
+            color: #ef5350;
+            border-color: rgba(239, 83, 80, 0.4);
         }
-        .balance-stat-val {
+        .voucher-cost {
             font-size: 1.15em;
-            font-weight: bold;
+            font-weight: 800;
+            color: #ffd700;
+        }
+        .voucher-cost span {
+            font-size: 0.65em;
+            font-weight: 600;
+            color: var(--text-muted);
+        }
+        .voucher-progress {
+            width: 100%;
+            height: 4px;
+            background: var(--bg);
+            border-radius: 2px;
+            overflow: hidden;
             margin-top: 4px;
         }
+        .voucher-progress-fill {
+            height: 100%;
+            border-radius: 2px;
+            transition: width 0.3s ease;
+        }
+        .voucher-btn {
+            width: 100%;
+            padding: 8px 10px;
+            font-size: 0.82em;
+            border-radius: 8px;
+        }
+
+        /* Statement History */
+        .statement-panel {
+            background: var(--card-bg);
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
+            padding: 14px;
+            margin-bottom: 18px;
+        }
+        .statement-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 9px 0;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+            font-size: 0.88em;
+        }
+        .statement-row:last-child {
+            border-bottom: none;
+            padding-bottom: 0;
+        }
+        .statement-date {
+            font-size: 0.78em;
+            color: var(--text-muted);
+            margin-top: 2px;
+        }
+
+        /* Configure Treats List */
         .treat-row {
             display: flex;
             justify-content: space-between;
@@ -543,11 +756,6 @@
             border-radius: 8px;
             border: 1px solid var(--border);
             margin-bottom: 8px;
-        }
-        .treat-meta {
-            font-size: 0.82em;
-            color: var(--text-muted);
-            margin-top: 3px;
         }
         .treat-edit-controls {
             display: flex;
@@ -566,23 +774,15 @@
             border-radius: 6px !important;
             background: var(--card-bg) !important;
         }
-        .history-row {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            padding: 8px 10px;
-            background: var(--bg);
-            border-radius: 8px;
-            margin-bottom: 6px;
-            font-size: 0.88em;
-        }
 
         @media (min-width: 600px) {
             body { padding: 20px; }
             .flex { flex-direction: row; align-items: center; }
             input[type="text"], input[type="number"], input[type="month"], input[type="date"] { flex: 1; }
             button.btn { width: auto; }
+            .voucher-btn { width: 100% !important; }
             .day-box { max-width: 38px; }
+            .catalog-grid { grid-template-columns: repeat(3, 1fr); }
         }
     </style>
 </head>
@@ -629,7 +829,7 @@
         <div id="reports-container"></div>
     </div>
 
-    <!-- REWARDS / TREATS TAB -->
+    <!-- REWARDS / TREATS TAB (Credit Card Style) -->
     <div id="rewards" class="tab-content">
         <div class="week-navigator" style="margin-bottom: 15px;">
             <button onclick="changeReportMonth(-1)">&lt;</button>
@@ -640,7 +840,7 @@
         <div id="rewards-redeem-container"></div>
 
         <div class="panel">
-            <h3 style="font-size:1.1em;">Configure Treats</h3>
+            <h3 style="font-size:1.05em;">Configure Treats</h3>
             <div class="flex">
                 <input type="text" id="new-treat-name" placeholder="Treat name (e.g., Book, Bun, Football Cards)">
                 <input type="number" id="new-treat-cost" placeholder="XP Cost (e.g., 500)" min="1">
@@ -1563,7 +1763,9 @@
             const earnedXP = calculateMemberMonthEarnedXP(selectedRewardMember, year, monthIndex);
             const memberRedemptions = state.redemptions[monthKey]?.[selectedRewardMember] || [];
             const spentXP = memberRedemptions.reduce((sum, r) => sum + r.cost, 0);
-            const availableXP = earnedXP - spentXP;
+            const availableXP = Math.max(0, earnedXP - spentXP);
+            const level = Math.floor(earnedXP / XP_PER_LEVEL) + 1;
+            const availPct = earnedXP > 0 ? Math.min(100, Math.round((availableXP / earnedXP) * 100)) : 0;
 
             // Member Selector Pills
             let html = `<div class="member-pills">`;
@@ -1578,68 +1780,91 @@
             });
             html += `</div>`;
 
-            // Balance Card
+            // Credit Card Hero
             html += `
-                <div class="panel" style="border-color:${cardAccent};">
-                    <div style="text-align:center; font-weight:bold; color:${cardAccent}; text-transform:uppercase; letter-spacing:1px; margin-bottom:12px;">
-                        🎁 ${selectedRewardMember}'s Treats
+                <div class="cc-card" style="--cc-accent: ${cardAccent}; border-color: ${cardAccent};">
+                    <div class="cc-top-row">
+                        <div class="cc-brand">HABIT REWARDS</div>
+                        <div class="cc-tier">LEVEL ${level}</div>
                     </div>
-                    <div class="balance-grid" style="margin-bottom:16px;">
-                        <div class="balance-stat">
-                            <div class="balance-stat-label">Earned</div>
-                            <div class="balance-stat-val">⭐ ${earnedXP}</div>
-                        </div>
-                        <div class="balance-stat">
-                            <div class="balance-stat-label">Spent</div>
-                            <div class="balance-stat-val" style="color:#ffb74d;">${spentXP}</div>
-                        </div>
-                        <div class="balance-stat">
-                            <div class="balance-stat-label">Available</div>
-                            <div class="balance-stat-val" style="color:${cardAccent};">${availableXP}</div>
+                    <div class="cc-mid-row">
+                        <div class="cc-chip"></div>
+                        <div class="cc-balance-block">
+                            <div class="cc-balance-label">Available Points</div>
+                            <div class="cc-balance-value">${availableXP.toLocaleString()}<span>XP</span></div>
                         </div>
                     </div>
+                    <div class="cc-util-bar">
+                        <div class="cc-util-fill" style="width: ${availPct}%;"></div>
+                    </div>
+                    <div class="cc-footer-row">
+                        <div class="cc-holder">${selectedRewardMember}</div>
+                        <div>Earned: <strong style="color:var(--text);">${earnedXP}</strong> &bull; Used: <strong style="color:#ffb74d;">${spentXP}</strong></div>
+                    </div>
+                </div>
             `;
 
-            // Redeemable Treats List
+            // Rewards Catalog Grid
+            html += `
+                <div class="catalog-header">
+                    <span class="catalog-title">Rewards Catalog</span>
+                    <span style="font-size:0.75em; color:var(--text-muted);">${state.treats.length} ${state.treats.length === 1 ? 'item' : 'items'}</span>
+                </div>
+            `;
+
             if (state.treats.length === 0) {
-                html += `<p style="font-size:0.88em; color:var(--text-muted); text-align:center; margin:6px 0 0;">Configure treats below to start redeeming XP.</p>`;
+                html += `<div class="panel"><p style="font-size:0.88em; color:var(--text-muted); text-align:center; margin:0;">Add treats in Configure Treats below to populate the catalog.</p></div>`;
             } else {
+                html += `<div class="catalog-grid">`;
                 state.treats.forEach(t => {
                     const usedCount = memberRedemptions.filter(r => r.treatId === t.id).length;
-                    const limitReached = usedCount >= t.maxPerMonth;
+                    const leftCount = Math.max(0, t.maxPerMonth - usedCount);
+                    const limitReached = leftCount === 0;
                     const canAfford = availableXP >= t.cost;
                     const disabled = limitReached || !canAfford;
+                    const progressPct = Math.min(100, Math.round((availableXP / t.cost) * 100));
 
                     let btnLabel = 'Redeem';
                     if (limitReached) btnLabel = 'Limit Reached';
                     else if (!canAfford) btnLabel = `Need ${t.cost - availableXP} XP`;
 
                     html += `
-                        <div class="treat-row">
+                        <div class="voucher-card ${!disabled ? 'eligible' : ''}">
                             <div>
-                                <strong>${t.name}</strong>
-                                <div class="treat-meta">⭐ ${t.cost} XP &bull; ${usedCount}/${t.maxPerMonth} used this month</div>
+                                <div class="voucher-top">
+                                    <div class="voucher-name">${t.name}</div>
+                                    <span class="voucher-quota ${limitReached ? 'exhausted' : ''}">${leftCount} left</span>
+                                </div>
+                                <div style="margin-top: 8px;">
+                                    <div class="voucher-cost">${t.cost.toLocaleString()} <span>XP</span></div>
+                                    <div class="voucher-progress">
+                                        <div class="voucher-progress-fill" style="width:${progressPct}%; background:${canAfford ? cardAccent : '#555'};"></div>
+                                    </div>
+                                </div>
                             </div>
-                            <button class="btn" style="width:auto; padding:7px 12px; font-size:0.85em;" ${disabled ? 'disabled' : ''} onclick="redeemTreat('${selectedRewardMember}', '${t.id}')">${btnLabel}</button>
+                            <button class="btn voucher-btn" ${disabled ? 'disabled' : ''} onclick="redeemTreat('${selectedRewardMember}', '${t.id}')">${btnLabel}</button>
                         </div>
                     `;
                 });
+                html += `</div>`;
             }
 
-            // Redemption History for this member & month
+            // Points Statement (Redemption History)
             if (memberRedemptions.length > 0) {
-                html += `<div style="margin-top:16px; padding-top:12px; border-top:1px solid var(--border);">
-                    <div style="font-size:0.8em; color:var(--text-muted); text-transform:uppercase; letter-spacing:0.5px; margin-bottom:8px;">Redeemed This Month</div>`;
+                html += `
+                    <div class="statement-panel">
+                        <div class="catalog-title" style="margin-bottom: 8px;">Points Statement &bull; ${monthNames[monthIndex]}</div>
+                `;
                 memberRedemptions.slice().reverse().forEach(r => {
                     html += `
-                        <div class="history-row">
+                        <div class="statement-row">
                             <div>
                                 <strong>${r.treatName}</strong>
-                                <span style="color:var(--text-muted); font-size:0.85em; margin-left:6px;">(${r.date})</span>
+                                <div class="statement-date">${r.date}</div>
                             </div>
                             <div style="display:flex; align-items:center; gap:10px;">
-                                <span style="color:#ffb74d; font-weight:bold;">-${r.cost} XP</span>
-                                <button onclick="undoRedemption('${monthKey}', '${selectedRewardMember}', '${r.id}')" title="Undo redemption" style="border:none; background:none; color:#ef5350; cursor:pointer; font-size:1.1em; padding:0 4px;">&times;</button>
+                                <span style="color:#ffb74d; font-weight:700;">-${r.cost} XP</span>
+                                <button onclick="undoRedemption('${monthKey}', '${selectedRewardMember}', '${r.id}')" title="Undo redemption" style="border:none; background:none; color:#ef5350; cursor:pointer; font-size:1.15em; padding:0 4px;">&times;</button>
                             </div>
                         </div>
                     `;
@@ -1647,7 +1872,6 @@
                 html += `</div>`;
             }
 
-            html += `</div>`;
             redeemContainer.innerHTML = html;
         }
 
