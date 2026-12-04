@@ -549,6 +549,23 @@
             color: var(--text-muted);
             margin-top: 3px;
         }
+        .treat-edit-controls {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 8px;
+            margin-top: 6px;
+            font-size: 0.82em;
+            color: var(--text-muted);
+        }
+        .treat-inline-input {
+            width: 72px !important;
+            flex: none !important;
+            padding: 4px 6px !important;
+            font-size: 0.95em !important;
+            border-radius: 6px !important;
+            background: var(--card-bg) !important;
+        }
         .history-row {
             display: flex;
             justify-content: space-between;
@@ -949,6 +966,18 @@
             costInput.value = '';
             maxInput.value = '';
             saveData();
+        }
+
+        function updateTreat(treatId, field, rawValue) {
+            const treat = state.treats.find(t => t.id === treatId);
+            if (!treat) return;
+            const parsed = parseInt(rawValue, 10);
+            if (!isNaN(parsed) && parsed > 0) {
+                treat[field] = parsed;
+                saveData();
+            } else {
+                renderRewards();
+            }
         }
 
         function removeTreat(treatId) {
@@ -1497,17 +1526,24 @@
             const redeemContainer = document.getElementById('rewards-redeem-container');
             const configList = document.getElementById('treats-config-list');
 
-            // Render Configured Treats Management List
+            // Render Configured Treats Management List with Inline XP & Limit Editing
             if (state.treats.length === 0) {
                 configList.innerHTML = `<p style="font-size:0.85em; color:var(--text-muted); margin:0;">No treats configured yet. Add one above.</p>`;
             } else {
                 configList.innerHTML = state.treats.map(t => `
                     <div class="treat-row">
-                        <div>
+                        <div style="flex:1;">
                             <strong>${t.name}</strong>
-                            <div class="treat-meta">⭐ ${t.cost} XP &bull; Max ${t.maxPerMonth}/month</div>
+                            <div class="treat-edit-controls">
+                                <label>⭐ XP:
+                                    <input type="number" class="treat-inline-input" min="1" value="${t.cost}" onchange="updateTreat('${t.id}', 'cost', this.value)">
+                                </label>
+                                <label>Max/mo:
+                                    <input type="number" class="treat-inline-input" min="1" value="${t.maxPerMonth}" onchange="updateTreat('${t.id}', 'maxPerMonth', this.value)">
+                                </label>
+                            </div>
                         </div>
-                        <button class="btn btn-danger" style="width:auto; padding:5px 10px; font-size:0.8em;" onclick="removeTreat('${t.id}')">Delete</button>
+                        <button class="btn btn-danger" style="width:auto; padding:5px 10px; font-size:0.8em; flex-shrink:0;" onclick="removeTreat('${t.id}')">Delete</button>
                     </div>
                 `).join('');
             }
