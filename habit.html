@@ -106,7 +106,7 @@
         /* Forms & Inputs */
         .flex { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
         
-        input[type="text"], input[type="month"], select { 
+        input[type="text"], input[type="month"], input[type="date"], select { 
             width: 100%;
             padding: 10px; 
             background: var(--bg);
@@ -115,8 +115,24 @@
             border-radius: 8px; 
             font-size: 16px; 
         }
-        input[type="month"]::-webkit-calendar-picker-indicator {
+        input[type="month"]::-webkit-calendar-picker-indicator,
+        input[type="date"]::-webkit-calendar-picker-indicator {
             filter: invert(1);
+            cursor: pointer;
+        }
+        .habit-date-row {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin-bottom: 10px;
+            font-size: 0.85em;
+            color: var(--text-muted);
+        }
+        .habit-date-input {
+            width: auto !important;
+            padding: 4px 8px !important;
+            font-size: 0.9em !important;
+            border-radius: 6px !important;
         }
 
         button.btn { 
@@ -474,7 +490,7 @@
         @media (min-width: 600px) {
             body { padding: 20px; }
             .flex { flex-direction: row; align-items: center; }
-            input[type="text"], input[type="month"] { flex: 1; }
+            input[type="text"], input[type="month"], input[type="date"] { flex: 1; }
             button.btn { width: auto; }
             .day-box { max-width: 38px; }
         }
@@ -535,6 +551,7 @@
             <h3 style="font-size:1.1em;">Habits</h3>
             <div class="flex">
                 <input type="text" id="new-habit" placeholder="Habit name (e.g., Reading)">
+                <input type="date" id="new-habit-date" title="Start date">
             </div>
             <p style="margin: 5px 0 10px; font-size: 0.85em; color: var(--text-muted);">Assign to:</p>
             <div id="habit-assign-members" class="assign-cb-wrapper"></div>
@@ -697,29 +714,42 @@
         }
         function addHabit() {
             const input = document.getElementById('new-habit');
+            const dateInput = document.getElementById('new-habit-date');
             const name = input.value.trim();
             const checkboxes = document.querySelectorAll('.assign-cb:checked');
             const assignees = Array.from(checkboxes).map(cb => cb.value);
 
             if (name && assignees.length > 0) {
-                const todayStr = getLocalDateStr(new Date());
+                const startDate = dateInput.value || getLocalDateStr(new Date());
                 const assignedDates = {};
-                assignees.forEach(m => { assignedDates[m] = todayStr; });
+                assignees.forEach(m => { assignedDates[m] = startDate; });
 
                 state.habits.push({
                     id: Date.now().toString(),
                     name,
                     assignees,
-                    createdDate: todayStr,
+                    createdDate: startDate,
                     assignedDates,
                     archivedDate: null
                 });
                 input.value = '';
+                dateInput.value = getLocalDateStr(new Date());
                 checkboxes.forEach(cb => cb.checked = false);
                 saveData();
             } else {
                 alert("Please enter a habit name and select at least one member.");
             }
+        }
+        function updateHabitStartDate(habitId, newDate) {
+            const habit = state.habits.find(h => h.id === habitId);
+            if (!habit) return;
+            const effectiveDate = newDate || LEGACY_START_DATE;
+            habit.createdDate = effectiveDate;
+            if (!habit.assignedDates) habit.assignedDates = {};
+            habit.assignees.forEach(m => {
+                habit.assignedDates[m] = effectiveDate;
+            });
+            saveData();
         }
         function archiveHabit(id) {
             const habit = state.habits.find(h => h.id === id);
@@ -746,7 +776,9 @@
                 if (!habit.assignedDates) habit.assignedDates = {};
                 if (isAssigned && !habit.assignees.includes(memberName)) {
                     habit.assignees.push(memberName);
-                    habit.assignedDates[memberName] = getLocalDateStr(new Date());
+                    const todayStr = getLocalDateStr(new Date());
+                    // Respect a future manual start date if one is set; otherwise start from today
+                    habit.assignedDates[memberName] = (habit.createdDate && habit.createdDate > todayStr) ? habit.createdDate : todayStr;
                 } else if (!isAssigned) {
                     habit.assignees = habit.assignees.filter(m => m !== memberName);
                     delete habit.assignedDates[memberName];
@@ -872,22 +904,29 @@
                 `<label class="checkbox-label"><input type="checkbox" class="assign-cb" value="${m}" style="transform: scale(1.2); margin-right: 6px;"> ${m}</label>`
             ).join('');
 
+            const newHabitDateInput = document.getElementById('new-habit-date');
+            if (newHabitDateInput && !newHabitDateInput.value) {
+                newHabitDateInput.value = getLocalDateStr(new Date());
+            }
+
             const activeHabits = state.habits.filter(h => !h.archivedDate);
             const archivedHabits = state.habits.filter(h => h.archivedDate);
 
             const hList = document.getElementById('habits-list');
             hList.innerHTML = activeHabits.map(h => {
-                const addedLabel = (h.createdDate && h.createdDate !== LEGACY_START_DATE)
-                    ? `<span style="font-size:0.75em; color:var(--text-muted); margin-left:6px; font-weight:normal;">(Added ${h.createdDate})</span>`
-                    : '';
+                const startVal = (h.createdDate && h.createdDate !== LEGACY_START_DATE) ? h.createdDate : '';
                 return `
                 <div class="panel habit-row" style="display:flex; flex-direction:column; margin-bottom:10px;">
                     <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; margin-bottom: 8px;">
-                        <strong style="font-size:0.95em;">${h.name}${addedLabel}</strong>
+                        <strong style="font-size:0.95em;">${h.name}</strong>
                         <div style="display:flex; gap:6px; flex-shrink:0;">
                             <button class="btn btn-archive" style="width:auto; padding:4px 10px; font-size:0.8em;" onclick="archiveHabit('${h.id}')">Archive</button>
                             <button class="btn btn-danger" style="width:auto; padding:4px 10px; font-size:0.8em;" onclick="removeHabit('${h.id}')">Delete</button>
                         </div>
+                    </div>
+                    <div class="habit-date-row">
+                        <label for="start-${h.id}">Start:</label>
+                        <input type="date" id="start-${h.id}" class="habit-date-input" value="${startVal}" onchange="updateHabitStartDate('${h.id}', this.value)">
                     </div>
                     <div style="display:flex; flex-wrap:wrap; gap:6px;">
                         ${state.members.map(m => `
