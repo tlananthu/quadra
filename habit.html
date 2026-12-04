@@ -90,7 +90,7 @@
         }
         .tab-content.active { display: block; }
 
-        /* Setup Layouts */
+        /* Setup & Rewards Layouts */
         .panel {
             background: var(--card-bg);
             padding: 15px;
@@ -106,7 +106,7 @@
         /* Forms & Inputs */
         .flex { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
         
-        input[type="text"], input[type="month"], input[type="date"], select { 
+        input[type="text"], input[type="number"], input[type="month"], input[type="date"], select { 
             width: 100%;
             padding: 10px; 
             background: var(--bg);
@@ -145,6 +145,11 @@
             cursor: pointer; 
             font-size: 16px;
             font-weight: bold;
+        }
+        button.btn:disabled {
+            background: #2b2b2b;
+            color: #666;
+            cursor: not-allowed;
         }
         button.btn-danger { background: #d32f2f; }
         button.btn-secondary { background: var(--border); color: var(--text); }
@@ -487,10 +492,78 @@
             transition: width 0.3s, height 0.3s;
         }
 
+        /* REWARDS / TREATS TAB */
+        .member-pills {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-bottom: 15px;
+        }
+        .member-pill {
+            padding: 8px 14px;
+            border-radius: 20px;
+            border: 1px solid var(--border);
+            background: var(--card-bg);
+            color: var(--text);
+            font-weight: bold;
+            font-size: 0.9em;
+            cursor: pointer;
+            transition: all 0.15s;
+        }
+        .balance-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 8px;
+            text-align: center;
+        }
+        .balance-stat {
+            background: var(--bg);
+            padding: 10px 6px;
+            border-radius: 8px;
+            border: 1px solid var(--border);
+        }
+        .balance-stat-label {
+            font-size: 0.72em;
+            color: var(--text-muted);
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+        .balance-stat-val {
+            font-size: 1.15em;
+            font-weight: bold;
+            margin-top: 4px;
+        }
+        .treat-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 10px;
+            background: var(--bg);
+            padding: 12px;
+            border-radius: 8px;
+            border: 1px solid var(--border);
+            margin-bottom: 8px;
+        }
+        .treat-meta {
+            font-size: 0.82em;
+            color: var(--text-muted);
+            margin-top: 3px;
+        }
+        .history-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 8px 10px;
+            background: var(--bg);
+            border-radius: 8px;
+            margin-bottom: 6px;
+            font-size: 0.88em;
+        }
+
         @media (min-width: 600px) {
             body { padding: 20px; }
             .flex { flex-direction: row; align-items: center; }
-            input[type="text"], input[type="month"], input[type="date"] { flex: 1; }
+            input[type="text"], input[type="number"], input[type="month"], input[type="date"] { flex: 1; }
             button.btn { width: auto; }
             .day-box { max-width: 38px; }
         }
@@ -507,6 +580,9 @@
             </button>
             <button onclick="switchTab('reports')" id="nav-reports" title="Leaderboard" aria-label="Leaderboard">
                 <svg viewBox="0 0 24 24"><path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zM9 17H7v-7h2v7zm4 0h-2V7h2v10zm4 0h-2v-4h2v4z"/></svg>
+            </button>
+            <button onclick="switchTab('rewards')" id="nav-rewards" title="Treats" aria-label="Treats">
+                <svg viewBox="0 0 24 24"><path d="M20 6h-2.18c.11-.31.18-.65.18-1 0-1.66-1.34-3-3-3-1.05 0-1.96.54-2.5 1.35l-.5.67-.5-.68C10.96 2.54 10.05 2 9 2 7.34 2 6 3.34 6 5c0 .35.07.69.18 1H4c-1.11 0-1.99.89-1.99 2L2 19c0 1.11.89 2 2 2h16c1.11 0 2-.89 2-2V8c0-1.11-.89-2-2-2zm-5-2c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zM9 4c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zm11 15H4v-2h16v2zm0-5H4V8h5.08L7 10.83 8.62 12 11 8.76l1-1.36 1 1.36L15.38 12 17 10.83 14.92 8H20v6z"/></svg>
             </button>
             <button onclick="switchTab('setup')" id="nav-setup" title="Setup" aria-label="Setup">
                 <svg viewBox="0 0 24 24"><path d="M19.14,12.94c0.04-0.3,0.06-0.61,0.06-0.94c0-0.32-0.02-0.64-0.06-0.94l2.03-1.58c0.18-0.14,0.23-0.41,0.12-0.61 l-1.92-3.32c-0.12-0.22-0.37-0.29-0.59-0.22l-2.39,0.96c-0.5-0.38-1.03-0.7-1.62-0.94L14.4,2.81c-0.04-0.24-0.24-0.41-0.48-0.41 h-3.84c-0.24,0-0.43,0.17-0.47,0.41L9.25,5.35C8.66,5.59,8.12,5.92,7.63,6.29L5.24,5.33c-0.22-0.08-0.47,0-0.59,0.22L2.73,8.87 C2.62,9.08,2.66,9.34,2.86,9.48l2.03,1.58C4.84,11.36,4.8,11.69,4.8,12s0.02,0.64,0.06,0.94l-2.03,1.58 c-0.18,0.14-0.23,0.41-0.12,0.61l1.92,3.32c0.12,0.22,0.37,0.29,0.59,0.22l2.39-0.96c0.5,0.38,1.03,0.7,1.62,0.94l0.36,2.54 c0.05,0.24,0.24,0.41,0.48,0.41h3.84c0.24,0,0.43-0.17,0.47-0.41l0.36-2.54c0.59-0.24,1.13-0.56,1.62-0.94l2.39,0.96 c0.22,0.08,0.47,0,0.59-0.22l1.92-3.32c0.12-0.22,0.07-0.49-0.12-0.61L19.14,12.94z M12,15.6c-1.98,0-3.6-1.62-3.6-3.6 s1.62-3.6,3.6-3.6s3.6,1.62,3.6,3.6S13.98,15.6,12,15.6z"/></svg>
@@ -534,6 +610,28 @@
         </div>
             
         <div id="reports-container"></div>
+    </div>
+
+    <!-- REWARDS / TREATS TAB -->
+    <div id="rewards" class="tab-content">
+        <div class="week-navigator" style="margin-bottom: 15px;">
+            <button onclick="changeReportMonth(-1)">&lt;</button>
+            <span id="rewards-month-label"></span>
+            <button onclick="changeReportMonth(1)">&gt;</button>
+        </div>
+
+        <div id="rewards-redeem-container"></div>
+
+        <div class="panel">
+            <h3 style="font-size:1.1em;">Configure Treats</h3>
+            <div class="flex">
+                <input type="text" id="new-treat-name" placeholder="Treat name (e.g., Book, Bun, Football Cards)">
+                <input type="number" id="new-treat-cost" placeholder="XP Cost (e.g., 500)" min="1">
+                <input type="number" id="new-treat-max" placeholder="Max / month (e.g., 2)" min="1">
+            </div>
+            <button class="btn" onclick="addTreat()">Add Treat</button>
+            <div id="treats-config-list" style="margin-top: 12px;"></div>
+        </div>
     </div>
     
     <!-- SETUP TAB -->
@@ -575,7 +673,7 @@
 
     <script>
         // State Management
-        let state = { members: [], habits: [], logs: {}, bonuses: {} };
+        let state = { members: [], habits: [], logs: {}, bonuses: {}, treats: [], redemptions: {} };
         const STORAGE_KEY = 'family_habit_tracker_data';
         const LEGACY_START_DATE = '1970-01-01';
         
@@ -599,16 +697,19 @@
         currentWeekStart.setDate(diffToMonday);
         currentWeekStart.setHours(0,0,0,0);
 
-        // Reports: Month State
+        // Reports & Rewards: Month State
         let currentReportDate = new Date();
         currentReportDate.setDate(1);
+        let selectedRewardMember = null;
         
-        // Tab Array for Gestures: Log -> Reports -> Setup
-        const tabsOrder = ['log', 'reports', 'setup'];
+        // Tab Array for Gestures: Log -> Reports -> Rewards -> Setup
+        const tabsOrder = ['log', 'reports', 'rewards', 'setup'];
 
-        // Ensure legacy habits/backups have valid start & archive fields
+        // Ensure legacy habits/backups have valid fields
         function normalizeStateDates() {
             if (!state.bonuses) state.bonuses = {};
+            if (!state.treats) state.treats = [];
+            if (!state.redemptions) state.redemptions = {};
             state.habits.forEach(h => {
                 if (!h.createdDate) h.createdDate = LEGACY_START_DATE;
                 if (!h.assignedDates) h.assignedDates = {};
@@ -626,7 +727,6 @@
             return habit.createdDate || LEGACY_START_DATE;
         }
 
-        // Check if a habit counts for a member on a specific date
         function isHabitActiveOnDate(habit, member, dateStr) {
             if (!habit.assignees.includes(member)) return false;
             const startDate = getHabitStartDateForMember(habit, member);
@@ -634,12 +734,48 @@
             const isBeforeArchive = !habit.archivedDate || dateStr < habit.archivedDate;
 
             if (isAfterStart && isBeforeArchive) return true;
-            // Honor any tick already logged on that date so past history is never lost
             return Boolean(state.logs[dateStr]?.[member]?.[habit.id]);
         }
 
         function getActiveHabitsForMemberOnDate(member, dateStr) {
             return state.habits.filter(h => isHabitActiveOnDate(h, member, dateStr));
+        }
+
+        // Shared Monthly Earned XP Calculator (Leaderboard & Rewards stay 100% in sync)
+        function calculateMemberMonthEarnedXP(member, year, monthIndex) {
+            const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
+            const monthStr = String(monthIndex + 1).padStart(2, '0');
+            const monthPrefix = `${year}-${monthStr}`;
+
+            let totalBaseXP = 0;
+            let totalBonusXP = 0;
+
+            for (let i = 1; i <= daysInMonth; i++) {
+                const dateStr = `${monthPrefix}-${i.toString().padStart(2, '0')}`;
+                const activeHabits = getActiveHabitsForMemberOnDate(member, dateStr);
+                const dayExpected = activeHabits.length;
+                let dayCompleted = 0;
+
+                if (state.logs[dateStr] && state.logs[dateStr][member]) {
+                    activeHabits.forEach(h => {
+                        if (state.logs[dateStr][member][h.id]) {
+                            dayCompleted++;
+                        }
+                    });
+                }
+
+                const dayScore = dayExpected === 0 ? 0 : (dayCompleted / dayExpected);
+                totalBaseXP += dayScore * MAX_DAILY_XP;
+
+                if (dayExpected > 0 && dayCompleted === dayExpected) {
+                    totalBonusXP += 50;
+                }
+                if (state.bonuses && state.bonuses[dateStr] && state.bonuses[dateStr][member]) {
+                    totalBonusXP += state.bonuses[dateStr][member];
+                }
+            }
+
+            return Math.round(totalBaseXP) + totalBonusXP;
         }
 
         function loadData() {
@@ -710,6 +846,7 @@
                 h.assignees = h.assignees.filter(m => m !== name);
                 if (h.assignedDates) delete h.assignedDates[name];
             });
+            if (selectedRewardMember === name) selectedRewardMember = null;
             saveData();
         }
         function addHabit() {
@@ -777,7 +914,6 @@
                 if (isAssigned && !habit.assignees.includes(memberName)) {
                     habit.assignees.push(memberName);
                     const todayStr = getLocalDateStr(new Date());
-                    // Respect a future manual start date if one is set; otherwise start from today
                     habit.assignedDates[memberName] = (habit.createdDate && habit.createdDate > todayStr) ? habit.createdDate : todayStr;
                 } else if (!isAssigned) {
                     habit.assignees = habit.assignees.filter(m => m !== memberName);
@@ -785,6 +921,93 @@
                 }
                 saveData();
             }
+        }
+
+        // --- Treats & Redemptions Logic ---
+        function addTreat() {
+            const nameInput = document.getElementById('new-treat-name');
+            const costInput = document.getElementById('new-treat-cost');
+            const maxInput = document.getElementById('new-treat-max');
+
+            const name = nameInput.value.trim();
+            const cost = parseInt(costInput.value, 10);
+            const maxPerMonth = parseInt(maxInput.value, 10);
+
+            if (!name || isNaN(cost) || cost <= 0 || isNaN(maxPerMonth) || maxPerMonth <= 0) {
+                alert("Please enter a treat name, a valid XP cost, and a monthly limit (at least 1).");
+                return;
+            }
+
+            state.treats.push({
+                id: Date.now().toString(),
+                name,
+                cost,
+                maxPerMonth
+            });
+
+            nameInput.value = '';
+            costInput.value = '';
+            maxInput.value = '';
+            saveData();
+        }
+
+        function removeTreat(treatId) {
+            const treat = state.treats.find(t => t.id === treatId);
+            if (!treat) return;
+            if (!confirm(`Delete treat "${treat.name}"? Past redemptions will remain in history.`)) {
+                return;
+            }
+            state.treats = state.treats.filter(t => t.id !== treatId);
+            saveData();
+        }
+
+        function selectRewardMember(member) {
+            selectedRewardMember = member;
+            renderRewards();
+        }
+
+        function redeemTreat(member, treatId) {
+            const treat = state.treats.find(t => t.id === treatId);
+            if (!treat) return;
+
+            const year = currentReportDate.getFullYear();
+            const monthIndex = currentReportDate.getMonth();
+            const monthKey = `${year}-${String(monthIndex + 1).padStart(2, '0')}`;
+
+            const earnedXP = calculateMemberMonthEarnedXP(member, year, monthIndex);
+            const memberRedemptions = state.redemptions[monthKey]?.[member] || [];
+            const spentXP = memberRedemptions.reduce((sum, r) => sum + r.cost, 0);
+            const availableXP = earnedXP - spentXP;
+            const usedCount = memberRedemptions.filter(r => r.treatId === treatId).length;
+
+            if (availableXP < treat.cost) {
+                alert(`${member} needs ${treat.cost - availableXP} more XP to redeem "${treat.name}".`);
+                return;
+            }
+            if (usedCount >= treat.maxPerMonth) {
+                alert(`${member} has already reached the monthly limit for "${treat.name}".`);
+                return;
+            }
+
+            if (!state.redemptions[monthKey]) state.redemptions[monthKey] = {};
+            if (!state.redemptions[monthKey][member]) state.redemptions[monthKey][member] = [];
+
+            state.redemptions[monthKey][member].push({
+                id: Date.now().toString(),
+                treatId: treat.id,
+                treatName: treat.name,
+                cost: treat.cost,
+                date: getLocalDateStr(new Date())
+            });
+            saveData();
+        }
+
+        function undoRedemption(monthKey, member, redemptionId) {
+            if (!state.redemptions[monthKey]?.[member]) return;
+            state.redemptions[monthKey][member] = state.redemptions[monthKey][member].filter(r => r.id !== redemptionId);
+            if (state.redemptions[monthKey][member].length === 0) delete state.redemptions[monthKey][member];
+            if (Object.keys(state.redemptions[monthKey]).length === 0) delete state.redemptions[monthKey];
+            saveData();
         }
 
         // Data Management (Import/Export)
@@ -860,6 +1083,7 @@
         function changeReportMonth(offset) {
             currentReportDate.setMonth(currentReportDate.getMonth() + offset);
             renderReports();
+            renderRewards();
         }
 
         function jumpToWeek(dateString) {
@@ -891,6 +1115,7 @@
             renderSetup();
             renderLog();
             renderReports();
+            renderRewards();
         }
 
         function renderSetup() {
@@ -1013,7 +1238,6 @@
                         isFirstMemberWithHabits = false;
                     }
 
-                    // Render Habits
                     memberWeekHabits.forEach((h) => {
                         html += `
                             <div class="habit-info">
@@ -1046,7 +1270,6 @@
                         html += `<div class="grid-separator"></div>`;
                     });
 
-                    // Render Manual Bonus Row
                     html += `
                         <div class="habit-info">
                             <div class="habit-info-title" style="color: #ffd700;">⭐ Extra Bonus</div>
@@ -1068,7 +1291,6 @@
                     
                     html += `<div class="grid-separator"></div>`;
 
-                    // Render Auto Perfect Day Row
                     html += `
                         <div class="habit-info">
                             <div class="habit-info-title" style="color: #ff9800;">🔥 Perfect Day</div>
@@ -1107,7 +1329,6 @@
             container.innerHTML = html;
         }
 
-        // --- LEADERBOARD RENDER LOGIC (DAY-BY-DAY DATE-AWARE & ARCHIVE-SAFE) ---
         function renderReports() {
             const container = document.getElementById('reports-container');
             const monthNames = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
@@ -1144,10 +1365,7 @@
                 const memberHabits = state.habits.filter(h => h.assignees.includes(member));
                 if (memberHabits.length === 0) return;
 
-                let totalBaseXP = 0;
-                let totalBonusXP = 0;
                 let gridHtml = '';
-                
                 for (let i = 0; i < firstDayShifted; i++) {
                     gridHtml += `<div></div>`;
                 }
@@ -1167,18 +1385,9 @@
                     }
 
                     const dayScore = dayExpected === 0 ? 0 : (dayCompleted / dayExpected);
-                    totalBaseXP += dayScore * MAX_DAILY_XP;
-
                     const isPerfect = (dayExpected > 0 && dayCompleted === dayExpected);
                     const hasBonus = (state.bonuses && state.bonuses[dateStr] && state.bonuses[dateStr][member]);
 
-                    if (isPerfect) {
-                        totalBonusXP += 50; 
-                    }
-                    if (hasBonus) {
-                        totalBonusXP += state.bonuses[dateStr][member];
-                    }
-                    
                     let ringClass = '';
                     if (isPerfect && hasBonus) {
                         ringClass = 'cell-ultimate';
@@ -1200,7 +1409,7 @@
                     `;
                 }
                 
-                const totalXP = Math.round(totalBaseXP) + totalBonusXP;
+                const totalXP = calculateMemberMonthEarnedXP(member, year, monthIndex);
                 const currentLevel = Math.floor(totalXP / XP_PER_LEVEL) + 1;
                 const progressToNextLevel = ((totalXP % XP_PER_LEVEL) / XP_PER_LEVEL) * 100;
 
@@ -1275,6 +1484,135 @@
             }
 
             container.innerHTML = html;
+        }
+
+        function renderRewards() {
+            const monthNames = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+            const year = currentReportDate.getFullYear();
+            const monthIndex = currentReportDate.getMonth();
+            const monthKey = `${year}-${String(monthIndex + 1).padStart(2, '0')}`;
+
+            document.getElementById('rewards-month-label').innerText = `${monthNames[monthIndex]} ${year}`;
+
+            const redeemContainer = document.getElementById('rewards-redeem-container');
+            const configList = document.getElementById('treats-config-list');
+
+            // Render Configured Treats Management List
+            if (state.treats.length === 0) {
+                configList.innerHTML = `<p style="font-size:0.85em; color:var(--text-muted); margin:0;">No treats configured yet. Add one above.</p>`;
+            } else {
+                configList.innerHTML = state.treats.map(t => `
+                    <div class="treat-row">
+                        <div>
+                            <strong>${t.name}</strong>
+                            <div class="treat-meta">⭐ ${t.cost} XP &bull; Max ${t.maxPerMonth}/month</div>
+                        </div>
+                        <button class="btn btn-danger" style="width:auto; padding:5px 10px; font-size:0.8em;" onclick="removeTreat('${t.id}')">Delete</button>
+                    </div>
+                `).join('');
+            }
+
+            if (state.members.length === 0) {
+                redeemContainer.innerHTML = `<div class="panel"><p style="margin:0; color:var(--text-muted);">Please add family members in the Setup tab first.</p></div>`;
+                return;
+            }
+
+            if (!selectedRewardMember || !state.members.includes(selectedRewardMember)) {
+                selectedRewardMember = state.members[0];
+            }
+
+            const memberIndex = state.members.indexOf(selectedRewardMember);
+            const cardAccent = accentColors[memberIndex % accentColors.length];
+
+            const earnedXP = calculateMemberMonthEarnedXP(selectedRewardMember, year, monthIndex);
+            const memberRedemptions = state.redemptions[monthKey]?.[selectedRewardMember] || [];
+            const spentXP = memberRedemptions.reduce((sum, r) => sum + r.cost, 0);
+            const availableXP = earnedXP - spentXP;
+
+            // Member Selector Pills
+            let html = `<div class="member-pills">`;
+            state.members.forEach((m, idx) => {
+                const accent = accentColors[idx % accentColors.length];
+                const isSelected = m === selectedRewardMember;
+                html += `
+                    <button class="member-pill" onclick="selectRewardMember('${m}')" style="${isSelected ? `border-color:${accent}; color:${accent}; background:var(--highlight);` : ''}">
+                        ${m}
+                    </button>
+                `;
+            });
+            html += `</div>`;
+
+            // Balance Card
+            html += `
+                <div class="panel" style="border-color:${cardAccent};">
+                    <div style="text-align:center; font-weight:bold; color:${cardAccent}; text-transform:uppercase; letter-spacing:1px; margin-bottom:12px;">
+                        🎁 ${selectedRewardMember}'s Treats
+                    </div>
+                    <div class="balance-grid" style="margin-bottom:16px;">
+                        <div class="balance-stat">
+                            <div class="balance-stat-label">Earned</div>
+                            <div class="balance-stat-val">⭐ ${earnedXP}</div>
+                        </div>
+                        <div class="balance-stat">
+                            <div class="balance-stat-label">Spent</div>
+                            <div class="balance-stat-val" style="color:#ffb74d;">${spentXP}</div>
+                        </div>
+                        <div class="balance-stat">
+                            <div class="balance-stat-label">Available</div>
+                            <div class="balance-stat-val" style="color:${cardAccent};">${availableXP}</div>
+                        </div>
+                    </div>
+            `;
+
+            // Redeemable Treats List
+            if (state.treats.length === 0) {
+                html += `<p style="font-size:0.88em; color:var(--text-muted); text-align:center; margin:6px 0 0;">Configure treats below to start redeeming XP.</p>`;
+            } else {
+                state.treats.forEach(t => {
+                    const usedCount = memberRedemptions.filter(r => r.treatId === t.id).length;
+                    const limitReached = usedCount >= t.maxPerMonth;
+                    const canAfford = availableXP >= t.cost;
+                    const disabled = limitReached || !canAfford;
+
+                    let btnLabel = 'Redeem';
+                    if (limitReached) btnLabel = 'Limit Reached';
+                    else if (!canAfford) btnLabel = `Need ${t.cost - availableXP} XP`;
+
+                    html += `
+                        <div class="treat-row">
+                            <div>
+                                <strong>${t.name}</strong>
+                                <div class="treat-meta">⭐ ${t.cost} XP &bull; ${usedCount}/${t.maxPerMonth} used this month</div>
+                            </div>
+                            <button class="btn" style="width:auto; padding:7px 12px; font-size:0.85em;" ${disabled ? 'disabled' : ''} onclick="redeemTreat('${selectedRewardMember}', '${t.id}')">${btnLabel}</button>
+                        </div>
+                    `;
+                });
+            }
+
+            // Redemption History for this member & month
+            if (memberRedemptions.length > 0) {
+                html += `<div style="margin-top:16px; padding-top:12px; border-top:1px solid var(--border);">
+                    <div style="font-size:0.8em; color:var(--text-muted); text-transform:uppercase; letter-spacing:0.5px; margin-bottom:8px;">Redeemed This Month</div>`;
+                memberRedemptions.slice().reverse().forEach(r => {
+                    html += `
+                        <div class="history-row">
+                            <div>
+                                <strong>${r.treatName}</strong>
+                                <span style="color:var(--text-muted); font-size:0.85em; margin-left:6px;">(${r.date})</span>
+                            </div>
+                            <div style="display:flex; align-items:center; gap:10px;">
+                                <span style="color:#ffb74d; font-weight:bold;">-${r.cost} XP</span>
+                                <button onclick="undoRedemption('${monthKey}', '${selectedRewardMember}', '${r.id}')" title="Undo redemption" style="border:none; background:none; color:#ef5350; cursor:pointer; font-size:1.1em; padding:0 4px;">&times;</button>
+                            </div>
+                        </div>
+                    `;
+                });
+                html += `</div>`;
+            }
+
+            html += `</div>`;
+            redeemContainer.innerHTML = html;
         }
 
         // Initialize
