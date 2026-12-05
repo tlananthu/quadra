@@ -175,6 +175,13 @@
             font-size: 0.9em !important;
             border-radius: 6px !important;
         }
+        .habit-num-input {
+            width: 68px !important;
+            flex: none !important;
+            padding: 4px 6px !important;
+            font-size: 0.9em !important;
+            border-radius: 6px !important;
+        }
         .time-range-group {
             display: flex;
             align-items: center;
@@ -725,11 +732,11 @@
         .scratch-box {
             position: relative;
             width: 100%;
-            height: 82px;
+            height: 88px;
             border-radius: 10px;
             overflow: hidden;
-            background: linear-gradient(135deg, #2a2415 0%, #1c1912 100%);
-            border: 1px dashed rgba(255, 215, 0, 0.4);
+            background: radial-gradient(circle at center, #332a14 0%, #19160e 100%);
+            border: 1px dashed rgba(255, 215, 0, 0.45);
             display: flex;
             align-items: center;
             justify-content: center;
@@ -748,7 +755,7 @@
             pointer-events: none;
         }
         .scratch-prize-xp {
-            font-size: 1.25em;
+            font-size: 1.3em;
             font-weight: 800;
             color: #ffd700;
         }
@@ -766,8 +773,24 @@
             inset: 0;
             width: 100%;
             height: 100%;
-            cursor: pointer;
+            cursor: grab;
             touch-action: none;
+            transition: opacity 0.45s ease;
+        }
+        .scratch-canvas:active {
+            cursor: grabbing;
+        }
+        .scratch-canvas.fading {
+            opacity: 0;
+            pointer-events: none;
+        }
+        @keyframes prize-pop {
+            0% { transform: scale(0.85); opacity: 0.6; }
+            60% { transform: scale(1.12); opacity: 1; }
+            100% { transform: scale(1); opacity: 1; }
+        }
+        .scratch-pop {
+            animation: prize-pop 0.45s ease-out;
         }
 
         /* Rewards Catalog Grid */
@@ -993,6 +1016,9 @@
                     <span>to</span>
                     <input type="time" id="new-habit-end-time" class="habit-date-input" title="End time">
                 </div>
+                <label>Max Mystery XP:
+                    <input type="number" id="new-habit-max-mystery" class="habit-num-input" min="1" value="30" title="Max mystery XP">
+                </label>
             </div>
             <p style="margin: 5px 0 10px; font-size: 0.85em; color: var(--text-muted);">Assign to:</p>
             <div id="habit-assign-members" class="assign-cb-wrapper"></div>
@@ -1060,8 +1086,7 @@
         // Gamification Settings
         const MAX_DAILY_XP = 100;
         const XP_PER_LEVEL = 500;
-        const MAX_SCRATCH_XP = 30;
-        const MIN_SCRATCH_XP = 5;
+        const DEFAULT_MAX_MYSTERY_XP = 30;
 
         // Global Profile Filter ('ALL' by default)
         let selectedProfile = 'ALL';
@@ -1119,6 +1144,7 @@
                 if (typeof h.archivedDate === 'undefined') h.archivedDate = null;
                 if (typeof h.startTime === 'undefined') h.startTime = '';
                 if (typeof h.endTime === 'undefined') h.endTime = '';
+                if (!h.maxMysteryXP || h.maxMysteryXP <= 0) h.maxMysteryXP = DEFAULT_MAX_MYSTERY_XP;
                 h.assignees.forEach(m => {
                     if (!h.assignedDates[m]) h.assignedDates[m] = h.createdDate;
                 });
@@ -1300,12 +1326,15 @@
             const dateInput = document.getElementById('new-habit-date');
             const startTimeInput = document.getElementById('new-habit-start-time');
             const endTimeInput = document.getElementById('new-habit-end-time');
+            const maxMysteryInput = document.getElementById('new-habit-max-mystery');
             const name = input.value.trim();
             const checkboxes = document.querySelectorAll('.assign-cb:checked');
             const assignees = Array.from(checkboxes).map(cb => cb.value);
 
             if (name && assignees.length > 0) {
                 const startDate = dateInput.value || getLocalDateStr(new Date());
+                const parsedMax = parseInt(maxMysteryInput.value, 10);
+                const maxMysteryXP = (!isNaN(parsedMax) && parsedMax > 0) ? parsedMax : DEFAULT_MAX_MYSTERY_XP;
                 const assignedDates = {};
                 assignees.forEach(m => { assignedDates[m] = startDate; });
 
@@ -1317,12 +1346,14 @@
                     assignedDates,
                     archivedDate: null,
                     startTime: startTimeInput.value || '',
-                    endTime: endTimeInput.value || ''
+                    endTime: endTimeInput.value || '',
+                    maxMysteryXP
                 });
                 input.value = '';
                 dateInput.value = getLocalDateStr(new Date());
                 startTimeInput.value = '';
                 endTimeInput.value = '';
+                maxMysteryInput.value = DEFAULT_MAX_MYSTERY_XP;
                 checkboxes.forEach(cb => cb.checked = false);
                 saveData();
             } else {
@@ -1345,6 +1376,17 @@
             if (!habit) return;
             habit[field] = value || '';
             saveData();
+        }
+        function updateHabitMaxMystery(habitId, rawValue) {
+            const habit = state.habits.find(h => h.id === habitId);
+            if (!habit) return;
+            const parsed = parseInt(rawValue, 10);
+            if (!isNaN(parsed) && parsed > 0) {
+                habit.maxMysteryXP = parsed;
+                saveData();
+            } else {
+                renderSetup();
+            }
         }
         function archiveHabit(id) {
             const habit = state.habits.find(h => h.id === id);
@@ -1382,7 +1424,13 @@
         }
 
         // --- Scratch Card Award Logic (Requires habit to be ticked today) ---
-        function claimScratchCard(member, habitId) {
+        function rollMysteryXP(habit) {
+            const maxXP = (habit && habit.maxMysteryXP > 0) ? habit.maxMysteryXP : DEFAULT_MAX_MYSTERY_XP;
+            const minXP = Math.min(5, maxXP);
+            return Math.floor(Math.random() * (maxXP - minXP + 1)) + minXP;
+        }
+
+        function claimScratchCard(member, habitId, awardedXP) {
             const todayStr = getLocalDateStr(new Date());
             const habit = state.habits.find(h => h.id === habitId);
             const isHabitDoneToday = Boolean(state.logs[todayStr]?.[member]?.[habitId]);
@@ -1396,90 +1444,133 @@
             if (!state.scratchBonuses[todayStr][member]) state.scratchBonuses[todayStr][member] = {};
             if (state.scratchBonuses[todayStr][member][habitId]) return;
 
-            const randomXP = Math.floor(Math.random() * (MAX_SCRATCH_XP - MIN_SCRATCH_XP + 1)) + MIN_SCRATCH_XP;
-            state.scratchBonuses[todayStr][member][habitId] = randomXP;
+            state.scratchBonuses[todayStr][member][habitId] = awardedXP;
             saveData();
         }
 
         function initScratchCanvases() {
             const canvases = document.querySelectorAll('.scratch-canvas');
             canvases.forEach(canvas => {
+                const member = canvas.dataset.member;
+                const habitId = canvas.dataset.habitId;
+                const habit = state.habits.find(h => h.id === habitId);
+                const preRolledXP = rollMysteryXP(habit);
+
+                // Populate the hidden prize underneath so the user literally uncovers their real reward
+                const prizeEl = canvas.parentElement.querySelector('.scratch-prize-xp');
+                const subEl = canvas.parentElement.querySelector('.scratch-prize-sub');
+                if (prizeEl) prizeEl.textContent = `🎉 +${preRolledXP} XP!`;
+                if (subEl) subEl.textContent = `Mystery bonus unlocked`;
+
                 const rect = canvas.getBoundingClientRect();
-                canvas.width = rect.width || 300;
-                canvas.height = rect.height || 82;
+                const dpr = Math.min(window.devicePixelRatio || 1, 2);
+                const cssW = rect.width || 300;
+                const cssH = rect.height || 88;
+                canvas.width = Math.round(cssW * dpr);
+                canvas.height = Math.round(cssH * dpr);
 
                 const ctx = canvas.getContext('2d');
-                const grad = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
-                grad.addColorStop(0, '#c9a227');
-                grad.addColorStop(0.5, '#f2d57e');
-                grad.addColorStop(1, '#a67c00');
-                ctx.fillStyle = grad;
-                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                ctx.scale(dpr, dpr);
 
+                // Rich metallic foil gradient
+                const grad = ctx.createLinearGradient(0, 0, cssW, cssH);
+                grad.addColorStop(0, '#b8911e');
+                grad.addColorStop(0.35, '#f4d984');
+                grad.addColorStop(0.65, '#cfa732');
+                grad.addColorStop(1, '#997208');
+                ctx.fillStyle = grad;
+                ctx.fillRect(0, 0, cssW, cssH);
+
+                // Subtle diagonal foil sheen lines
+                ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+                ctx.lineWidth = 2;
+                for (let x = -cssH; x < cssW + cssH; x += 18) {
+                    ctx.beginPath();
+                    ctx.moveTo(x, 0);
+                    ctx.lineTo(x + cssH, cssH);
+                    ctx.stroke();
+                }
+
+                // Foil prompt text
                 ctx.fillStyle = '#2b1e00';
-                ctx.font = 'bold 14px system-ui, sans-serif';
+                ctx.font = '700 14px system-ui, sans-serif';
                 ctx.textAlign = 'center';
                 ctx.textBaseline = 'middle';
-                ctx.fillText('✨ SCRATCH TO REVEAL MYSTERY XP ✨', canvas.width / 2, canvas.height / 2);
+                ctx.fillText('✨ RUB TO SCRATCH & REVEAL ✨', cssW / 2, cssH / 2);
 
                 let isDrawing = false;
                 let revealed = false;
-                let strokeCount = 0;
+                let lastPos = null;
+                let moveCount = 0;
 
                 const getPos = (e) => {
                     const r = canvas.getBoundingClientRect();
-                    const clientX = e.touches ? e.touches[0].clientX : e.clientX;
-                    const clientY = e.touches ? e.touches[0].clientY : e.clientY;
-                    return { x: clientX - r.left, y: clientY - r.top };
+                    return { x: e.clientX - r.left, y: e.clientY - r.top };
                 };
 
-                const scratchAt = (x, y) => {
+                const scratchLine = (from, to) => {
+                    ctx.save();
                     ctx.globalCompositeOperation = 'destination-out';
+                    ctx.lineCap = 'round';
+                    ctx.lineJoin = 'round';
+                    ctx.lineWidth = 34;
                     ctx.beginPath();
-                    ctx.arc(x, y, 22, 0, Math.PI * 2);
-                    ctx.fill();
-                    strokeCount++;
+                    ctx.moveTo(from.x, from.y);
+                    ctx.lineTo(to.x, to.y);
+                    ctx.stroke();
+                    ctx.restore();
+                };
 
-                    if (!revealed && strokeCount % 8 === 0) {
-                        const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
-                        let transparentPixels = 0;
-                        const totalSampled = Math.floor(imgData.length / 64);
-                        for (let i = 3; i < imgData.length; i += 64) {
-                            if (imgData[i] < 128) transparentPixels++;
-                        }
-                        if (transparentPixels / totalSampled > 0.35) {
-                            revealed = true;
-                            const member = canvas.dataset.member;
-                            const habitId = canvas.dataset.habitId;
-                            claimScratchCard(member, habitId);
-                        }
+                const checkReveal = () => {
+                    if (revealed) return;
+                    const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+                    let cleared = 0;
+                    const step = 64;
+                    const total = Math.floor(imgData.length / step);
+                    for (let i = 3; i < imgData.length; i += step) {
+                        if (imgData[i] < 128) cleared++;
+                    }
+                    if (cleared / total > 0.38) {
+                        revealed = true;
+                        isDrawing = false;
+                        canvas.classList.add('fading');
+                        if (prizeEl) prizeEl.classList.add('scratch-pop');
+                        if (navigator.vibrate) navigator.vibrate(35);
+                        setTimeout(() => {
+                            claimScratchCard(member, habitId, preRolledXP);
+                        }, 450);
                     }
                 };
 
-                const start = (e) => {
+                canvas.addEventListener('pointerdown', (e) => {
+                    if (revealed) return;
                     e.stopPropagation();
+                    canvas.setPointerCapture(e.pointerId);
                     isDrawing = true;
-                    const pos = getPos(e);
-                    scratchAt(pos.x, pos.y);
-                };
-                const move = (e) => {
+                    lastPos = getPos(e);
+                    scratchLine(lastPos, { x: lastPos.x + 0.1, y: lastPos.y + 0.1 });
+                });
+
+                canvas.addEventListener('pointermove', (e) => {
                     if (!isDrawing || revealed) return;
                     e.stopPropagation();
-                    if (e.cancelable) e.preventDefault();
                     const pos = getPos(e);
-                    scratchAt(pos.x, pos.y);
-                };
-                const end = (e) => {
+                    scratchLine(lastPos, pos);
+                    lastPos = pos;
+                    moveCount++;
+                    if (moveCount % 6 === 0) checkReveal();
+                });
+
+                const endScratch = (e) => {
+                    if (!isDrawing) return;
                     e.stopPropagation();
                     isDrawing = false;
+                    lastPos = null;
+                    checkReveal();
                 };
 
-                canvas.addEventListener('mousedown', start);
-                canvas.addEventListener('mousemove', move);
-                window.addEventListener('mouseup', end);
-                canvas.addEventListener('touchstart', start, { passive: true });
-                canvas.addEventListener('touchmove', move, { passive: false });
-                canvas.addEventListener('touchend', end, { passive: true });
+                canvas.addEventListener('pointerup', endScratch);
+                canvas.addEventListener('pointercancel', endScratch);
             });
         }
 
@@ -1619,7 +1710,7 @@
             reader.readAsText(file);
         }
 
-        // Direct Logging for Track Tab
+        // Direct Logging for Track Tab (Unticking also revokes any claimed Mystery XP for that habit/date)
         function toggleHabitDirect(dateStr, member, habitId, isDone) {
             if (!state.logs[dateStr]) state.logs[dateStr] = {};
             if (!state.logs[dateStr][member]) state.logs[dateStr][member] = {};
@@ -1630,6 +1721,13 @@
                 delete state.logs[dateStr][member][habitId];
                 if (Object.keys(state.logs[dateStr][member]).length === 0) delete state.logs[dateStr][member];
                 if (Object.keys(state.logs[dateStr]).length === 0) delete state.logs[dateStr];
+
+                // Remove any claimed mystery scratch XP for this habit on this date
+                if (state.scratchBonuses?.[dateStr]?.[member]?.[habitId]) {
+                    delete state.scratchBonuses[dateStr][member][habitId];
+                    if (Object.keys(state.scratchBonuses[dateStr][member]).length === 0) delete state.scratchBonuses[dateStr][member];
+                    if (Object.keys(state.scratchBonuses[dateStr]).length === 0) delete state.scratchBonuses[dateStr];
+                }
             }
             saveData();
         }
@@ -1714,6 +1812,7 @@
             const hList = document.getElementById('habits-list');
             hList.innerHTML = activeHabits.map(h => {
                 const startVal = (h.createdDate && h.createdDate !== LEGACY_START_DATE) ? h.createdDate : '';
+                const maxMystery = h.maxMysteryXP || DEFAULT_MAX_MYSTERY_XP;
                 return `
                 <div class="panel habit-row" style="display:flex; flex-direction:column; margin-bottom:10px;">
                     <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; margin-bottom: 8px;">
@@ -1732,6 +1831,9 @@
                             <span>-</span>
                             <input type="time" class="habit-date-input" value="${h.endTime || ''}" onchange="updateHabitTime('${h.id}', 'endTime', this.value)" title="Preferred end time">
                         </div>
+                        <label>Max Mystery XP:
+                            <input type="number" class="habit-num-input" min="1" value="${maxMystery}" onchange="updateHabitMaxMystery('${h.id}', this.value)" title="Max mystery XP">
+                        </label>
                     </div>
                     <div style="display:flex; flex-wrap:wrap; gap:6px;">
                         ${state.members.map(m => `
@@ -2201,6 +2303,7 @@
                         const claimedXP = state.scratchBonuses?.[todayStr]?.[selectedRewardMember]?.[h.id];
                         const isHabitDoneToday = Boolean(state.logs[todayStr]?.[selectedRewardMember]?.[h.id]);
                         const windowText = `${formatTime12h(h.startTime)} - ${formatTime12h(h.endTime)}`;
+                        const maxXP = h.maxMysteryXP || DEFAULT_MAX_MYSTERY_XP;
 
                         if (claimedXP) {
                             html += `
@@ -2222,11 +2325,11 @@
                                 <div class="scratch-card-wrapper">
                                     <div class="scratch-card-meta">
                                         <strong>${h.name}</strong>
-                                        <span class="scratch-live-badge">⏰ ${windowText}</span>
+                                        <span class="scratch-live-badge">⏰ ${windowText} &bull; Up to +${maxXP} XP</span>
                                     </div>
                                     <div class="scratch-box">
                                         <div class="scratch-underneath">
-                                            <div class="scratch-prize-xp">🎁 Up to +30 XP!</div>
+                                            <div class="scratch-prize-xp">🎁 Mystery XP</div>
                                             <div class="scratch-prize-sub">Keep scratching...</div>
                                         </div>
                                         <canvas class="scratch-canvas" data-member="${selectedRewardMember}" data-habit-id="${h.id}"></canvas>
@@ -2242,7 +2345,7 @@
                                     </div>
                                     <div class="scratch-box locked">
                                         <div class="scratch-underneath">
-                                            <div class="scratch-prize-xp">🔒 Eligible for Mystery XP</div>
+                                            <div class="scratch-prize-xp">🔒 Eligible for up to +${maxXP} XP</div>
                                             <div class="scratch-prize-sub">Tick "${h.name}" on Track to unlock scratch card</div>
                                         </div>
                                     </div>
