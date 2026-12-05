@@ -690,10 +690,15 @@
             margin-bottom: 10px;
             box-shadow: 0 4px 14px rgba(255, 215, 0, 0.08);
         }
+        .scratch-card-wrapper.eligible-locked {
+            border-color: rgba(129, 199, 132, 0.35);
+            box-shadow: none;
+        }
         .scratch-card-meta {
             display: flex;
             justify-content: space-between;
             align-items: center;
+            gap: 8px;
             margin-bottom: 8px;
             font-size: 0.82em;
         }
@@ -705,6 +710,17 @@
             border-radius: 10px;
             font-size: 0.85em;
             font-weight: 700;
+            white-space: nowrap;
+        }
+        .scratch-eligible-badge {
+            background: rgba(76, 175, 80, 0.14);
+            color: #81c784;
+            border: 1px solid rgba(129, 199, 132, 0.4);
+            padding: 2px 8px;
+            border-radius: 10px;
+            font-size: 0.85em;
+            font-weight: 700;
+            white-space: nowrap;
         }
         .scratch-box {
             position: relative;
@@ -721,19 +737,29 @@
             -webkit-user-select: none;
             touch-action: none;
         }
+        .scratch-box.locked {
+            background: linear-gradient(135deg, #1b221c 0%, #141815 100%);
+            border: 1px dashed rgba(129, 199, 132, 0.35);
+            touch-action: auto;
+        }
         .scratch-underneath {
             text-align: center;
+            padding: 0 10px;
             pointer-events: none;
         }
         .scratch-prize-xp {
-            font-size: 1.35em;
+            font-size: 1.25em;
             font-weight: 800;
             color: #ffd700;
+        }
+        .scratch-box.locked .scratch-prize-xp {
+            font-size: 1em;
+            color: #81c784;
         }
         .scratch-prize-sub {
             font-size: 0.78em;
             color: var(--text-muted);
-            margin-top: 2px;
+            margin-top: 3px;
         }
         .scratch-canvas {
             position: absolute;
@@ -1066,7 +1092,6 @@
             if (startMins <= endMins) {
                 return nowMins >= startMins && nowMins < endMins;
             }
-            // Overnight window support
             return nowMins >= startMins || nowMins < endMins;
         }
         
@@ -1205,13 +1230,13 @@
         const SWIPE_THRESHOLD = 60;
 
         document.addEventListener('touchstart', e => {
-            if (e.target.closest('.scratch-box')) return;
+            if (e.target.closest('.scratch-canvas')) return;
             touchstartX = e.changedTouches[0].screenX;
             touchstartY = e.changedTouches[0].screenY;
         }, {passive: true});
 
         document.addEventListener('touchend', e => {
-            if (e.target.closest('.scratch-box')) return;
+            if (e.target.closest('.scratch-canvas')) return;
             touchendX = e.changedTouches[0].screenX;
             touchendY = e.changedTouches[0].screenY;
             handleSwipe();
@@ -1356,18 +1381,20 @@
             }
         }
 
-        // --- Scratch Card Award Logic ---
+        // --- Scratch Card Award Logic (Requires habit to be ticked today) ---
         function claimScratchCard(member, habitId) {
             const todayStr = getLocalDateStr(new Date());
             const habit = state.habits.find(h => h.id === habitId);
-            if (!habit || !isWithinTimeWindow(habit.startTime, habit.endTime)) {
+            const isHabitDoneToday = Boolean(state.logs[todayStr]?.[member]?.[habitId]);
+
+            if (!habit || !isHabitDoneToday || !isWithinTimeWindow(habit.startTime, habit.endTime)) {
                 renderRewards();
                 return;
             }
             if (!state.scratchBonuses) state.scratchBonuses = {};
             if (!state.scratchBonuses[todayStr]) state.scratchBonuses[todayStr] = {};
             if (!state.scratchBonuses[todayStr][member]) state.scratchBonuses[todayStr][member] = {};
-            if (state.scratchBonuses[todayStr][member][habitId]) return; // Already claimed today
+            if (state.scratchBonuses[todayStr][member][habitId]) return;
 
             const randomXP = Math.floor(Math.random() * (MAX_SCRATCH_XP - MIN_SCRATCH_XP + 1)) + MIN_SCRATCH_XP;
             state.scratchBonuses[todayStr][member][habitId] = randomXP;
@@ -1382,7 +1409,6 @@
                 canvas.height = rect.height || 82;
 
                 const ctx = canvas.getContext('2d');
-                // Paint metallic gold/silver foil
                 const grad = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
                 grad.addColorStop(0, '#c9a227');
                 grad.addColorStop(0.5, '#f2d57e');
@@ -1390,7 +1416,6 @@
                 ctx.fillStyle = grad;
                 ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-                // Shimmer text
                 ctx.fillStyle = '#2b1e00';
                 ctx.font = 'bold 14px system-ui, sans-serif';
                 ctx.textAlign = 'center';
@@ -1943,7 +1968,6 @@
                 <div class="report-day-name">Sun</div>
             `;
 
-            // Calculate stats for all members so ranks stay accurate even when filtered
             let memberStats = [];
 
             state.members.forEach((member, memberIndex) => {
@@ -2017,7 +2041,6 @@
 
             let html = '';
 
-            // Show full leaderboard only when viewing All Profiles
             if (selectedProfile === 'ALL' && memberStats.length > 0) {
                 html += `
                     <div class="medal-tally-container">
@@ -2176,30 +2199,56 @@
                     `;
                     liveScratchHabits.forEach(h => {
                         const claimedXP = state.scratchBonuses?.[todayStr]?.[selectedRewardMember]?.[h.id];
+                        const isHabitDoneToday = Boolean(state.logs[todayStr]?.[selectedRewardMember]?.[h.id]);
                         const windowText = `${formatTime12h(h.startTime)} - ${formatTime12h(h.endTime)}`;
 
-                        html += `
-                            <div class="scratch-card-wrapper">
-                                <div class="scratch-card-meta">
-                                    <strong>${h.name}</strong>
-                                    <span class="scratch-live-badge">⏰ ${windowText}</span>
-                                </div>
-                                <div class="scratch-box">
-                                    ${claimedXP ? `
+                        if (claimedXP) {
+                            html += `
+                                <div class="scratch-card-wrapper">
+                                    <div class="scratch-card-meta">
+                                        <strong>${h.name}</strong>
+                                        <span class="scratch-live-badge">⏰ ${windowText}</span>
+                                    </div>
+                                    <div class="scratch-box">
                                         <div class="scratch-underneath">
                                             <div class="scratch-prize-xp">🎉 +${claimedXP} XP Claimed!</div>
                                             <div class="scratch-prize-sub">Added to ${selectedRewardMember}'s points</div>
                                         </div>
-                                    ` : `
+                                    </div>
+                                </div>
+                            `;
+                        } else if (isHabitDoneToday) {
+                            html += `
+                                <div class="scratch-card-wrapper">
+                                    <div class="scratch-card-meta">
+                                        <strong>${h.name}</strong>
+                                        <span class="scratch-live-badge">⏰ ${windowText}</span>
+                                    </div>
+                                    <div class="scratch-box">
                                         <div class="scratch-underneath">
                                             <div class="scratch-prize-xp">🎁 Up to +30 XP!</div>
                                             <div class="scratch-prize-sub">Keep scratching...</div>
                                         </div>
                                         <canvas class="scratch-canvas" data-member="${selectedRewardMember}" data-habit-id="${h.id}"></canvas>
-                                    `}
+                                    </div>
                                 </div>
-                            </div>
-                        `;
+                            `;
+                        } else {
+                            html += `
+                                <div class="scratch-card-wrapper eligible-locked">
+                                    <div class="scratch-card-meta">
+                                        <strong>${h.name}</strong>
+                                        <span class="scratch-eligible-badge">Eligible &bull; ${windowText}</span>
+                                    </div>
+                                    <div class="scratch-box locked">
+                                        <div class="scratch-underneath">
+                                            <div class="scratch-prize-xp">🔒 Eligible for Mystery XP</div>
+                                            <div class="scratch-prize-sub">Tick "${h.name}" on Track to unlock scratch card</div>
+                                        </div>
+                                    </div>
+                                </div>
+                            `;
+                        }
                     });
                     html += `</div>`;
                 }
