@@ -719,6 +719,16 @@
             font-weight: 700;
             white-space: nowrap;
         }
+        .scratch-override-badge {
+            background: rgba(79, 195, 247, 0.16);
+            color: #4fc3f7;
+            border: 1px solid rgba(79, 195, 247, 0.45);
+            padding: 2px 8px;
+            border-radius: 10px;
+            font-size: 0.85em;
+            font-weight: 700;
+            white-space: nowrap;
+        }
         .scratch-eligible-badge {
             background: rgba(76, 175, 80, 0.14);
             color: #81c784;
@@ -1076,7 +1086,7 @@
 
     <script>
         // State Management
-        let state = { members: [], habits: [], logs: {}, bonuses: {}, treats: [], redemptions: {}, scratchBonuses: {} };
+        let state = { members: [], habits: [], logs: {}, bonuses: {}, treats: [], redemptions: {}, scratchBonuses: {}, scratchOverrides: {} };
         const STORAGE_KEY = 'family_habit_tracker_data';
         const LEGACY_START_DATE = '1970-01-01';
         
@@ -1119,6 +1129,20 @@
             }
             return nowMins >= startMins || nowMins < endMins;
         }
+
+        function isAfterTimeWindow(startTime, endTime) {
+            if (!startTime || !endTime) return false;
+            const now = new Date();
+            const nowMins = now.getHours() * 60 + now.getMinutes();
+            const [sh, sm] = startTime.split(':').map(Number);
+            const [eh, em] = endTime.split(':').map(Number);
+            const startMins = sh * 60 + sm;
+            const endMins = eh * 60 + em;
+            if (startMins <= endMins) {
+                return nowMins >= endMins;
+            }
+            return nowMins >= endMins && nowMins < startMins;
+        }
         
         // Track Habits: Week State
         let currentWeekStart = new Date();
@@ -1138,6 +1162,7 @@
             if (!state.treats) state.treats = [];
             if (!state.redemptions) state.redemptions = {};
             if (!state.scratchBonuses) state.scratchBonuses = {};
+            if (!state.scratchOverrides) state.scratchOverrides = {};
             state.habits.forEach(h => {
                 if (!h.createdDate) h.createdDate = LEGACY_START_DATE;
                 if (!h.assignedDates) h.assignedDates = {};
@@ -1423,7 +1448,7 @@
             }
         }
 
-        // --- Scratch Card Award Logic (Requires habit to be ticked today) ---
+        // --- Scratch Card Award Logic (Requires habit to be ticked today + within window OR on-time override) ---
         function rollMysteryXP(habit) {
             const maxXP = (habit && habit.maxMysteryXP > 0) ? habit.maxMysteryXP : DEFAULT_MAX_MYSTERY_XP;
             const minXP = Math.min(5, maxXP);
@@ -1434,8 +1459,9 @@
             const todayStr = getLocalDateStr(new Date());
             const habit = state.habits.find(h => h.id === habitId);
             const isHabitDoneToday = Boolean(state.logs[todayStr]?.[member]?.[habitId]);
+            const hasOverride = Boolean(state.scratchOverrides?.[todayStr]?.[member]?.[habitId]);
 
-            if (!habit || !isHabitDoneToday || !isWithinTimeWindow(habit.startTime, habit.endTime)) {
+            if (!habit || !isHabitDoneToday || (!isWithinTimeWindow(habit.startTime, habit.endTime) && !hasOverride)) {
                 renderRewards();
                 return;
             }
@@ -1456,7 +1482,6 @@
                 const habit = state.habits.find(h => h.id === habitId);
                 const preRolledXP = rollMysteryXP(habit);
 
-                // Populate the hidden prize underneath so the user literally uncovers their real reward
                 const prizeEl = canvas.parentElement.querySelector('.scratch-prize-xp');
                 const subEl = canvas.parentElement.querySelector('.scratch-prize-sub');
                 if (prizeEl) prizeEl.textContent = `🎉 +${preRolledXP} XP!`;
@@ -1472,7 +1497,6 @@
                 const ctx = canvas.getContext('2d');
                 ctx.scale(dpr, dpr);
 
-                // Rich metallic foil gradient
                 const grad = ctx.createLinearGradient(0, 0, cssW, cssH);
                 grad.addColorStop(0, '#b8911e');
                 grad.addColorStop(0.35, '#f4d984');
@@ -1481,7 +1505,6 @@
                 ctx.fillStyle = grad;
                 ctx.fillRect(0, 0, cssW, cssH);
 
-                // Subtle diagonal foil sheen lines
                 ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
                 ctx.lineWidth = 2;
                 for (let x = -cssH; x < cssW + cssH; x += 18) {
@@ -1491,7 +1514,6 @@
                     ctx.stroke();
                 }
 
-                // Foil prompt text
                 ctx.fillStyle = '#2b1e00';
                 ctx.font = '700 14px system-ui, sans-serif';
                 ctx.textAlign = 'center';
@@ -1710,13 +1732,30 @@
             reader.readAsText(file);
         }
 
-        // Direct Logging for Track Tab (Unticking also revokes any claimed Mystery XP for that habit/date)
+        // Direct Logging for Track Tab (Late-tick On-Time Override + Untick Revocation)
         function toggleHabitDirect(dateStr, member, habitId, isDone) {
             if (!state.logs[dateStr]) state.logs[dateStr] = {};
             if (!state.logs[dateStr][member]) state.logs[dateStr][member] = {};
             
             if (isDone) {
                 state.logs[dateStr][member][habitId] = true;
+
+                // Option 1: If ticking today after the preferred window has passed, ask if completed on time
+                const todayStr = getLocalDateStr(new Date());
+                if (dateStr === todayStr) {
+                    const habit = state.habits.find(h => h.id === habitId);
+                    if (habit && habit.startTime && habit.endTime && isAfterTimeWindow(habit.startTime, habit.endTime)) {
+                        const completedOnTime = confirm(
+                            `Past ${formatTime12h(habit.endTime)} — did ${member} complete "${habit.name}" on time?\n\nOK = Unlock today's Mystery Scratch Card\nCancel = Log habit only`
+                        );
+                        if (completedOnTime) {
+                            if (!state.scratchOverrides) state.scratchOverrides = {};
+                            if (!state.scratchOverrides[dateStr]) state.scratchOverrides[dateStr] = {};
+                            if (!state.scratchOverrides[dateStr][member]) state.scratchOverrides[dateStr][member] = {};
+                            state.scratchOverrides[dateStr][member][habitId] = true;
+                        }
+                    }
+                }
             } else {
                 delete state.logs[dateStr][member][habitId];
                 if (Object.keys(state.logs[dateStr][member]).length === 0) delete state.logs[dateStr][member];
@@ -1727,6 +1766,13 @@
                     delete state.scratchBonuses[dateStr][member][habitId];
                     if (Object.keys(state.scratchBonuses[dateStr][member]).length === 0) delete state.scratchBonuses[dateStr][member];
                     if (Object.keys(state.scratchBonuses[dateStr]).length === 0) delete state.scratchBonuses[dateStr];
+                }
+
+                // Remove any one-day on-time override for this habit on this date
+                if (state.scratchOverrides?.[dateStr]?.[member]?.[habitId]) {
+                    delete state.scratchOverrides[dateStr][member][habitId];
+                    if (Object.keys(state.scratchOverrides[dateStr][member]).length === 0) delete state.scratchOverrides[dateStr][member];
+                    if (Object.keys(state.scratchOverrides[dateStr]).length === 0) delete state.scratchOverrides[dateStr];
                 }
             }
             saveData();
@@ -2282,14 +2328,17 @@
                 </div>
             `;
 
-            // LIVE MYSTERY SCRATCH CARDS (Active only during habit's preferred time window in current month)
+            // LIVE MYSTERY SCRATCH CARDS (Active during habit's preferred time window OR with today's On-Time Override)
             const now = new Date();
             const isCurrentMonth = (year === now.getFullYear() && monthIndex === now.getMonth());
             const todayStr = getLocalDateStr(now);
 
             if (isCurrentMonth) {
                 const liveScratchHabits = getActiveHabitsForMemberOnDate(selectedRewardMember, todayStr)
-                    .filter(h => isWithinTimeWindow(h.startTime, h.endTime));
+                    .filter(h => (h.startTime && h.endTime) && (
+                        isWithinTimeWindow(h.startTime, h.endTime) ||
+                        Boolean(state.scratchOverrides?.[todayStr]?.[selectedRewardMember]?.[h.id])
+                    ));
 
                 if (liveScratchHabits.length > 0) {
                     html += `
@@ -2302,15 +2351,20 @@
                     liveScratchHabits.forEach(h => {
                         const claimedXP = state.scratchBonuses?.[todayStr]?.[selectedRewardMember]?.[h.id];
                         const isHabitDoneToday = Boolean(state.logs[todayStr]?.[selectedRewardMember]?.[h.id]);
+                        const hasOverride = Boolean(state.scratchOverrides?.[todayStr]?.[selectedRewardMember]?.[h.id]);
+                        const inWindow = isWithinTimeWindow(h.startTime, h.endTime);
                         const windowText = `${formatTime12h(h.startTime)} - ${formatTime12h(h.endTime)}`;
                         const maxXP = h.maxMysteryXP || DEFAULT_MAX_MYSTERY_XP;
+                        const badgeHtml = (!inWindow && hasOverride)
+                            ? `<span class="scratch-override-badge">🔓 On-Time Override</span>`
+                            : `<span class="scratch-live-badge">⏰ ${windowText} &bull; Up to +${maxXP} XP</span>`;
 
                         if (claimedXP) {
                             html += `
                                 <div class="scratch-card-wrapper">
                                     <div class="scratch-card-meta">
                                         <strong>${h.name}</strong>
-                                        <span class="scratch-live-badge">⏰ ${windowText}</span>
+                                        ${(!inWindow && hasOverride) ? `<span class="scratch-override-badge">🔓 On-Time Override</span>` : `<span class="scratch-live-badge">⏰ ${windowText}</span>`}
                                     </div>
                                     <div class="scratch-box">
                                         <div class="scratch-underneath">
@@ -2325,7 +2379,7 @@
                                 <div class="scratch-card-wrapper">
                                     <div class="scratch-card-meta">
                                         <strong>${h.name}</strong>
-                                        <span class="scratch-live-badge">⏰ ${windowText} &bull; Up to +${maxXP} XP</span>
+                                        ${badgeHtml}
                                     </div>
                                     <div class="scratch-box">
                                         <div class="scratch-underneath">
