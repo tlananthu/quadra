@@ -827,15 +827,41 @@
             background: var(--card-bg);
             border: 1px solid var(--border);
             border-radius: 12px;
-            padding: 13px;
+            padding: 10px;
             display: flex;
             flex-direction: column;
             justify-content: space-between;
             gap: 10px;
             transition: border-color 0.2s, transform 0.1s;
+            overflow: hidden;
         }
         .voucher-card.eligible {
             border-color: rgba(255, 255, 255, 0.18);
+        }
+        .voucher-img-wrap {
+            position: relative;
+            width: 100%;
+            height: 86px;
+            border-radius: 8px;
+            overflow: hidden;
+            background: linear-gradient(135deg, #24262b 0%, #16171a 100%);
+            border: 1px solid rgba(255, 255, 255, 0.06);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            margin-bottom: 8px;
+        }
+        .voucher-img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            display: block;
+            transition: opacity 0.25s ease;
+        }
+        .voucher-img.icon-mode {
+            width: 56px;
+            height: 56px;
+            object-fit: contain;
         }
         .voucher-top {
             display: flex;
@@ -845,7 +871,7 @@
         }
         .voucher-name {
             font-weight: 700;
-            font-size: 0.98em;
+            font-size: 0.95em;
             line-height: 1.25;
             word-break: break-word;
         }
@@ -1088,6 +1114,7 @@
         // State Management
         let state = { members: [], habits: [], logs: {}, bonuses: {}, treats: [], redemptions: {}, scratchBonuses: {}, scratchOverrides: {} };
         const STORAGE_KEY = 'family_habit_tracker_data';
+        const TREAT_IMG_CACHE_KEY = 'habit_treat_image_cache';
         const LEGACY_START_DATE = '1970-01-01';
         
         // Color Palette for Members
@@ -1100,6 +1127,100 @@
 
         // Global Profile Filter ('ALL' by default)
         let selectedProfile = 'ALL';
+
+        // --- Open-Source Treat Image Resolver (Wikimedia Commons + OpenMoji Fallback) ---
+        let treatImageCache = {};
+        const pendingImageLookups = new Set();
+
+        try {
+            treatImageCache = JSON.parse(localStorage.getItem(TREAT_IMG_CACHE_KEY) || '{}');
+        } catch (e) {
+            treatImageCache = {};
+        }
+
+        function getOpenMojiFallback(treatName) {
+            const q = (treatName || '').toLowerCase();
+            const map = [
+                { keys: ['book', 'novel', 'comic', 'read'], code: '1F4DA' },
+                { keys: ['bun', 'bread', 'bakery', 'croissant', 'puff'], code: '1F950' },
+                { keys: ['pizza'], code: '1F355' },
+                { keys: ['football', 'soccer'], code: '26BD' },
+                { keys: ['card', 'trading', 'match'], code: '1F0CF' },
+                { keys: ['ice cream', 'gelato', 'cone'], code: '1F366' },
+                { keys: ['cake', 'pastry', 'cupcake', 'donut', 'sweet', 'chocolate'], code: '1F370' },
+                { keys: ['movie', 'film', 'cinema', 'tv'], code: '1F3AC' },
+                { keys: ['game', 'play', 'video', 'console'], code: '1F3AE' },
+                { keys: ['coin', 'currency', 'note', 'money'], code: '1FA99' },
+                { keys: ['music', 'flute', 'violin', 'guitar'], code: '1F3B5' },
+                { keys: ['dosa', 'food', 'dinner', 'snack', 'burger', 'sandwich'], code: '1F37D' },
+                { keys: ['toy', 'lego', 'puzzle', 'board'], code: '1F9E9' }
+            ];
+            for (const entry of map) {
+                if (entry.keys.some(k => q.includes(k))) {
+                    return `https://cdn.jsdelivr.net/gh/hfg-gmuend/openmoji@15.0.0/color/svg/${entry.code}.svg`;
+                }
+            }
+            return 'https://cdn.jsdelivr.net/gh/hfg-gmuend/openmoji@15.0.0/color/svg/1F381.svg';
+        }
+
+        async function resolveTreatImages() {
+            const imgs = document.querySelectorAll('img.voucher-img[data-treat-name]');
+            imgs.forEach(async (img) => {
+                const name = img.dataset.treatName;
+                const cacheKey = name.trim().toLowerCase();
+                if (!cacheKey) return;
+
+                if (treatImageCache[cacheKey]) {
+                    const cached = treatImageCache[cacheKey];
+                    img.src = cached.url;
+                    img.classList.toggle('icon-mode', Boolean(cached.isIcon));
+                    return;
+                }
+
+                if (pendingImageLookups.has(cacheKey)) return;
+                pendingImageLookups.add(cacheKey);
+
+                try {
+                    const apiUrl = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(name + ' filetype:bitmap')}&gsrlimit=5&prop=imageinfo&iiprop=url&iiurlwidth=360&format=json&origin=*`;
+                    const resp = await fetch(apiUrl);
+                    const data = await resp.json();
+                    let foundUrl = null;
+
+                    if (data && data.query && data.query.pages) {
+                        const pages = Object.values(data.query.pages);
+                        for (const p of pages) {
+                            const thumb = p.imageinfo && p.imageinfo[0] && p.imageinfo[0].thumburl;
+                            if (thumb && /\.(jpe?g|png|webp)(\?|$)/i.test(thumb)) {
+                                foundUrl = thumb;
+                                break;
+                            }
+                        }
+                    }
+
+                    const result = foundUrl
+                        ? { url: foundUrl, isIcon: false }
+                        : { url: getOpenMojiFallback(name), isIcon: true };
+
+                    treatImageCache[cacheKey] = result;
+                    try {
+                        localStorage.setItem(TREAT_IMG_CACHE_KEY, JSON.stringify(treatImageCache));
+                    } catch (e) {}
+
+                    document.querySelectorAll(`img.voucher-img[data-treat-name]`).forEach(el => {
+                        if (el.dataset.treatName.trim().toLowerCase() === cacheKey) {
+                            el.src = result.url;
+                            el.classList.toggle('icon-mode', result.isIcon);
+                        }
+                    });
+                } catch (err) {
+                    const fallback = getOpenMojiFallback(name);
+                    img.src = fallback;
+                    img.classList.add('icon-mode');
+                } finally {
+                    pendingImageLookups.delete(cacheKey);
+                }
+            });
+        }
 
         // Date & Time Utilities
         const getLocalDateStr = (d) => {
@@ -1740,7 +1861,6 @@
             if (isDone) {
                 state.logs[dateStr][member][habitId] = true;
 
-                // Option 1: If ticking today after the preferred window has passed, ask if completed on time
                 const todayStr = getLocalDateStr(new Date());
                 if (dateStr === todayStr) {
                     const habit = state.habits.find(h => h.id === habitId);
@@ -1761,14 +1881,12 @@
                 if (Object.keys(state.logs[dateStr][member]).length === 0) delete state.logs[dateStr][member];
                 if (Object.keys(state.logs[dateStr]).length === 0) delete state.logs[dateStr];
 
-                // Remove any claimed mystery scratch XP for this habit on this date
                 if (state.scratchBonuses?.[dateStr]?.[member]?.[habitId]) {
                     delete state.scratchBonuses[dateStr][member][habitId];
                     if (Object.keys(state.scratchBonuses[dateStr][member]).length === 0) delete state.scratchBonuses[dateStr][member];
                     if (Object.keys(state.scratchBonuses[dateStr]).length === 0) delete state.scratchBonuses[dateStr];
                 }
 
-                // Remove any one-day on-time override for this habit on this date
                 if (state.scratchOverrides?.[dateStr]?.[member]?.[habitId]) {
                     delete state.scratchOverrides[dateStr][member][habitId];
                     if (Object.keys(state.scratchOverrides[dateStr][member]).length === 0) delete state.scratchOverrides[dateStr][member];
@@ -2431,6 +2549,12 @@
                     const disabled = limitReached || !canAfford;
                     const progressPct = Math.min(100, Math.round((availableXP / t.cost) * 100));
 
+                    const cacheKey = t.name.trim().toLowerCase();
+                    const cachedImg = treatImageCache[cacheKey];
+                    const initialSrc = cachedImg ? cachedImg.url : getOpenMojiFallback(t.name);
+                    const isIcon = cachedImg ? cachedImg.isIcon : true;
+                    const safeName = t.name.replace(/"/g, '&quot;');
+
                     let btnLabel = 'Redeem';
                     if (limitReached) btnLabel = 'Limit Reached';
                     else if (!canAfford) btnLabel = `Need ${t.cost - availableXP} XP`;
@@ -2438,6 +2562,9 @@
                     html += `
                         <div class="voucher-card ${!disabled ? 'eligible' : ''}">
                             <div>
+                                <div class="voucher-img-wrap">
+                                    <img class="voucher-img ${isIcon ? 'icon-mode' : ''}" src="${initialSrc}" data-treat-name="${safeName}" alt="${safeName}" loading="lazy" onerror="this.onerror=null; this.src='${getOpenMojiFallback(t.name)}'; this.classList.add('icon-mode');">
+                                </div>
                                 <div class="voucher-top">
                                     <div class="voucher-name">${t.name}</div>
                                     <span class="voucher-quota ${limitReached ? 'exhausted' : ''}">${leftCount} left</span>
@@ -2481,6 +2608,7 @@
 
             redeemContainer.innerHTML = html;
             initScratchCanvases();
+            resolveTreatImages();
         }
 
         // Initialize
