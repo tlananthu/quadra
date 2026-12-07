@@ -360,12 +360,37 @@
             font-weight: bold;
         }
 
-        /* Styling for the Bonus Boxes (Track Tab) */
-        .day-box.bonus-active {
-            background: rgba(255, 215, 0, 0.15); 
-            border-color: #ffd700;
+        /* Bonus Action Button in Track Grid */
+        .bonus-btn-cell {
+            width: 100%;
+            max-width: 34px;
+            aspect-ratio: 1 / 1;
+            border: 1px solid rgba(255, 215, 0, 0.35);
+            border-radius: 8px;
+            background: rgba(255, 215, 0, 0.06);
             color: #ffd700;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            padding: 0;
+            font-family: inherit;
+            transition: transform 0.1s, background 0.15s, border-color 0.15s;
         }
+        .bonus-btn-cell:active {
+            transform: scale(0.92);
+        }
+        .bonus-btn-cell.today-box:not(.bonus-active) {
+            border-color: var(--primary-light);
+        }
+        .bonus-btn-cell.bonus-active {
+            background: rgba(255, 215, 0, 0.2); 
+            border: 2px solid #ffd700;
+            color: #ffd700;
+            font-weight: bold;
+        }
+
+        /* Styling for Perfect Day Box */
         .day-box.perfect-active {
             background: rgba(255, 152, 0, 0.15); 
             border-color: #ff9800;
@@ -378,6 +403,88 @@
             height: 1px;
             background: var(--border);
             margin: 4px 0;
+        }
+
+        /* CUSTOM EXTRA BONUS MODAL */
+        .bonus-modal-backdrop {
+            position: fixed;
+            inset: 0;
+            background: rgba(0, 0, 0, 0.72);
+            backdrop-filter: blur(4px);
+            -webkit-backdrop-filter: blur(4px);
+            display: none;
+            align-items: center;
+            justify-content: center;
+            z-index: 2000;
+            padding: 16px;
+        }
+        .bonus-modal-backdrop.open {
+            display: flex;
+        }
+        .bonus-modal {
+            width: 100%;
+            max-width: 360px;
+            background: var(--card-bg);
+            border: 1px solid rgba(255, 215, 0, 0.45);
+            border-radius: 16px;
+            padding: 18px;
+            box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6);
+        }
+        .bonus-modal-title {
+            font-size: 1.05em;
+            font-weight: 700;
+            color: #ffd700;
+            margin-bottom: 4px;
+        }
+        .bonus-modal-sub {
+            font-size: 0.85em;
+            color: var(--text-muted);
+            margin-bottom: 14px;
+        }
+        .bonus-presets {
+            display: grid;
+            grid-template-columns: repeat(5, 1fr);
+            gap: 6px;
+            margin-bottom: 14px;
+        }
+        .bonus-preset-btn {
+            padding: 8px 4px;
+            border-radius: 8px;
+            border: 1px solid var(--border);
+            background: var(--bg);
+            color: var(--text);
+            font-weight: 700;
+            font-size: 0.88em;
+            cursor: pointer;
+            transition: all 0.15s;
+        }
+        .bonus-preset-btn.selected {
+            background: rgba(255, 215, 0, 0.2);
+            border-color: #ffd700;
+            color: #ffd700;
+        }
+        .bonus-slider-row {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            margin-bottom: 16px;
+        }
+        .bonus-slider {
+            flex: 1;
+            accent-color: #ffd700;
+            cursor: pointer;
+        }
+        .bonus-num-input {
+            width: 72px !important;
+            flex: none !important;
+            text-align: center;
+            font-weight: 700;
+            color: #ffd700 !important;
+            padding: 6px !important;
+        }
+        .bonus-modal-actions {
+            display: flex;
+            gap: 8px;
         }
 
         /* REPORTS: Leaderboard Medal Tally */
@@ -1000,7 +1107,7 @@
             input[type="text"], input[type="number"], input[type="month"], input[type="date"], input[type="time"] { flex: 1; }
             button.btn { width: auto; }
             .voucher-btn { width: 100% !important; }
-            .day-box { max-width: 38px; }
+            .day-box, .bonus-btn-cell { max-width: 38px; }
             .catalog-grid { grid-template-columns: repeat(3, 1fr); }
         }
     </style>
@@ -1110,6 +1217,30 @@
         </div>
     </div>
 
+    <!-- CUSTOM EXTRA BONUS MODAL -->
+    <div id="bonus-modal-backdrop" class="bonus-modal-backdrop" onclick="if(event.target === this) closeBonusModal()">
+        <div class="bonus-modal">
+            <div class="bonus-modal-title">⭐ Award Extra Bonus XP</div>
+            <div id="bonus-modal-sub" class="bonus-modal-sub"></div>
+            <div class="bonus-presets">
+                <button type="button" class="bonus-preset-btn" data-val="10" onclick="setBonusInput(10)">+10</button>
+                <button type="button" class="bonus-preset-btn" data-val="20" onclick="setBonusInput(20)">+20</button>
+                <button type="button" class="bonus-preset-btn" data-val="30" onclick="setBonusInput(30)">+30</button>
+                <button type="button" class="bonus-preset-btn" data-val="40" onclick="setBonusInput(40)">+40</button>
+                <button type="button" class="bonus-preset-btn" data-val="50" onclick="setBonusInput(50)">+50</button>
+            </div>
+            <div class="bonus-slider-row">
+                <input type="range" id="bonus-xp-slider" class="bonus-slider" min="1" max="50" value="25" oninput="setBonusInput(this.value)">
+                <input type="number" id="bonus-xp-input" class="bonus-num-input" min="1" max="50" value="25" oninput="syncBonusFromNumber(this.value)">
+            </div>
+            <div class="bonus-modal-actions">
+                <button type="button" class="btn" style="flex:1;" onclick="saveCustomBonus()">Save</button>
+                <button type="button" id="bonus-remove-btn" class="btn btn-danger" style="flex:1; display:none;" onclick="clearCustomBonus()">Remove</button>
+                <button type="button" class="btn btn-secondary" style="flex:1;" onclick="closeBonusModal()">Cancel</button>
+            </div>
+        </div>
+    </div>
+
     <!-- FIXED BOTTOM NAVIGATION -->
     <nav class="bottom-nav" aria-label="Main navigation">
         <div class="bottom-nav-inner">
@@ -1146,9 +1277,13 @@
         const MAX_DAILY_XP = 100;
         const XP_PER_LEVEL = 500;
         const DEFAULT_MAX_MYSTERY_XP = 30;
+        const MAX_EXTRA_BONUS_XP = 50;
 
         // Global Profile Filter ('ALL' by default)
         let selectedProfile = 'ALL';
+
+        // Active Bonus Modal Target
+        let bonusModalTarget = { dateStr: null, member: null };
 
         const escapeAttr = (str) => String(str || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
@@ -1429,13 +1564,13 @@
         const SWIPE_THRESHOLD = 60;
 
         document.addEventListener('touchstart', e => {
-            if (e.target.closest('.scratch-canvas')) return;
+            if (e.target.closest('.scratch-canvas') || e.target.closest('.bonus-modal-backdrop')) return;
             touchstartX = e.changedTouches[0].screenX;
             touchstartY = e.changedTouches[0].screenY;
         }, {passive: true});
 
         document.addEventListener('touchend', e => {
-            if (e.target.closest('.scratch-canvas')) return;
+            if (e.target.closest('.scratch-canvas') || e.target.closest('.bonus-modal-backdrop')) return;
             touchendX = e.changedTouches[0].screenX;
             touchendY = e.changedTouches[0].screenY;
             handleSwipe();
@@ -1744,6 +1879,85 @@
             });
         }
 
+        // --- Custom Extra Bonus Modal Logic (Max 50 XP) ---
+        function openBonusModal(dateStr, member) {
+            bonusModalTarget = { dateStr, member };
+            const existing = (state.bonuses && state.bonuses[dateStr] && state.bonuses[dateStr][member]) || 0;
+            const initialVal = existing > 0 ? Math.min(existing, MAX_EXTRA_BONUS_XP) : 25;
+
+            const [y, m, d] = dateStr.split('-');
+            const dateLabel = formatMonthDay(new Date(y, m - 1, d));
+            document.getElementById('bonus-modal-sub').innerText = `${member} • ${dateLabel} (Max ${MAX_EXTRA_BONUS_XP} XP)`;
+
+            setBonusInput(initialVal);
+            document.getElementById('bonus-remove-btn').style.display = existing > 0 ? 'inline-block' : 'none';
+            document.getElementById('bonus-modal-backdrop').classList.add('open');
+        }
+
+        function closeBonusModal() {
+            document.getElementById('bonus-modal-backdrop').classList.remove('open');
+            bonusModalTarget = { dateStr: null, member: null };
+        }
+
+        function setBonusInput(val) {
+            const clamped = Math.max(1, Math.min(MAX_EXTRA_BONUS_XP, parseInt(val, 10) || 1));
+            document.getElementById('bonus-xp-slider').value = clamped;
+            document.getElementById('bonus-xp-input').value = clamped;
+            document.querySelectorAll('.bonus-preset-btn').forEach(btn => {
+                btn.classList.toggle('selected', parseInt(btn.dataset.val, 10) === clamped);
+            });
+        }
+
+        function syncBonusFromNumber(rawVal) {
+            if (rawVal === '') {
+                document.querySelectorAll('.bonus-preset-btn').forEach(b => b.classList.remove('selected'));
+                return;
+            }
+            let num = parseInt(rawVal, 10);
+            if (isNaN(num)) return;
+            if (num > MAX_EXTRA_BONUS_XP) {
+                num = MAX_EXTRA_BONUS_XP;
+                document.getElementById('bonus-xp-input').value = num;
+            }
+            if (num >= 1) {
+                document.getElementById('bonus-xp-slider').value = num;
+            }
+            document.querySelectorAll('.bonus-preset-btn').forEach(btn => {
+                btn.classList.toggle('selected', parseInt(btn.dataset.val, 10) === num);
+            });
+        }
+
+        function saveCustomBonus() {
+            const { dateStr, member } = bonusModalTarget;
+            if (!dateStr || !member) return;
+
+            const raw = parseInt(document.getElementById('bonus-xp-input').value, 10);
+            if (isNaN(raw) || raw < 1 || raw > MAX_EXTRA_BONUS_XP) {
+                alert(`Please enter a bonus between 1 and ${MAX_EXTRA_BONUS_XP} XP.`);
+                return;
+            }
+
+            if (!state.bonuses) state.bonuses = {};
+            if (!state.bonuses[dateStr]) state.bonuses[dateStr] = {};
+            state.bonuses[dateStr][member] = raw;
+
+            closeBonusModal();
+            saveData();
+        }
+
+        function clearCustomBonus() {
+            const { dateStr, member } = bonusModalTarget;
+            if (!dateStr || !member) return;
+
+            if (state.bonuses && state.bonuses[dateStr] && state.bonuses[dateStr][member]) {
+                delete state.bonuses[dateStr][member];
+                if (Object.keys(state.bonuses[dateStr]).length === 0) delete state.bonuses[dateStr];
+            }
+
+            closeBonusModal();
+            saveData();
+        }
+
         // --- Treats & Redemptions Logic ---
         function addTreat() {
             const nameInput = document.getElementById('new-treat-name');
@@ -1941,20 +2155,6 @@
                     if (Object.keys(state.scratchOverrides[dateStr][member]).length === 0) delete state.scratchOverrides[dateStr][member];
                     if (Object.keys(state.scratchOverrides[dateStr]).length === 0) delete state.scratchOverrides[dateStr];
                 }
-            }
-            saveData();
-        }
-
-        // Bonus Award Logic
-        function toggleBonus(dateStr, member) {
-            if (!state.bonuses) state.bonuses = {};
-            if (!state.bonuses[dateStr]) state.bonuses[dateStr] = {};
-            
-            if (state.bonuses[dateStr][member]) {
-                delete state.bonuses[dateStr][member];
-                if (Object.keys(state.bonuses[dateStr]).length === 0) delete state.bonuses[dateStr];
-            } else {
-                state.bonuses[dateStr][member] = 50;
             }
             saveData();
         }
@@ -2195,6 +2395,7 @@
                         html += `<div class="grid-separator"></div>`;
                     });
 
+                    // Custom Extra Bonus Button Row
                     html += `
                         <div class="habit-info">
                             <div class="habit-info-title" style="color: #ffd700;">⭐ Extra Bonus</div>
@@ -2202,14 +2403,14 @@
                     `;
                     days.forEach((day) => {
                         const dateStr = getLocalDateStr(day);
-                        const hasBonus = (state.bonuses && state.bonuses[dateStr] && state.bonuses[dateStr][member]);
+                        const bonusVal = (state.bonuses && state.bonuses[dateStr] && state.bonuses[dateStr][member]) || 0;
                         const isToday = dateStr === todayStr;
 
                         html += `
-                            <div class="day-col ${isToday ? 'today' : ''}" onclick="toggleBonus('${dateStr}', '${member}')">
-                                <div class="day-box ${hasBonus ? 'bonus-active' : ''} ${isToday ? 'today-box' : ''}">
-                                    ${hasBonus ? `<span style="font-weight:bold; font-size:0.8em;">+50</span>` : `<span style="color: var(--text-muted); font-size: 0.9em; opacity: 0.4;">🎁</span>`}
-                                </div>
+                            <div class="day-col ${isToday ? 'today' : ''}">
+                                <button type="button" class="bonus-btn-cell ${bonusVal > 0 ? 'bonus-active' : ''} ${isToday ? 'today-box' : ''}" onclick="openBonusModal('${dateStr}', '${member}')" title="Award custom bonus XP">
+                                    ${bonusVal > 0 ? `<span style="font-size:0.78em;">+${bonusVal}</span>` : `<span style="font-size: 0.9em; opacity: 0.65;">🎁</span>`}
+                                </button>
                             </div>
                         `;
                     });
@@ -2311,7 +2512,7 @@
 
                     const dayScore = dayExpected === 0 ? 0 : (dayCompleted / dayExpected);
                     const isPerfect = (dayExpected > 0 && dayCompleted === dayExpected);
-                    const hasBonus = (state.bonuses && state.bonuses[dateStr] && state.bonuses[dateStr][member]);
+                    const hasBonus = Boolean(state.bonuses && state.bonuses[dateStr] && state.bonuses[dateStr][member]);
 
                     let ringClass = '';
                     if (isPerfect && hasBonus) {
