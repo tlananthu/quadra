@@ -79,14 +79,14 @@
             -webkit-backdrop-filter: blur(10px);
             border-top: 1px solid var(--border);
             z-index: 1000;
-            padding: 6px 10px calc(6px + env(safe-area-inset-bottom, 0px)) 10px;
+            padding: 6px 6px calc(6px + env(safe-area-inset-bottom, 0px)) 6px;
         }
         .bottom-nav-inner {
             max-width: 800px;
             margin: 0 auto;
             display: flex;
             justify-content: space-around;
-            gap: 8px;
+            gap: 4px;
         }
         .bottom-nav button {
             flex: 1;
@@ -95,7 +95,7 @@
             align-items: center;
             justify-content: center;
             gap: 3px;
-            padding: 6px 4px;
+            padding: 6px 2px;
             border: 1px solid transparent;
             background: transparent;
             color: var(--text-muted);
@@ -105,14 +105,14 @@
             -webkit-tap-highlight-color: transparent;
         }
         .bottom-nav button svg {
-            width: 22px;
-            height: 22px;
+            width: 21px;
+            height: 21px;
             fill: currentColor;
         }
         .bottom-nav button span {
-            font-size: 0.68em;
+            font-size: 0.65em;
             font-weight: 600;
-            letter-spacing: 0.2px;
+            letter-spacing: 0.1px;
         }
         .bottom-nav button.active { 
             background: rgba(46, 125, 50, 0.18);
@@ -1101,6 +1101,159 @@
             background: var(--card-bg) !important;
         }
 
+        /* WORDLE-STYLE PUZZLES TAB */
+        .puzzle-stats-bar {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 8px;
+            margin-bottom: 14px;
+        }
+        .puzzle-stat-box {
+            background: var(--card-bg);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 10px 6px;
+            text-align: center;
+        }
+        .puzzle-stat-val {
+            font-size: 1.35em;
+            font-weight: 800;
+            line-height: 1.1;
+        }
+        .puzzle-stat-lbl {
+            font-size: 0.7em;
+            color: var(--text-muted);
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            margin-top: 3px;
+        }
+        .wordle-card {
+            background: var(--card-bg);
+            border: 1px solid var(--border);
+            border-radius: 14px;
+            padding: 14px 10px 16px 10px;
+            margin-bottom: 16px;
+        }
+        .wordle-toast {
+            text-align: center;
+            min-height: 22px;
+            font-size: 0.85em;
+            font-weight: 700;
+            color: #ffd700;
+            margin-bottom: 8px;
+        }
+        .wordle-board {
+            display: grid;
+            grid-template-rows: repeat(6, 1fr);
+            gap: 6px;
+            width: 100%;
+            max-width: 280px;
+            margin: 0 auto 16px auto;
+        }
+        .wordle-row {
+            display: grid;
+            grid-template-columns: repeat(5, 1fr);
+            gap: 6px;
+        }
+        .wordle-row.shake {
+            animation: wordle-shake 0.35s ease;
+        }
+        @keyframes wordle-shake {
+            0%, 100% { transform: translateX(0); }
+            20%, 60% { transform: translateX(-6px); }
+            40%, 80% { transform: translateX(6px); }
+        }
+        .wordle-tile {
+            aspect-ratio: 1 / 1;
+            border: 2px solid #3a3a3c;
+            border-radius: 8px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.45em;
+            font-weight: 800;
+            text-transform: uppercase;
+            background: var(--bg);
+            color: #fff;
+            user-select: none;
+            transition: transform 0.12s ease, background-color 0.25s ease, border-color 0.25s ease;
+        }
+        .wordle-tile.filled {
+            border-color: #666;
+        }
+        .wordle-tile.correct {
+            background: #2e7d32;
+            border-color: #2e7d32;
+        }
+        .wordle-tile.present {
+            background: #b59f3b;
+            border-color: #b59f3b;
+        }
+        .wordle-tile.absent {
+            background: #3a3a3c;
+            border-color: #3a3a3c;
+            color: #bbb;
+        }
+        .wordle-keyboard {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            max-width: 440px;
+            margin: 0 auto;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        .wordle-kb-row {
+            display: flex;
+            justify-content: center;
+            gap: 4px;
+        }
+        .wordle-key {
+            flex: 1;
+            min-width: 0;
+            height: 44px;
+            border: none;
+            border-radius: 6px;
+            background: #565758;
+            color: #fff;
+            font-weight: 700;
+            font-size: 0.9em;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 0 2px;
+            -webkit-tap-highlight-color: transparent;
+            transition: background-color 0.15s, transform 0.08s;
+        }
+        .wordle-key:active {
+            transform: scale(0.94);
+        }
+        .wordle-key.wide {
+            flex: 1.55;
+            font-size: 0.74em;
+        }
+        .wordle-key.correct { background: #2e7d32; }
+        .wordle-key.present { background: #b59f3b; }
+        .wordle-key.absent { background: #272729; color: #777; }
+
+        .wordle-banner {
+            text-align: center;
+            padding: 14px;
+            border-radius: 10px;
+            margin-top: 12px;
+            background: var(--bg);
+            border: 1px solid var(--border);
+        }
+        .wordle-locked-panel {
+            text-align: center;
+            padding: 28px 16px;
+            background: var(--card-bg);
+            border: 1px dashed var(--border);
+            border-radius: 14px;
+            margin-bottom: 16px;
+        }
+
         @media (min-width: 600px) {
             body { padding: 20px 20px 90px 20px; }
             .flex { flex-direction: row; align-items: center; }
@@ -1152,6 +1305,11 @@
         </div>
 
         <div id="rewards-redeem-container"></div>
+    </div>
+
+    <!-- PUZZLES TAB (Habit-Unlocked Offline 5-Letter Wordle) -->
+    <div id="puzzles" class="tab-content">
+        <div id="puzzles-container"></div>
     </div>
     
     <!-- SETUP / SETTINGS TAB -->
@@ -1256,6 +1414,10 @@
                 <svg viewBox="0 0 24 24"><path d="M20 6h-2.18c.11-.31.18-.65.18-1 0-1.66-1.34-3-3-3-1.05 0-1.96.54-2.5 1.35l-.5.67-.5-.68C10.96 2.54 10.05 2 9 2 7.34 2 6 3.34 6 5c0 .35.07.69.18 1H4c-1.11 0-1.99.89-1.99 2L2 19c0 1.11.89 2 2 2h16c1.11 0 2-.89 2-2V8c0-1.11-.89-2-2-2zm-5-2c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zM9 4c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zm11 15H4v-2h16v2zm0-5H4V8h5.08L7 10.83 8.62 12 11 8.76l1-1.36 1 1.36L15.38 12 17 10.83 14.92 8H20v6z"/></svg>
                 <span>Treats</span>
             </button>
+            <button onclick="switchTab('puzzles')" id="nav-puzzles" title="Puzzles" aria-label="Puzzles">
+                <svg viewBox="0 0 24 24"><path d="M20.5 11H19V7c0-1.1-.9-2-2-2h-4V3.5C13 2.12 11.88 1 10.5 1S8 2.12 8 3.5V5H4c-1.1 0-1.99.9-1.99 2v3.8H3.5c1.49 0 2.7 1.21 2.7 2.7s-1.21 2.7-2.7 2.7H2V20c0 1.1.9 2 2 2h3.8v-1.5c0-1.49 1.21-2.7 2.7-2.7 1.49 0 2.7 1.21 2.7 2.7V22H17c1.1 0 2-.9 2-2v-4h1.5c1.38 0 2.5-1.12 2.5-2.5S21.88 11 20.5 11z"/></svg>
+                <span>Puzzles</span>
+            </button>
             <button onclick="switchTab('setup')" id="nav-setup" title="Settings" aria-label="Settings">
                 <svg viewBox="0 0 24 24"><path d="M19.14,12.94c0.04-0.3,0.06-0.61,0.06-0.94c0-0.32-0.02-0.64-0.06-0.94l2.03-1.58c0.18-0.14,0.23-0.41,0.12-0.61 l-1.92-3.32c-0.12-0.22-0.37-0.29-0.59-0.22l-2.39,0.96c-0.5-0.38-1.03-0.7-1.62-0.94L14.4,2.81c-0.04-0.24-0.24-0.41-0.48-0.41 h-3.84c-0.24,0-0.43,0.17-0.47,0.41L9.25,5.35C8.66,5.59,8.12,5.92,7.63,6.29L5.24,5.33c-0.22-0.08-0.47,0-0.59,0.22L2.73,8.87 C2.62,9.08,2.66,9.34,2.86,9.48l2.03,1.58C4.84,11.36,4.8,11.69,4.8,12s0.02,0.64,0.06,0.94l-2.03,1.58 c-0.18,0.14-0.23,0.41-0.12,0.61l1.92,3.32c0.12,0.22,0.37,0.29,0.59,0.22l2.39-0.96c0.5,0.38,1.03,0.7,1.62,0.94l0.36,2.54 c0.05,0.24,0.24,0.41,0.48,0.41h3.84c0.24,0,0.43-0.17,0.47-0.41l0.36-2.54c0.59-0.24,1.13-0.56,1.62-0.94l2.39,0.96 c0.22,0.08,0.47,0,0.59-0.22l1.92-3.32c0.12-0.22,0.07-0.49-0.12-0.61L19.14,12.94z M12,15.6c-1.98,0-3.6-1.62-3.6-3.6 s1.62-3.6,3.6-3.6s3.6,1.62,3.6,3.6S13.98,15.6,12,15.6z"/></svg>
                 <span>Settings</span>
@@ -1265,7 +1427,17 @@
 
     <script>
         // State Management
-        let state = { members: [], habits: [], logs: {}, bonuses: {}, treats: [], redemptions: {}, scratchBonuses: {}, scratchOverrides: {} };
+        let state = {
+            members: [],
+            habits: [],
+            logs: {},
+            bonuses: {},
+            treats: [],
+            redemptions: {},
+            scratchBonuses: {},
+            scratchOverrides: {},
+            wordle: { stats: {}, active: {}, dailyStarted: {}, usedWords: {} }
+        };
         const STORAGE_KEY = 'family_habit_tracker_data';
         const TREAT_IMG_CACHE_KEY = 'habit_treat_image_cache';
         const LEGACY_START_DATE = '1970-01-01';
@@ -1279,11 +1451,56 @@
         const DEFAULT_MAX_MYSTERY_XP = 30;
         const MAX_EXTRA_BONUS_XP = 50;
 
+        // Offline 5-Letter Word Bank (Curated for strong young readers)
+        const WORDLE_WORDS = [
+            'APPLE','ARROW','ATLAS','BADGE','BAKER','BEACH','BEAST','BERRY','BLADE','BLAZE',
+            'BLINK','BLOOM','BOARD','BOOST','BRAIN','BRAVE','BREAD','BRICK','BROOK','BRUSH',
+            'CABIN','CAMEL','CANDY','CARGO','CEDAR','CHAIN','CHAIR','CHALK','CHARM','CHASE',
+            'CHESS','CHIEF','CHILL','CHORD','CLIMB','CLOCK','CLOUD','CLOWN','COACH','COAST',
+            'COMET','CORAL','COUCH','CRAFT','CRANE','CRISP','CROWN','CRUST','CURVE','CYCLE',
+            'DANCE','DELTA','DIVER','DODGE','DONUT','DRAFT','DRAMA','DREAM','DRIFT','DRILL',
+            'DRINK','DRIVE','EAGLE','EARTH','EMBER','ENJOY','ENTRY','EQUAL','EVENT','EXACT',
+            'FABLE','FAIRY','FEAST','FIBER','FIELD','FLAME','FLASH','FLEET','FLOAT','FLOCK',
+            'FLOOR','FLORA','FLUTE','FOCUS','FORGE','FRAME','FRANK','FRESH','FRONT','FROST',
+            'FRUIT','FUNNY','GHOST','GIANT','GIVEN','GLADE','GLASS','GLEAM','GLIDE','GLOBE',
+            'GLORY','GLOVE','GRACE','GRAIN','GRAND','GRAPE','GRAPH','GRASP','GRASS','GREAT',
+            'GREEN','GREET','GRILL','GRIND','GROVE','GUARD','GUESS','GUEST','GUIDE','GUILD',
+            'HAPPY','HARSH','HASTE','HAVEN','HEART','HEAVY','HEDGE','HERON','HOBBY','HONEY',
+            'HORSE','HOVER','HUMAN','HUMOR','IDEAL','IGLOO','IMAGE','INDEX','INLET','INPUT',
+            'IVORY','JELLY','JEWEL','JOKER','JOLLY','JOUST','JUDGE','JUICE','JUMBO','KAYAK',
+            'KNACK','KNEEL','KNIFE','KNOCK','KNOLL','KOALA','LABEL','LANCE','LASER','LATCH',
+            'LAUGH','LAYER','LEMON','LEVEL','LEVER','LIGHT','LILAC','LINEN','LIVER','LLAMA',
+            'LOBBY','LOCAL','LODGE','LOGIC','LOFTY','LOTUS','LUCKY','LUNAR','LUNCH','LYRIC',
+            'MAGIC','MAJOR','MAKER','MANGO','MANOR','MAPLE','MARCH','MARSH','MATCH','MAYOR',
+            'MEDAL','MELON','MERCY','MERGE','MERIT','METAL','METER','METRO','MIGHT','MIMIC',
+            'MINER','MINTY','MIRTH','MISTY','MODEL','MONEY','MONTH','MOOSE','MORAL','MOTOR',
+            'MOUND','MOUNT','MOUSE','MOVIE','MURAL','MUSIC','NAVAL','NERVE','NIGHT','NINJA',
+            'NOBLE','NOISE','NORTH','NOTCH','NOVEL','NURSE','OASIS','OCEAN','OLIVE','ONION',
+            'OPERA','OPTIC','ORBIT','ORDER','ORGAN','OTTER','OUGHT','OUNCE','OUTER','OWNER',
+            'PANDA','PANEL','PANIC','PAPER','PARTY','PASTA','PATCH','PAUSE','PEACE','PEACH',
+            'PEARL','PEDAL','PENNY','PERCH','PETAL','PHASE','PHONE','PHOTO','PIANO','PIECE',
+            'PILOT','PINCH','PIZZA','PLACE','PLAID','PLAIN','PLANE','PLANK','PLANT','PLATE',
+            'PLAZA','PLEAD','PLUCK','PLUMB','PLUME','PLUMP','PLUSH','POEMS','POINT','POISE',
+            'POLAR','POLKA','POPPY','PORCH','POUCH','POUND','POWER','PRANK','PRESS','PRICE',
+            'PRIDE','PRIME','PRINT','PRISM','PRIZE','PROBE','PRONE','PROOF','PROSE','PROUD',
+            'PROVE','PROWL','PULSE','PUNCH','PUPIL','PUPPY','PURSE','QUAIL','QUAKE','QUART',
+            'QUEEN','QUERY','QUEST','QUEUE','QUICK','QUIET','QUILL','QUILT','QUIRK','QUOTA',
+            'QUOTE','RADAR','RADIO','RAISE','RALLY','RANCH','RANGE','RAPID','RATIO','RAVEN',
+            'REACH','REACT','READY','REALM','REBEL','REIGN','RELAX','RELAY','RELIC','REMIX',
+            'RENEW','REPAY','REPLY','RIDER','RIDGE','RIFLE','RIGHT','RIGID','RINSE','RIPEN',
+            'RISEN','RIVAL','RIVER','ROAST','ROBIN','ROBOT','ROCKY','RODEO','ROGUE','ROOST',
+            'ROUGE','ROUGH','ROUND','ROUTE','ROVER','ROYAL','RUGBY','RULER','RUMOR','RURAL'
+        ];
+
         // Global Profile Filter ('ALL' by default)
         let selectedProfile = 'ALL';
 
         // Active Bonus Modal Target
         let bonusModalTarget = { dateStr: null, member: null };
+
+        // Wordle transient UI message
+        let wordleToastMsg = '';
+        let wordleToastTimer = null;
 
         const escapeAttr = (str) => String(str || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
@@ -1443,6 +1660,12 @@
             if (!state.redemptions) state.redemptions = {};
             if (!state.scratchBonuses) state.scratchBonuses = {};
             if (!state.scratchOverrides) state.scratchOverrides = {};
+            if (!state.wordle) state.wordle = { stats: {}, active: {}, dailyStarted: {}, usedWords: {} };
+            if (!state.wordle.stats) state.wordle.stats = {};
+            if (!state.wordle.active) state.wordle.active = {};
+            if (!state.wordle.dailyStarted) state.wordle.dailyStarted = {};
+            if (!state.wordle.usedWords) state.wordle.usedWords = {};
+
             state.treats.forEach(t => {
                 if (typeof t.description === 'undefined') t.description = '';
             });
@@ -1480,7 +1703,7 @@
             return state.habits.filter(h => isHabitActiveOnDate(h, member, dateStr));
         }
 
-        // Shared Monthly Earned XP Calculator (includes Base + Perfect Day + Manual Bonus + Scratch Card Bonus)
+        // Shared Monthly Earned XP Calculator
         function calculateMemberMonthEarnedXP(member, year, monthIndex) {
             const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
             const monthStr = String(monthIndex + 1).padStart(2, '0');
@@ -1564,13 +1787,13 @@
         const SWIPE_THRESHOLD = 60;
 
         document.addEventListener('touchstart', e => {
-            if (e.target.closest('.scratch-canvas') || e.target.closest('.bonus-modal-backdrop')) return;
+            if (e.target.closest('.scratch-canvas') || e.target.closest('.bonus-modal-backdrop') || e.target.closest('.wordle-keyboard')) return;
             touchstartX = e.changedTouches[0].screenX;
             touchstartY = e.changedTouches[0].screenY;
         }, {passive: true});
 
         document.addEventListener('touchend', e => {
-            if (e.target.closest('.scratch-canvas') || e.target.closest('.bonus-modal-backdrop')) return;
+            if (e.target.closest('.scratch-canvas') || e.target.closest('.bonus-modal-backdrop') || e.target.closest('.wordle-keyboard')) return;
             touchendX = e.changedTouches[0].screenX;
             touchendY = e.changedTouches[0].screenY;
             handleSwipe();
@@ -1591,7 +1814,7 @@
                     changeTrackWeek(direction);
                 } else if (currentTab === 'reports') {
                     changeReportMonth(direction);
-                } else if (currentTab === 'rewards' && selectedProfile === 'ALL') {
+                } else if ((currentTab === 'rewards' || currentTab === 'puzzles') && selectedProfile === 'ALL') {
                     cycleRewardMember(direction);
                 }
             }
@@ -1604,7 +1827,169 @@
             const nextIndex = (startIndex + offset + state.members.length) % state.members.length;
             selectedRewardMember = state.members[nextIndex];
             renderRewards();
+            renderPuzzles();
         }
+
+        // --- Offline 5-Letter Wordle Puzzle Engine ---
+        function getMemberTickedCountToday(member) {
+            const todayStr = getLocalDateStr(new Date());
+            const activeHabits = getActiveHabitsForMemberOnDate(member, todayStr);
+            let count = 0;
+            activeHabits.forEach(h => {
+                if (state.logs[todayStr]?.[member]?.[h.id]) count++;
+            });
+            return count;
+        }
+
+        function getMemberStartedPuzzlesToday(member) {
+            const todayStr = getLocalDateStr(new Date());
+            return state.wordle.dailyStarted?.[todayStr]?.[member] || 0;
+        }
+
+        function pickNextWordForMember(member) {
+            if (!state.wordle.usedWords[member]) state.wordle.usedWords[member] = [];
+            let pool = WORDLE_WORDS.filter(w => !state.wordle.usedWords[member].includes(w));
+            if (pool.length === 0) {
+                state.wordle.usedWords[member] = [];
+                pool = [...WORDLE_WORDS];
+            }
+            const chosen = pool[Math.floor(Math.random() * pool.length)];
+            state.wordle.usedWords[member].push(chosen);
+            return chosen;
+        }
+
+        function startNewWordle(member) {
+            const todayStr = getLocalDateStr(new Date());
+            const unlockedToday = getMemberTickedCountToday(member);
+            const startedToday = getMemberStartedPuzzlesToday(member);
+
+            if (startedToday >= unlockedToday) {
+                showWordleToast('Tick another habit today to unlock a new puzzle!');
+                return;
+            }
+
+            if (!state.wordle.dailyStarted[todayStr]) state.wordle.dailyStarted[todayStr] = {};
+            state.wordle.dailyStarted[todayStr][member] = startedToday + 1;
+
+            state.wordle.active[member] = {
+                word: pickNextWordForMember(member),
+                guesses: [],
+                current: '',
+                status: 'playing', // 'playing' | 'won' | 'lost'
+                date: todayStr
+            };
+            wordleToastMsg = '';
+            saveData();
+        }
+
+        function evaluateWordleGuess(guess, target) {
+            const result = Array(5).fill('absent');
+            const targetChars = target.split('');
+            const guessChars = guess.split('');
+            const remaining = {};
+
+            for (let i = 0; i < 5; i++) {
+                if (guessChars[i] === targetChars[i]) {
+                    result[i] = 'correct';
+                } else {
+                    remaining[targetChars[i]] = (remaining[targetChars[i]] || 0) + 1;
+                }
+            }
+            for (let i = 0; i < 5; i++) {
+                if (result[i] !== 'correct' && remaining[guessChars[i]] > 0) {
+                    result[i] = 'present';
+                    remaining[guessChars[i]]--;
+                }
+            }
+            return result;
+        }
+
+        function showWordleToast(msg) {
+            wordleToastMsg = msg;
+            const toastEl = document.getElementById('wordle-toast');
+            if (toastEl) toastEl.textContent = msg;
+            if (wordleToastTimer) clearTimeout(wordleToastTimer);
+            wordleToastTimer = setTimeout(() => {
+                wordleToastMsg = '';
+                const el = document.getElementById('wordle-toast');
+                if (el) el.textContent = '';
+            }, 2000);
+        }
+
+        function triggerWordleShake() {
+            const activeRow = document.querySelector('.wordle-row.current-row');
+            if (!activeRow) return;
+            activeRow.classList.remove('shake');
+            void activeRow.offsetWidth;
+            activeRow.classList.add('shake');
+        }
+
+        function handleWordleKey(key) {
+            if (!selectedRewardMember) return;
+            const game = state.wordle.active[selectedRewardMember];
+            if (!game || game.status !== 'playing') return;
+
+            if (key === 'BACK') {
+                if (game.current.length > 0) {
+                    game.current = game.current.slice(0, -1);
+                    saveData();
+                }
+                return;
+            }
+
+            if (key === 'ENTER') {
+                if (game.current.length < 5) {
+                    showWordleToast('Enter a 5-letter word');
+                    triggerWordleShake();
+                    return;
+                }
+                const guess = game.current.toUpperCase();
+                game.guesses.push(guess);
+                game.current = '';
+
+                if (!state.wordle.stats[selectedRewardMember]) {
+                    state.wordle.stats[selectedRewardMember] = { solved: 0, played: 0, streak: 0 };
+                }
+                const st = state.wordle.stats[selectedRewardMember];
+
+                if (guess === game.word) {
+                    game.status = 'won';
+                    st.solved++;
+                    st.played++;
+                    st.streak++;
+                    if (navigator.vibrate) navigator.vibrate([30, 40, 30]);
+                } else if (game.guesses.length >= 6) {
+                    game.status = 'lost';
+                    st.played++;
+                    st.streak = 0;
+                }
+                saveData();
+                return;
+            }
+
+            if (/^[A-Z]$/.test(key) && game.current.length < 5) {
+                game.current += key;
+                saveData();
+            }
+        }
+
+        // Physical keyboard support when on Puzzles tab
+        document.addEventListener('keydown', (e) => {
+            const puzzlesTab = document.getElementById('puzzles');
+            if (!puzzlesTab || !puzzlesTab.classList.contains('active')) return;
+            const tag = document.activeElement && document.activeElement.tagName;
+            if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                handleWordleKey('ENTER');
+            } else if (e.key === 'Backspace') {
+                e.preventDefault();
+                handleWordleKey('BACK');
+            } else if (/^[a-zA-Z]$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                handleWordleKey(e.key.toUpperCase());
+            }
+        });
 
         // Setup Functions
         function addMember() {
@@ -1731,7 +2116,7 @@
             }
         }
 
-        // --- Scratch Card Award Logic (Requires habit to be ticked today + within window OR on-time override) ---
+        // --- Scratch Card Award Logic ---
         function rollMysteryXP(habit) {
             const maxXP = (habit && habit.maxMysteryXP > 0) ? habit.maxMysteryXP : DEFAULT_MAX_MYSTERY_XP;
             const minXP = Math.min(5, maxXP);
@@ -2034,6 +2419,7 @@
         function selectRewardMember(member) {
             selectedRewardMember = member;
             renderRewards();
+            renderPuzzles();
         }
 
         function redeemTreat(member, treatId) {
@@ -2201,6 +2587,7 @@
             renderLog();
             renderReports();
             renderRewards();
+            renderPuzzles();
         }
 
         function renderSetup() {
@@ -2697,7 +3084,7 @@
                 </div>
             `;
 
-            // LIVE MYSTERY SCRATCH CARDS (Active during habit's preferred time window OR with today's On-Time Override)
+            // LIVE MYSTERY SCRATCH CARDS
             const now = new Date();
             const isCurrentMonth = (year === now.getFullYear() && monthIndex === now.getMonth());
             const todayStr = getLocalDateStr(now);
@@ -2862,6 +3249,169 @@
             redeemContainer.innerHTML = html;
             initScratchCanvases();
             resolveTreatImages();
+        }
+
+        function renderPuzzles() {
+            const container = document.getElementById('puzzles-container');
+            if (!container) return;
+
+            if (state.members.length === 0) {
+                container.innerHTML = `<div class="panel"><p style="margin:0; color:var(--text-muted);">Please add family members in Settings first.</p></div>`;
+                return;
+            }
+
+            if (selectedProfile !== 'ALL') {
+                selectedRewardMember = selectedProfile;
+            } else if (!selectedRewardMember || !state.members.includes(selectedRewardMember)) {
+                selectedRewardMember = state.members[0];
+            }
+
+            const member = selectedRewardMember;
+            const memberIndex = state.members.indexOf(member);
+            const cardAccent = accentColors[memberIndex % accentColors.length];
+
+            const unlockedToday = getMemberTickedCountToday(member);
+            const startedToday = getMemberStartedPuzzlesToday(member);
+            const remainingToday = Math.max(0, unlockedToday - startedToday);
+            const stats = state.wordle.stats[member] || { solved: 0, played: 0, streak: 0 };
+            const activeGame = state.wordle.active[member];
+
+            let html = '';
+
+            // Member Selector Pills (when viewing All Profiles)
+            if (selectedProfile === 'ALL') {
+                html += `<div class="member-pills">`;
+                state.members.forEach((m, idx) => {
+                    const accent = accentColors[idx % accentColors.length];
+                    const isSelected = m === member;
+                    html += `
+                        <button class="member-pill" onclick="selectRewardMember('${m}')" style="${isSelected ? `border-color:${accent}; color:${accent}; background:var(--highlight);` : ''}">
+                            ${m}
+                        </button>
+                    `;
+                });
+                html += `</div>`;
+            }
+
+            // Stats Bar
+            html += `
+                <div class="puzzle-stats-bar">
+                    <div class="puzzle-stat-box" style="border-color: ${remainingToday > 0 ? cardAccent : 'var(--border)'};">
+                        <div class="puzzle-stat-val" style="color:${cardAccent};">${remainingToday}</div>
+                        <div class="puzzle-stat-lbl">Ready Today</div>
+                    </div>
+                    <div class="puzzle-stat-box">
+                        <div class="puzzle-stat-val" style="color:#81c784;">${stats.solved}</div>
+                        <div class="puzzle-stat-lbl">Words Solved</div>
+                    </div>
+                    <div class="puzzle-stat-box">
+                        <div class="puzzle-stat-val" style="color:#ffd700;">🔥 ${stats.streak}</div>
+                        <div class="puzzle-stat-lbl">Win Streak</div>
+                    </div>
+                </div>
+            `;
+
+            // If there is an active or just-finished game, render the Wordle board
+            if (activeGame) {
+                const keyStates = {};
+                const priority = { absent: 1, present: 2, correct: 3 };
+                const evaluatedRows = activeGame.guesses.map(g => {
+                    const evals = evaluateWordleGuess(g, activeGame.word);
+                    for (let i = 0; i < 5; i++) {
+                        const ch = g[i];
+                        const st = evals[i];
+                        if (!keyStates[ch] || priority[st] > priority[keyStates[ch]]) {
+                            keyStates[ch] = st;
+                        }
+                    }
+                    return { guess: g, evals };
+                });
+
+                html += `<div class="wordle-card" style="border-color: ${cardAccent};">`;
+                html += `<div class="member-card-header" style="color:${cardAccent}; margin-bottom:10px; padding-bottom:8px;">🧩 ${member}'s Word Puzzle</div>`;
+                html += `<div id="wordle-toast" class="wordle-toast">${escapeAttr(wordleToastMsg)}</div>`;
+                html += `<div class="wordle-board">`;
+
+                for (let r = 0; r < 6; r++) {
+                    const isCurrentRow = (r === activeGame.guesses.length && activeGame.status === 'playing');
+                    html += `<div class="wordle-row ${isCurrentRow ? 'current-row' : ''}">`;
+                    for (let c = 0; c < 5; c++) {
+                        let ch = '';
+                        let cls = '';
+                        if (r < evaluatedRows.length) {
+                            ch = evaluatedRows[r].guess[c];
+                            cls = evaluatedRows[r].evals[c];
+                        } else if (isCurrentRow && c < activeGame.current.length) {
+                            ch = activeGame.current[c];
+                            cls = 'filled';
+                        }
+                        html += `<div class="wordle-tile ${cls}">${ch}</div>`;
+                    }
+                    html += `</div>`;
+                }
+                html += `</div>`;
+
+                if (activeGame.status === 'playing') {
+                    const kbRows = [
+                        ['Q','W','E','R','T','Y','U','I','O','P'],
+                        ['A','S','D','F','G','H','J','K','L'],
+                        ['ENTER','Z','X','C','V','B','N','M','BACK']
+                    ];
+                    html += `<div class="wordle-keyboard">`;
+                    kbRows.forEach(row => {
+                        html += `<div class="wordle-kb-row">`;
+                        row.forEach(k => {
+                            const isWide = (k === 'ENTER' || k === 'BACK');
+                            const label = k === 'BACK' ? '⌫' : k;
+                            const stCls = keyStates[k] || '';
+                            html += `<button type="button" class="wordle-key ${isWide ? 'wide' : ''} ${stCls}" onclick="handleWordleKey('${k}')">${label}</button>`;
+                        });
+                        html += `</div>`;
+                    });
+                    html += `</div>`;
+                } else {
+                    const won = activeGame.status === 'won';
+                    html += `
+                        <div class="wordle-banner">
+                            <div style="font-size:1.15em; font-weight:800; color:${won ? '#81c784' : '#ffb74d'}; margin-bottom:4px;">
+                                ${won ? `🎉 Solved in ${activeGame.guesses.length}/6!` : `Word was ${activeGame.word}`}
+                            </div>
+                            <div style="font-size:0.84em; color:var(--text-muted); margin-bottom:12px;">
+                                ${remainingToday > 0
+                                    ? `You have ${remainingToday} more ${remainingToday === 1 ? 'puzzle' : 'puzzles'} unlocked today.`
+                                    : `Tick another habit on Track to unlock your next puzzle!`}
+                            </div>
+                            ${remainingToday > 0
+                                ? `<button class="btn" onclick="startNewWordle('${member}')">Play Next Puzzle (${remainingToday} left)</button>`
+                                : `<button class="btn btn-secondary" onclick="switchTab('log')">Go to Track</button>`}
+                        </div>
+                    `;
+                }
+
+                html += `</div>`;
+            } else {
+                // No active game yet
+                html += `
+                    <div class="wordle-locked-panel" style="border-color: ${remainingToday > 0 ? cardAccent : 'var(--border)'};">
+                        <div style="font-size:2em; margin-bottom:8px;">${remainingToday > 0 ? '🧩' : '🔒'}</div>
+                        <div style="font-size:1.05em; font-weight:700; margin-bottom:6px; color:${remainingToday > 0 ? cardAccent : 'var(--text)'};">
+                            ${remainingToday > 0
+                                ? `${remainingToday} Word ${remainingToday === 1 ? 'Puzzle' : 'Puzzles'} Unlocked!`
+                                : `No Puzzles Unlocked Yet Today`}
+                        </div>
+                        <p style="font-size:0.86em; color:var(--text-muted); margin:0 0 16px 0;">
+                            ${remainingToday > 0
+                                ? `Guess the secret 5-letter word in 6 tries. Each habit ticked today unlocks a new word.`
+                                : `Every habit ${member} ticks today on the Track tab unlocks a fresh 5-letter word puzzle.`}
+                        </p>
+                        ${remainingToday > 0
+                            ? `<button class="btn" onclick="startNewWordle('${member}')">Start Word Puzzle</button>`
+                            : `<button class="btn btn-secondary" onclick="switchTab('log')">Go to Track</button>`}
+                    </div>
+                `;
+            }
+
+            container.innerHTML = html;
         }
 
         // Initialize
