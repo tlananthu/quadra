@@ -112,7 +112,7 @@
         .bottom-nav button span {
             font-size: 0.65em;
             font-weight: 600;
-            letter-spacing: 0.1px;
+            letter-spacing: 0.2px;
         }
         .bottom-nav button.active { 
             background: rgba(46, 125, 50, 0.18);
@@ -1101,157 +1101,309 @@
             background: var(--card-bg) !important;
         }
 
-        /* WORDLE-STYLE PUZZLES TAB */
-        .puzzle-stats-bar {
-            display: grid;
-            grid-template-columns: repeat(3, 1fr);
-            gap: 8px;
-            margin-bottom: 14px;
-        }
-        .puzzle-stat-box {
+        /* PLAY / DAILY PUZZLE TAB */
+        .play-hero {
             background: var(--card-bg);
             border: 1px solid var(--border);
-            border-radius: 10px;
-            padding: 10px 6px;
-            text-align: center;
+            border-radius: var(--radius);
+            padding: 16px;
+            margin-bottom: 16px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 12px;
         }
-        .puzzle-stat-val {
+        .play-hero-title {
+            font-size: 1.15em;
+            font-weight: 800;
+            margin-bottom: 3px;
+        }
+        .play-hero-sub {
+            font-size: 0.82em;
+            color: var(--text-muted);
+        }
+        .play-solved-badge {
+            background: var(--bg);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 8px 12px;
+            text-align: center;
+            flex-shrink: 0;
+        }
+        .play-solved-num {
             font-size: 1.35em;
             font-weight: 800;
             line-height: 1.1;
         }
-        .puzzle-stat-lbl {
-            font-size: 0.7em;
-            color: var(--text-muted);
+        .play-solved-label {
+            font-size: 0.68em;
             text-transform: uppercase;
-            letter-spacing: 0.5px;
-            margin-top: 3px;
+            letter-spacing: 0.6px;
+            color: var(--text-muted);
         }
-        .wordle-card {
+
+        .play-locked-card {
+            background: var(--card-bg);
+            border: 1px dashed var(--border);
+            border-radius: var(--radius);
+            padding: 28px 18px;
+            text-align: center;
+        }
+        .play-locked-icon {
+            font-size: 2.4em;
+            margin-bottom: 10px;
+        }
+        .play-locked-title {
+            font-size: 1.05em;
+            font-weight: 700;
+            margin-bottom: 6px;
+        }
+        .play-locked-sub {
+            font-size: 0.88em;
+            color: var(--text-muted);
+            margin-bottom: 16px;
+            line-height: 1.4;
+        }
+
+        .game-picker-grid {
+            display: grid;
+            grid-template-columns: 1fr;
+            gap: 10px;
+        }
+        .game-choice-card {
             background: var(--card-bg);
             border: 1px solid var(--border);
-            border-radius: 14px;
-            padding: 14px 10px 16px 10px;
-            margin-bottom: 16px;
+            border-radius: var(--radius);
+            padding: 15px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            cursor: pointer;
+            transition: border-color 0.2s, transform 0.1s;
+            text-align: left;
+            color: var(--text);
+            width: 100%;
+            font-family: inherit;
         }
-        .wordle-toast {
-            text-align: center;
-            min-height: 22px;
-            font-size: 0.85em;
+        .game-choice-card:active {
+            transform: scale(0.98);
+        }
+        .game-choice-left {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+        .game-choice-icon {
+            font-size: 1.8em;
+            width: 44px;
+            height: 44px;
+            border-radius: 10px;
+            background: var(--bg);
+            border: 1px solid var(--border);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+        }
+        .game-choice-title {
             font-weight: 700;
-            color: #ffd700;
-            margin-bottom: 8px;
+            font-size: 1em;
+            margin-bottom: 2px;
         }
-        .wordle-board {
+        .game-choice-desc {
+            font-size: 0.8em;
+            color: var(--text-muted);
+        }
+        .game-choice-go {
+            font-size: 0.8em;
+            font-weight: 700;
+            padding: 6px 12px;
+            border-radius: 8px;
+            background: var(--primary);
+            color: white;
+            flex-shrink: 0;
+        }
+
+        /* Active Puzzle Board Wrapper */
+        .puzzle-stage {
+            background: var(--card-bg);
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
+            padding: 16px 12px;
+            text-align: center;
+        }
+        .puzzle-status-banner {
+            padding: 10px 12px;
+            border-radius: 10px;
+            margin-bottom: 14px;
+            font-weight: 700;
+            font-size: 0.92em;
+        }
+        .puzzle-status-banner.won {
+            background: rgba(76, 175, 80, 0.18);
+            border: 1px solid rgba(76, 175, 80, 0.45);
+            color: #81c784;
+        }
+        .puzzle-status-banner.lost {
+            background: rgba(239, 83, 80, 0.15);
+            border: 1px solid rgba(239, 83, 80, 0.4);
+            color: #ef9a9a;
+        }
+
+        /* Word Guess (Wordle-style) */
+        .wordle-grid {
             display: grid;
             grid-template-rows: repeat(6, 1fr);
             gap: 6px;
-            width: 100%;
             max-width: 280px;
-            margin: 0 auto 16px auto;
+            margin: 0 auto 14px auto;
         }
         .wordle-row {
             display: grid;
             grid-template-columns: repeat(5, 1fr);
             gap: 6px;
         }
-        .wordle-row.shake {
-            animation: wordle-shake 0.35s ease;
-        }
-        @keyframes wordle-shake {
-            0%, 100% { transform: translateX(0); }
-            20%, 60% { transform: translateX(-6px); }
-            40%, 80% { transform: translateX(6px); }
-        }
         .wordle-tile {
             aspect-ratio: 1 / 1;
-            border: 2px solid #3a3a3c;
+            border: 2px solid var(--border);
             border-radius: 8px;
             display: flex;
             align-items: center;
             justify-content: center;
-            font-size: 1.45em;
+            font-size: 1.3em;
             font-weight: 800;
             text-transform: uppercase;
             background: var(--bg);
-            color: #fff;
-            user-select: none;
-            transition: transform 0.12s ease, background-color 0.25s ease, border-color 0.25s ease;
+            color: var(--text);
         }
-        .wordle-tile.filled {
-            border-color: #666;
-        }
-        .wordle-tile.correct {
-            background: #2e7d32;
-            border-color: #2e7d32;
-        }
-        .wordle-tile.present {
-            background: #b59f3b;
-            border-color: #b59f3b;
-        }
-        .wordle-tile.absent {
-            background: #3a3a3c;
-            border-color: #3a3a3c;
-            color: #bbb;
-        }
-        .wordle-keyboard {
+        .wordle-tile.filled { border-color: #666; }
+        .wordle-tile.correct { background: #2e7d32; border-color: #2e7d32; color: #fff; }
+        .wordle-tile.present { background: #b28704; border-color: #b28704; color: #fff; }
+        .wordle-tile.absent { background: #2b2b2b; border-color: #2b2b2b; color: #777; }
+
+        .wordle-kb {
             display: flex;
             flex-direction: column;
             gap: 6px;
-            max-width: 440px;
+            max-width: 380px;
             margin: 0 auto;
-            user-select: none;
-            -webkit-user-select: none;
         }
         .wordle-kb-row {
             display: flex;
             justify-content: center;
             gap: 4px;
         }
-        .wordle-key {
+        .kb-key {
             flex: 1;
-            min-width: 0;
-            height: 44px;
-            border: none;
+            min-width: 26px;
+            height: 40px;
             border-radius: 6px;
-            background: #565758;
-            color: #fff;
+            border: 1px solid var(--border);
+            background: #2c2c2c;
+            color: var(--text);
             font-weight: 700;
-            font-size: 0.9em;
+            font-size: 0.85em;
             cursor: pointer;
+            padding: 0;
             display: flex;
             align-items: center;
             justify-content: center;
-            padding: 0 2px;
             -webkit-tap-highlight-color: transparent;
-            transition: background-color 0.15s, transform 0.08s;
         }
-        .wordle-key:active {
-            transform: scale(0.94);
-        }
-        .wordle-key.wide {
-            flex: 1.55;
-            font-size: 0.74em;
-        }
-        .wordle-key.correct { background: #2e7d32; }
-        .wordle-key.present { background: #b59f3b; }
-        .wordle-key.absent { background: #272729; color: #777; }
+        .kb-key.wide { flex: 1.6; font-size: 0.75em; }
+        .kb-key.correct { background: #2e7d32; border-color: #2e7d32; color: #fff; }
+        .kb-key.present { background: #b28704; border-color: #b28704; color: #fff; }
+        .kb-key.absent { background: #191919; border-color: #242424; color: #555; }
 
-        .wordle-banner {
-            text-align: center;
-            padding: 14px;
-            border-radius: 10px;
-            margin-top: 12px;
+        /* Mini Sudoku 4x4 */
+        .sudoku-grid {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            max-width: 240px;
+            margin: 0 auto 14px auto;
+            border: 2px solid #666;
+            border-radius: 8px;
+            overflow: hidden;
             background: var(--bg);
-            border: 1px solid var(--border);
         }
-        .wordle-locked-panel {
-            text-align: center;
-            padding: 28px 16px;
-            background: var(--card-bg);
+        .sudoku-cell {
+            aspect-ratio: 1 / 1;
+            border: 1px solid var(--border);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.4em;
+            font-weight: 800;
+            cursor: pointer;
+            background: var(--bg);
+            color: var(--primary-light);
+            user-select: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+        .sudoku-cell.fixed {
+            color: var(--text);
+            background: rgba(255, 255, 255, 0.05);
+            cursor: default;
+        }
+        .sudoku-cell.selected {
+            background: rgba(76, 175, 80, 0.25);
+            box-shadow: inset 0 0 0 2px var(--primary-light);
+        }
+        .sudoku-cell.box-right { border-right: 2px solid #666; }
+        .sudoku-cell.box-bottom { border-bottom: 2px solid #666; }
+
+        .sudoku-pad {
+            display: flex;
+            justify-content: center;
+            gap: 8px;
+            max-width: 260px;
+            margin: 0 auto;
+        }
+        .sudoku-pad button {
+            flex: 1;
+            padding: 10px 0;
+            border-radius: 8px;
+            border: 1px solid var(--border);
+            background: #2a2a2a;
+            color: var(--text);
+            font-size: 1.05em;
+            font-weight: 700;
+            cursor: pointer;
+        }
+
+        /* Tile Slide 3x3 */
+        .slide-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 8px;
+            max-width: 240px;
+            margin: 0 auto 12px auto;
+        }
+        .slide-tile {
+            aspect-ratio: 1 / 1;
+            border-radius: 10px;
+            border: 1px solid var(--border);
+            background: #2a2d33;
+            color: #fff;
+            font-size: 1.6em;
+            font-weight: 800;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            transition: transform 0.1s, background 0.15s;
+            -webkit-tap-highlight-color: transparent;
+        }
+        .slide-tile:active { transform: scale(0.94); }
+        .slide-tile.empty {
+            background: var(--bg);
             border: 1px dashed var(--border);
-            border-radius: 14px;
-            margin-bottom: 16px;
+            cursor: default;
+        }
+        .slide-tile.correct-pos {
+            border-color: rgba(76, 175, 80, 0.55);
+            background: rgba(46, 125, 50, 0.25);
         }
 
         @media (min-width: 600px) {
@@ -1307,9 +1459,9 @@
         <div id="rewards-redeem-container"></div>
     </div>
 
-    <!-- PUZZLES TAB (Habit-Unlocked Offline 5-Letter Wordle) -->
-    <div id="puzzles" class="tab-content">
-        <div id="puzzles-container"></div>
+    <!-- PLAY / DAILY PUZZLE TAB (1 Game Per Day When >= 1 Habit Ticked) -->
+    <div id="play" class="tab-content">
+        <div id="play-container"></div>
     </div>
     
     <!-- SETUP / SETTINGS TAB -->
@@ -1414,9 +1566,9 @@
                 <svg viewBox="0 0 24 24"><path d="M20 6h-2.18c.11-.31.18-.65.18-1 0-1.66-1.34-3-3-3-1.05 0-1.96.54-2.5 1.35l-.5.67-.5-.68C10.96 2.54 10.05 2 9 2 7.34 2 6 3.34 6 5c0 .35.07.69.18 1H4c-1.11 0-1.99.89-1.99 2L2 19c0 1.11.89 2 2 2h16c1.11 0 2-.89 2-2V8c0-1.11-.89-2-2-2zm-5-2c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zM9 4c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zm11 15H4v-2h16v2zm0-5H4V8h5.08L7 10.83 8.62 12 11 8.76l1-1.36 1 1.36L15.38 12 17 10.83 14.92 8H20v6z"/></svg>
                 <span>Treats</span>
             </button>
-            <button onclick="switchTab('puzzles')" id="nav-puzzles" title="Puzzles" aria-label="Puzzles">
-                <svg viewBox="0 0 24 24"><path d="M20.5 11H19V7c0-1.1-.9-2-2-2h-4V3.5C13 2.12 11.88 1 10.5 1S8 2.12 8 3.5V5H4c-1.1 0-1.99.9-1.99 2v3.8H3.5c1.49 0 2.7 1.21 2.7 2.7s-1.21 2.7-2.7 2.7H2V20c0 1.1.9 2 2 2h3.8v-1.5c0-1.49 1.21-2.7 2.7-2.7 1.49 0 2.7 1.21 2.7 2.7V22H17c1.1 0 2-.9 2-2v-4h1.5c1.38 0 2.5-1.12 2.5-2.5S21.88 11 20.5 11z"/></svg>
-                <span>Puzzles</span>
+            <button onclick="switchTab('play')" id="nav-play" title="Play" aria-label="Play">
+                <svg viewBox="0 0 24 24"><path d="M21 6H3c-1.1 0-2 .9-2 2v8c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2zm-10 7H8v3H6v-3H3v-2h3V8h2v3h3v2zm4.5 2c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zm4-3c-.83 0-1.5-.67-1.5-1.5S18.67 9 19.5 9s1.5.67 1.5 1.5-.67 1.5-1.5 1.5z"/></svg>
+                <span>Play</span>
             </button>
             <button onclick="switchTab('setup')" id="nav-setup" title="Settings" aria-label="Settings">
                 <svg viewBox="0 0 24 24"><path d="M19.14,12.94c0.04-0.3,0.06-0.61,0.06-0.94c0-0.32-0.02-0.64-0.06-0.94l2.03-1.58c0.18-0.14,0.23-0.41,0.12-0.61 l-1.92-3.32c-0.12-0.22-0.37-0.29-0.59-0.22l-2.39,0.96c-0.5-0.38-1.03-0.7-1.62-0.94L14.4,2.81c-0.04-0.24-0.24-0.41-0.48-0.41 h-3.84c-0.24,0-0.43,0.17-0.47,0.41L9.25,5.35C8.66,5.59,8.12,5.92,7.63,6.29L5.24,5.33c-0.22-0.08-0.47,0-0.59,0.22L2.73,8.87 C2.62,9.08,2.66,9.34,2.86,9.48l2.03,1.58C4.84,11.36,4.8,11.69,4.8,12s0.02,0.64,0.06,0.94l-2.03,1.58 c-0.18,0.14-0.23,0.41-0.12,0.61l1.92,3.32c0.12,0.22,0.37,0.29,0.59,0.22l2.39-0.96c0.5,0.38,1.03,0.7,1.62,0.94l0.36,2.54 c0.05,0.24,0.24,0.41,0.48,0.41h3.84c0.24,0,0.43-0.17,0.47-0.41l0.36-2.54c0.59-0.24,1.13-0.56,1.62-0.94l2.39,0.96 c0.22,0.08,0.47,0,0.59-0.22l1.92-3.32c0.12-0.22,0.07-0.49-0.12-0.61L19.14,12.94z M12,15.6c-1.98,0-3.6-1.62-3.6-3.6 s1.62-3.6,3.6-3.6s3.6,1.62,3.6,3.6S13.98,15.6,12,15.6z"/></svg>
@@ -1427,17 +1579,7 @@
 
     <script>
         // State Management
-        let state = {
-            members: [],
-            habits: [],
-            logs: {},
-            bonuses: {},
-            treats: [],
-            redemptions: {},
-            scratchBonuses: {},
-            scratchOverrides: {},
-            wordle: { stats: {}, active: {}, dailyStarted: {}, usedWords: {} }
-        };
+        let state = { members: [], habits: [], logs: {}, bonuses: {}, treats: [], redemptions: {}, scratchBonuses: {}, scratchOverrides: {}, dailyGames: {} };
         const STORAGE_KEY = 'family_habit_tracker_data';
         const TREAT_IMG_CACHE_KEY = 'habit_treat_image_cache';
         const LEGACY_START_DATE = '1970-01-01';
@@ -1451,56 +1593,29 @@
         const DEFAULT_MAX_MYSTERY_XP = 30;
         const MAX_EXTRA_BONUS_XP = 50;
 
-        // Offline 5-Letter Word Bank (Curated for strong young readers)
-        const WORDLE_WORDS = [
-            'APPLE','ARROW','ATLAS','BADGE','BAKER','BEACH','BEAST','BERRY','BLADE','BLAZE',
-            'BLINK','BLOOM','BOARD','BOOST','BRAIN','BRAVE','BREAD','BRICK','BROOK','BRUSH',
-            'CABIN','CAMEL','CANDY','CARGO','CEDAR','CHAIN','CHAIR','CHALK','CHARM','CHASE',
-            'CHESS','CHIEF','CHILL','CHORD','CLIMB','CLOCK','CLOUD','CLOWN','COACH','COAST',
-            'COMET','CORAL','COUCH','CRAFT','CRANE','CRISP','CROWN','CRUST','CURVE','CYCLE',
-            'DANCE','DELTA','DIVER','DODGE','DONUT','DRAFT','DRAMA','DREAM','DRIFT','DRILL',
-            'DRINK','DRIVE','EAGLE','EARTH','EMBER','ENJOY','ENTRY','EQUAL','EVENT','EXACT',
-            'FABLE','FAIRY','FEAST','FIBER','FIELD','FLAME','FLASH','FLEET','FLOAT','FLOCK',
-            'FLOOR','FLORA','FLUTE','FOCUS','FORGE','FRAME','FRANK','FRESH','FRONT','FROST',
-            'FRUIT','FUNNY','GHOST','GIANT','GIVEN','GLADE','GLASS','GLEAM','GLIDE','GLOBE',
-            'GLORY','GLOVE','GRACE','GRAIN','GRAND','GRAPE','GRAPH','GRASP','GRASS','GREAT',
-            'GREEN','GREET','GRILL','GRIND','GROVE','GUARD','GUESS','GUEST','GUIDE','GUILD',
-            'HAPPY','HARSH','HASTE','HAVEN','HEART','HEAVY','HEDGE','HERON','HOBBY','HONEY',
-            'HORSE','HOVER','HUMAN','HUMOR','IDEAL','IGLOO','IMAGE','INDEX','INLET','INPUT',
-            'IVORY','JELLY','JEWEL','JOKER','JOLLY','JOUST','JUDGE','JUICE','JUMBO','KAYAK',
-            'KNACK','KNEEL','KNIFE','KNOCK','KNOLL','KOALA','LABEL','LANCE','LASER','LATCH',
-            'LAUGH','LAYER','LEMON','LEVEL','LEVER','LIGHT','LILAC','LINEN','LIVER','LLAMA',
-            'LOBBY','LOCAL','LODGE','LOGIC','LOFTY','LOTUS','LUCKY','LUNAR','LUNCH','LYRIC',
-            'MAGIC','MAJOR','MAKER','MANGO','MANOR','MAPLE','MARCH','MARSH','MATCH','MAYOR',
-            'MEDAL','MELON','MERCY','MERGE','MERIT','METAL','METER','METRO','MIGHT','MIMIC',
-            'MINER','MINTY','MIRTH','MISTY','MODEL','MONEY','MONTH','MOOSE','MORAL','MOTOR',
-            'MOUND','MOUNT','MOUSE','MOVIE','MURAL','MUSIC','NAVAL','NERVE','NIGHT','NINJA',
-            'NOBLE','NOISE','NORTH','NOTCH','NOVEL','NURSE','OASIS','OCEAN','OLIVE','ONION',
-            'OPERA','OPTIC','ORBIT','ORDER','ORGAN','OTTER','OUGHT','OUNCE','OUTER','OWNER',
-            'PANDA','PANEL','PANIC','PAPER','PARTY','PASTA','PATCH','PAUSE','PEACE','PEACH',
-            'PEARL','PEDAL','PENNY','PERCH','PETAL','PHASE','PHONE','PHOTO','PIANO','PIECE',
-            'PILOT','PINCH','PIZZA','PLACE','PLAID','PLAIN','PLANE','PLANK','PLANT','PLATE',
-            'PLAZA','PLEAD','PLUCK','PLUMB','PLUME','PLUMP','PLUSH','POEMS','POINT','POISE',
-            'POLAR','POLKA','POPPY','PORCH','POUCH','POUND','POWER','PRANK','PRESS','PRICE',
-            'PRIDE','PRIME','PRINT','PRISM','PRIZE','PROBE','PRONE','PROOF','PROSE','PROUD',
-            'PROVE','PROWL','PULSE','PUNCH','PUPIL','PUPPY','PURSE','QUAIL','QUAKE','QUART',
-            'QUEEN','QUERY','QUEST','QUEUE','QUICK','QUIET','QUILL','QUILT','QUIRK','QUOTA',
-            'QUOTE','RADAR','RADIO','RAISE','RALLY','RANCH','RANGE','RAPID','RATIO','RAVEN',
-            'REACH','REACT','READY','REALM','REBEL','REIGN','RELAX','RELAY','RELIC','REMIX',
-            'RENEW','REPAY','REPLY','RIDER','RIDGE','RIFLE','RIGHT','RIGID','RINSE','RIPEN',
-            'RISEN','RIVAL','RIVER','ROAST','ROBIN','ROBOT','ROCKY','RODEO','ROGUE','ROOST',
-            'ROUGE','ROUGH','ROUND','ROUTE','ROVER','ROYAL','RUGBY','RULER','RUMOR','RURAL'
-        ];
-
         // Global Profile Filter ('ALL' by default)
         let selectedProfile = 'ALL';
 
         // Active Bonus Modal Target
         let bonusModalTarget = { dateStr: null, member: null };
 
-        // Wordle transient UI message
-        let wordleToastMsg = '';
-        let wordleToastTimer = null;
+        // Daily Puzzle transient UI state
+        let wordleCurrentInput = '';
+        let sudokuSelectedCell = null;
+
+        const WORD_BANK = [
+            'APPLE','BRAVE','CLOUD','DANCE','EARTH','FLAME','GIANT','HEART','IVORY','JOKER',
+            'KOALA','LEMON','MAGIC','NIGHT','OCEAN','PANDA','QUEEN','RIVER','SHARK','TIGER',
+            'ULTRA','VIVID','WHALE','YOUTH','ZEBRA','ACORN','BEACH','CAMEL','DELTA','EAGLE',
+            'FROST','GRAPE','HOUSE','IGLOO','JEWEL','KNIGHT','LIGHT','MANGO','NOBLE','OLIVE',
+            'PEARL','QUILT','ROBIN','SOLAR','TRAIN','UNITY','VAULT','WORLD','YACHT','ANGEL',
+            'BADGE','CABIN','DAISY','EMBER','FAIRY','GLOBE','HONEY','INDEX','JOLLY','KARMA',
+            'LASER','MAPLE','NORTH','ORBIT','PIANO','QUEST','RADAR','SCOUT','TOWER','URBAN',
+            'VALOR','WATER','BLAZE','CHESS','DREAM','FABLE','GREEN','HAPPY','IMAGE','JUMBO',
+            'LEMON','MEDAL','NOVEL','OTTER','PLANT','QUIET','ROYAL','SPARK','TREES','VOICE',
+            'WHEAT','ARROW','BRICK','CROWN','DRIFT','FLUTE','GHOST','HILLY','JELLY','LOTUS',
+            'MUSIC','OASIS','PRISM','ROCKY','STORM','TRAIL','WINGS','BERRY','CORAL','PRIZE'
+        ].filter(w => w.length === 5);
 
         const escapeAttr = (str) => String(str || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
@@ -1660,12 +1775,7 @@
             if (!state.redemptions) state.redemptions = {};
             if (!state.scratchBonuses) state.scratchBonuses = {};
             if (!state.scratchOverrides) state.scratchOverrides = {};
-            if (!state.wordle) state.wordle = { stats: {}, active: {}, dailyStarted: {}, usedWords: {} };
-            if (!state.wordle.stats) state.wordle.stats = {};
-            if (!state.wordle.active) state.wordle.active = {};
-            if (!state.wordle.dailyStarted) state.wordle.dailyStarted = {};
-            if (!state.wordle.usedWords) state.wordle.usedWords = {};
-
+            if (!state.dailyGames) state.dailyGames = {};
             state.treats.forEach(t => {
                 if (typeof t.description === 'undefined') t.description = '';
             });
@@ -1703,7 +1813,14 @@
             return state.habits.filter(h => isHabitActiveOnDate(h, member, dateStr));
         }
 
-        // Shared Monthly Earned XP Calculator
+        function hasAtLeastOneTickToday(member) {
+            const todayStr = getLocalDateStr(new Date());
+            const memberLogs = state.logs[todayStr]?.[member];
+            if (!memberLogs) return false;
+            return Object.values(memberLogs).some(Boolean);
+        }
+
+        // Shared Monthly Earned XP Calculator (includes Base + Perfect Day + Manual Bonus + Scratch Card Bonus)
         function calculateMemberMonthEarnedXP(member, year, monthIndex) {
             const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
             const monthStr = String(monthIndex + 1).padStart(2, '0');
@@ -1764,6 +1881,8 @@
             if (selectedProfile !== 'ALL') {
                 selectedRewardMember = selectedProfile;
             }
+            wordleCurrentInput = '';
+            sudokuSelectedCell = null;
             renderAll();
         }
 
@@ -1787,13 +1906,13 @@
         const SWIPE_THRESHOLD = 60;
 
         document.addEventListener('touchstart', e => {
-            if (e.target.closest('.scratch-canvas') || e.target.closest('.bonus-modal-backdrop') || e.target.closest('.wordle-keyboard')) return;
+            if (e.target.closest('.scratch-canvas') || e.target.closest('.bonus-modal-backdrop') || e.target.closest('.puzzle-stage')) return;
             touchstartX = e.changedTouches[0].screenX;
             touchstartY = e.changedTouches[0].screenY;
         }, {passive: true});
 
         document.addEventListener('touchend', e => {
-            if (e.target.closest('.scratch-canvas') || e.target.closest('.bonus-modal-backdrop') || e.target.closest('.wordle-keyboard')) return;
+            if (e.target.closest('.scratch-canvas') || e.target.closest('.bonus-modal-backdrop') || e.target.closest('.puzzle-stage')) return;
             touchendX = e.changedTouches[0].screenX;
             touchendY = e.changedTouches[0].screenY;
             handleSwipe();
@@ -1814,7 +1933,7 @@
                     changeTrackWeek(direction);
                 } else if (currentTab === 'reports') {
                     changeReportMonth(direction);
-                } else if ((currentTab === 'rewards' || currentTab === 'puzzles') && selectedProfile === 'ALL') {
+                } else if ((currentTab === 'rewards' || currentTab === 'play') && selectedProfile === 'ALL') {
                     cycleRewardMember(direction);
                 }
             }
@@ -1826,170 +1945,44 @@
             const startIndex = currentIndex === -1 ? 0 : currentIndex;
             const nextIndex = (startIndex + offset + state.members.length) % state.members.length;
             selectedRewardMember = state.members[nextIndex];
+            wordleCurrentInput = '';
+            sudokuSelectedCell = null;
             renderRewards();
-            renderPuzzles();
+            renderPlay();
         }
 
-        // --- Offline 5-Letter Wordle Puzzle Engine ---
-        function getMemberTickedCountToday(member) {
-            const todayStr = getLocalDateStr(new Date());
-            const activeHabits = getActiveHabitsForMemberOnDate(member, todayStr);
-            let count = 0;
-            activeHabits.forEach(h => {
-                if (state.logs[todayStr]?.[member]?.[h.id]) count++;
-            });
-            return count;
-        }
-
-        function getMemberStartedPuzzlesToday(member) {
-            const todayStr = getLocalDateStr(new Date());
-            return state.wordle.dailyStarted?.[todayStr]?.[member] || 0;
-        }
-
-        function pickNextWordForMember(member) {
-            if (!state.wordle.usedWords[member]) state.wordle.usedWords[member] = [];
-            let pool = WORDLE_WORDS.filter(w => !state.wordle.usedWords[member].includes(w));
-            if (pool.length === 0) {
-                state.wordle.usedWords[member] = [];
-                pool = [...WORDLE_WORDS];
-            }
-            const chosen = pool[Math.floor(Math.random() * pool.length)];
-            state.wordle.usedWords[member].push(chosen);
-            return chosen;
-        }
-
-        function startNewWordle(member) {
-            const todayStr = getLocalDateStr(new Date());
-            const unlockedToday = getMemberTickedCountToday(member);
-            const startedToday = getMemberStartedPuzzlesToday(member);
-
-            if (startedToday >= unlockedToday) {
-                showWordleToast('Tick another habit today to unlock a new puzzle!');
-                return;
-            }
-
-            if (!state.wordle.dailyStarted[todayStr]) state.wordle.dailyStarted[todayStr] = {};
-            state.wordle.dailyStarted[todayStr][member] = startedToday + 1;
-
-            state.wordle.active[member] = {
-                word: pickNextWordForMember(member),
-                guesses: [],
-                current: '',
-                status: 'playing', // 'playing' | 'won' | 'lost'
-                date: todayStr
-            };
-            wordleToastMsg = '';
-            saveData();
-        }
-
-        function evaluateWordleGuess(guess, target) {
-            const result = Array(5).fill('absent');
-            const targetChars = target.split('');
-            const guessChars = guess.split('');
-            const remaining = {};
-
-            for (let i = 0; i < 5; i++) {
-                if (guessChars[i] === targetChars[i]) {
-                    result[i] = 'correct';
-                } else {
-                    remaining[targetChars[i]] = (remaining[targetChars[i]] || 0) + 1;
-                }
-            }
-            for (let i = 0; i < 5; i++) {
-                if (result[i] !== 'correct' && remaining[guessChars[i]] > 0) {
-                    result[i] = 'present';
-                    remaining[guessChars[i]]--;
-                }
-            }
-            return result;
-        }
-
-        function showWordleToast(msg) {
-            wordleToastMsg = msg;
-            const toastEl = document.getElementById('wordle-toast');
-            if (toastEl) toastEl.textContent = msg;
-            if (wordleToastTimer) clearTimeout(wordleToastTimer);
-            wordleToastTimer = setTimeout(() => {
-                wordleToastMsg = '';
-                const el = document.getElementById('wordle-toast');
-                if (el) el.textContent = '';
-            }, 2000);
-        }
-
-        function triggerWordleShake() {
-            const activeRow = document.querySelector('.wordle-row.current-row');
-            if (!activeRow) return;
-            activeRow.classList.remove('shake');
-            void activeRow.offsetWidth;
-            activeRow.classList.add('shake');
-        }
-
-        function handleWordleKey(key) {
-            if (!selectedRewardMember) return;
-            const game = state.wordle.active[selectedRewardMember];
-            if (!game || game.status !== 'playing') return;
-
-            if (key === 'BACK') {
-                if (game.current.length > 0) {
-                    game.current = game.current.slice(0, -1);
-                    saveData();
-                }
-                return;
-            }
-
-            if (key === 'ENTER') {
-                if (game.current.length < 5) {
-                    showWordleToast('Enter a 5-letter word');
-                    triggerWordleShake();
-                    return;
-                }
-                const guess = game.current.toUpperCase();
-                game.guesses.push(guess);
-                game.current = '';
-
-                if (!state.wordle.stats[selectedRewardMember]) {
-                    state.wordle.stats[selectedRewardMember] = { solved: 0, played: 0, streak: 0 };
-                }
-                const st = state.wordle.stats[selectedRewardMember];
-
-                if (guess === game.word) {
-                    game.status = 'won';
-                    st.solved++;
-                    st.played++;
-                    st.streak++;
-                    if (navigator.vibrate) navigator.vibrate([30, 40, 30]);
-                } else if (game.guesses.length >= 6) {
-                    game.status = 'lost';
-                    st.played++;
-                    st.streak = 0;
-                }
-                saveData();
-                return;
-            }
-
-            if (/^[A-Z]$/.test(key) && game.current.length < 5) {
-                game.current += key;
-                saveData();
-            }
-        }
-
-        // Physical keyboard support when on Puzzles tab
+        // Physical keyboard support for Word Guess when Play tab is active
         document.addEventListener('keydown', (e) => {
-            const puzzlesTab = document.getElementById('puzzles');
-            if (!puzzlesTab || !puzzlesTab.classList.contains('active')) return;
-            const tag = document.activeElement && document.activeElement.tagName;
-            if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+            const playTab = document.getElementById('play');
+            if (!playTab || !playTab.classList.contains('active')) return;
+            if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+
+            const member = getActiveSingleMember();
+            if (!member) return;
+            const todayStr = getLocalDateStr(new Date());
+            const g = state.dailyGames?.[todayStr]?.[member];
+            if (!g || g.gameType !== 'word' || g.status !== 'playing') return;
 
             if (e.key === 'Enter') {
-                e.preventDefault();
                 handleWordleKey('ENTER');
             } else if (e.key === 'Backspace') {
-                e.preventDefault();
                 handleWordleKey('BACK');
-            } else if (/^[a-zA-Z]$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) {
+            } else if (/^[a-zA-Z]$/.test(e.key)) {
                 handleWordleKey(e.key.toUpperCase());
             }
         });
+
+        function getActiveSingleMember() {
+            if (state.members.length === 0) return null;
+            if (selectedProfile !== 'ALL' && state.members.includes(selectedProfile)) {
+                selectedRewardMember = selectedProfile;
+                return selectedProfile;
+            }
+            if (!selectedRewardMember || !state.members.includes(selectedRewardMember)) {
+                selectedRewardMember = state.members[0];
+            }
+            return selectedRewardMember;
+        }
 
         // Setup Functions
         function addMember() {
@@ -2343,6 +2336,226 @@
             saveData();
         }
 
+        // --- DAILY PUZZLE ENGINE (1 Game Per Day When >= 1 Habit Ticked) ---
+        function countMemberPuzzlesSolved(member) {
+            let count = 0;
+            if (!state.dailyGames) return 0;
+            Object.values(state.dailyGames).forEach(dayMap => {
+                if (dayMap && dayMap[member] && dayMap[member].status === 'won') {
+                    count++;
+                }
+            });
+            return count;
+        }
+
+        function generateMiniSudoku() {
+            // Base valid 4x4 grid
+            let grid = [
+                [1, 2, 3, 4],
+                [3, 4, 1, 2],
+                [2, 1, 4, 3],
+                [4, 3, 2, 1]
+            ];
+            // Random digit permutation
+            const digits = [1, 2, 3, 4].sort(() => Math.random() - 0.5);
+            grid = grid.map(row => row.map(v => digits[v - 1]));
+
+            // Optional row swaps within bands
+            if (Math.random() > 0.5) [grid[0], grid[1]] = [grid[1], grid[0]];
+            if (Math.random() > 0.5) [grid[2], grid[3]] = [grid[3], grid[2]];
+
+            // Optional band swap
+            if (Math.random() > 0.5) [grid[0], grid[1], grid[2], grid[3]] = [grid[2], grid[3], grid[0], grid[1]];
+
+            // Optional transpose
+            if (Math.random() > 0.5) {
+                grid = grid[0].map((_, c) => grid.map(r => r[c]));
+            }
+
+            const flatSol = grid.flat();
+            const indices = Array.from({ length: 16 }, (_, i) => i).sort(() => Math.random() - 0.5);
+            const blanks = new Set(indices.slice(0, 8)); // 8 given clues, 8 to fill
+
+            const board = flatSol.map((v, idx) => blanks.has(idx) ? 0 : v);
+            const fixed = flatSol.map((_, idx) => !blanks.has(idx));
+            return { board, fixed };
+        }
+
+        function isSudokuValidComplete(board) {
+            if (board.some(v => v < 1 || v > 4)) return false;
+            const checkSet = (arr) => new Set(arr).size === 4;
+            for (let r = 0; r < 4; r++) {
+                if (!checkSet([board[r*4], board[r*4+1], board[r*4+2], board[r*4+3]])) return false;
+            }
+            for (let c = 0; c < 4; c++) {
+                if (!checkSet([board[c], board[4+c], board[8+c], board[12+c]])) return false;
+            }
+            const boxes = [[0,1,4,5],[2,3,6,7],[8,9,12,13],[10,11,14,15]];
+            for (const b of boxes) {
+                if (!checkSet(b.map(i => board[i]))) return false;
+            }
+            return true;
+        }
+
+        function generateSolvableSlide() {
+            const board = [1, 2, 3, 4, 5, 6, 7, 8, 0];
+            let blankIdx = 8;
+            let lastBlank = -1;
+            const neighbors = (idx) => {
+                const r = Math.floor(idx / 3), c = idx % 3, res = [];
+                if (r > 0) res.push(idx - 3);
+                if (r < 2) res.push(idx + 3);
+                if (c > 0) res.push(idx - 1);
+                if (c < 2) res.push(idx + 1);
+                return res;
+            };
+            for (let step = 0; step < 45; step++) {
+                const opts = neighbors(blankIdx).filter(n => n !== lastBlank);
+                const pick = opts[Math.floor(Math.random() * opts.length)];
+                [board[blankIdx], board[pick]] = [board[pick], board[blankIdx]];
+                lastBlank = blankIdx;
+                blankIdx = pick;
+            }
+            // Guarantee it's not already solved
+            if (board.every((v, i) => v === (i === 8 ? 0 : i + 1))) {
+                [board[7], board[8]] = [board[8], board[7]];
+            }
+            return board;
+        }
+
+        function startDailyGame(member, gameType) {
+            if (!hasAtLeastOneTickToday(member)) return;
+            const todayStr = getLocalDateStr(new Date());
+            if (!state.dailyGames) state.dailyGames = {};
+            if (!state.dailyGames[todayStr]) state.dailyGames[todayStr] = {};
+            if (state.dailyGames[todayStr][member]) return; // Already chose today's 1 game
+
+            if (gameType === 'word') {
+                const target = WORD_BANK[Math.floor(Math.random() * WORD_BANK.length)];
+                state.dailyGames[todayStr][member] = {
+                    gameType: 'word',
+                    status: 'playing',
+                    target,
+                    guesses: []
+                };
+                wordleCurrentInput = '';
+            } else if (gameType === 'sudoku') {
+                const { board, fixed } = generateMiniSudoku();
+                state.dailyGames[todayStr][member] = {
+                    gameType: 'sudoku',
+                    status: 'playing',
+                    board,
+                    fixed
+                };
+                sudokuSelectedCell = board.findIndex(v => v === 0);
+            } else if (gameType === 'slide') {
+                state.dailyGames[todayStr][member] = {
+                    gameType: 'slide',
+                    status: 'playing',
+                    board: generateSolvableSlide(),
+                    moves: 0
+                };
+            }
+            saveData();
+        }
+
+        // Word Guess evaluation (handles duplicate letters accurately)
+        function scoreWordleGuess(guess, target) {
+            const res = Array(5).fill('absent');
+            const targetCounts = {};
+            for (let i = 0; i < 5; i++) {
+                if (guess[i] === target[i]) {
+                    res[i] = 'correct';
+                } else {
+                    targetCounts[target[i]] = (targetCounts[target[i]] || 0) + 1;
+                }
+            }
+            for (let i = 0; i < 5; i++) {
+                if (res[i] === 'correct') continue;
+                const ch = guess[i];
+                if (targetCounts[ch] > 0) {
+                    res[i] = 'present';
+                    targetCounts[ch]--;
+                }
+            }
+            return res;
+        }
+
+        function handleWordleKey(key) {
+            const member = getActiveSingleMember();
+            if (!member) return;
+            const todayStr = getLocalDateStr(new Date());
+            const g = state.dailyGames?.[todayStr]?.[member];
+            if (!g || g.gameType !== 'word' || g.status !== 'playing') return;
+
+            if (key === 'BACK') {
+                wordleCurrentInput = wordleCurrentInput.slice(0, -1);
+                renderPlay();
+            } else if (key === 'ENTER') {
+                if (wordleCurrentInput.length < 5) return;
+                const guess = wordleCurrentInput.toUpperCase();
+                g.guesses.push(guess);
+                wordleCurrentInput = '';
+
+                if (guess === g.target) {
+                    g.status = 'won';
+                } else if (g.guesses.length >= 6) {
+                    g.status = 'lost';
+                }
+                saveData();
+            } else if (wordleCurrentInput.length < 5 && /^[A-Z]$/.test(key)) {
+                wordleCurrentInput += key;
+                renderPlay();
+            }
+        }
+
+        function selectSudokuCell(idx) {
+            const member = getActiveSingleMember();
+            if (!member) return;
+            const todayStr = getLocalDateStr(new Date());
+            const g = state.dailyGames?.[todayStr]?.[member];
+            if (!g || g.gameType !== 'sudoku' || g.status !== 'playing' || g.fixed[idx]) return;
+            sudokuSelectedCell = idx;
+            renderPlay();
+        }
+
+        function inputSudokuNum(num) {
+            const member = getActiveSingleMember();
+            if (!member || sudokuSelectedCell === null) return;
+            const todayStr = getLocalDateStr(new Date());
+            const g = state.dailyGames?.[todayStr]?.[member];
+            if (!g || g.gameType !== 'sudoku' || g.status !== 'playing' || g.fixed[sudokuSelectedCell]) return;
+
+            g.board[sudokuSelectedCell] = num;
+            if (isSudokuValidComplete(g.board)) {
+                g.status = 'won';
+                sudokuSelectedCell = null;
+            }
+            saveData();
+        }
+
+        function tapSlideTile(idx) {
+            const member = getActiveSingleMember();
+            if (!member) return;
+            const todayStr = getLocalDateStr(new Date());
+            const g = state.dailyGames?.[todayStr]?.[member];
+            if (!g || g.gameType !== 'slide' || g.status !== 'playing') return;
+
+            const blankIdx = g.board.indexOf(0);
+            const r1 = Math.floor(idx / 3), c1 = idx % 3;
+            const r2 = Math.floor(blankIdx / 3), c2 = blankIdx % 3;
+            const isAdj = (Math.abs(r1 - r2) + Math.abs(c1 - c2)) === 1;
+            if (!isAdj) return;
+
+            [g.board[idx], g.board[blankIdx]] = [g.board[blankIdx], g.board[idx]];
+            g.moves = (g.moves || 0) + 1;
+
+            if (g.board.every((v, i) => v === (i === 8 ? 0 : i + 1))) {
+                g.status = 'won';
+            }
+            saveData();
+        }
+
         // --- Treats & Redemptions Logic ---
         function addTreat() {
             const nameInput = document.getElementById('new-treat-name');
@@ -2418,8 +2631,10 @@
 
         function selectRewardMember(member) {
             selectedRewardMember = member;
+            wordleCurrentInput = '';
+            sudokuSelectedCell = null;
             renderRewards();
-            renderPuzzles();
+            renderPlay();
         }
 
         function redeemTreat(member, treatId) {
@@ -2587,7 +2802,7 @@
             renderLog();
             renderReports();
             renderRewards();
-            renderPuzzles();
+            renderPlay();
         }
 
         function renderSetup() {
@@ -3021,23 +3236,18 @@
             document.getElementById('rewards-month-label').innerText = `${monthNames[monthIndex]} ${year}`;
 
             const redeemContainer = document.getElementById('rewards-redeem-container');
+            const activeMember = getActiveSingleMember();
 
-            if (state.members.length === 0) {
+            if (!activeMember) {
                 redeemContainer.innerHTML = `<div class="panel"><p style="margin:0; color:var(--text-muted);">Please add family members in Settings first.</p></div>`;
                 return;
             }
 
-            if (selectedProfile !== 'ALL') {
-                selectedRewardMember = selectedProfile;
-            } else if (!selectedRewardMember || !state.members.includes(selectedRewardMember)) {
-                selectedRewardMember = state.members[0];
-            }
-
-            const memberIndex = state.members.indexOf(selectedRewardMember);
+            const memberIndex = state.members.indexOf(activeMember);
             const cardAccent = accentColors[memberIndex % accentColors.length];
 
-            const earnedXP = calculateMemberMonthEarnedXP(selectedRewardMember, year, monthIndex);
-            const memberRedemptions = state.redemptions[monthKey]?.[selectedRewardMember] || [];
+            const earnedXP = calculateMemberMonthEarnedXP(activeMember, year, monthIndex);
+            const memberRedemptions = state.redemptions[monthKey]?.[activeMember] || [];
             const spentXP = memberRedemptions.reduce((sum, r) => sum + r.cost, 0);
             const availableXP = Math.max(0, earnedXP - spentXP);
             const level = Math.floor(earnedXP / XP_PER_LEVEL) + 1;
@@ -3050,7 +3260,7 @@
                 html += `<div class="member-pills">`;
                 state.members.forEach((m, idx) => {
                     const accent = accentColors[idx % accentColors.length];
-                    const isSelected = m === selectedRewardMember;
+                    const isSelected = m === activeMember;
                     html += `
                         <button class="member-pill" onclick="selectRewardMember('${m}')" style="${isSelected ? `border-color:${accent}; color:${accent}; background:var(--highlight);` : ''}">
                             ${m}
@@ -3078,7 +3288,7 @@
                         <div class="cc-util-fill" style="width: ${availPct}%;"></div>
                     </div>
                     <div class="cc-footer-row">
-                        <div class="cc-holder">${selectedRewardMember}</div>
+                        <div class="cc-holder">${activeMember}</div>
                         <div>Earned: <strong style="color:var(--text);">${earnedXP}</strong> &bull; Used: <strong style="color:#ffb74d;">${spentXP}</strong></div>
                     </div>
                 </div>
@@ -3090,10 +3300,10 @@
             const todayStr = getLocalDateStr(now);
 
             if (isCurrentMonth) {
-                const liveScratchHabits = getActiveHabitsForMemberOnDate(selectedRewardMember, todayStr)
+                const liveScratchHabits = getActiveHabitsForMemberOnDate(activeMember, todayStr)
                     .filter(h => (h.startTime && h.endTime) && (
                         isWithinTimeWindow(h.startTime, h.endTime) ||
-                        Boolean(state.scratchOverrides?.[todayStr]?.[selectedRewardMember]?.[h.id])
+                        Boolean(state.scratchOverrides?.[todayStr]?.[activeMember]?.[h.id])
                     ));
 
                 if (liveScratchHabits.length > 0) {
@@ -3105,9 +3315,9 @@
                             </div>
                     `;
                     liveScratchHabits.forEach(h => {
-                        const claimedXP = state.scratchBonuses?.[todayStr]?.[selectedRewardMember]?.[h.id];
-                        const isHabitDoneToday = Boolean(state.logs[todayStr]?.[selectedRewardMember]?.[h.id]);
-                        const hasOverride = Boolean(state.scratchOverrides?.[todayStr]?.[selectedRewardMember]?.[h.id]);
+                        const claimedXP = state.scratchBonuses?.[todayStr]?.[activeMember]?.[h.id];
+                        const isHabitDoneToday = Boolean(state.logs[todayStr]?.[activeMember]?.[h.id]);
+                        const hasOverride = Boolean(state.scratchOverrides?.[todayStr]?.[activeMember]?.[h.id]);
                         const inWindow = isWithinTimeWindow(h.startTime, h.endTime);
                         const windowText = `${formatTime12h(h.startTime)} - ${formatTime12h(h.endTime)}`;
                         const maxXP = h.maxMysteryXP || DEFAULT_MAX_MYSTERY_XP;
@@ -3125,7 +3335,7 @@
                                     <div class="scratch-box">
                                         <div class="scratch-underneath">
                                             <div class="scratch-prize-xp">🎉 +${claimedXP} XP Claimed!</div>
-                                            <div class="scratch-prize-sub">Added to ${selectedRewardMember}'s points</div>
+                                            <div class="scratch-prize-sub">Added to ${activeMember}'s points</div>
                                         </div>
                                     </div>
                                 </div>
@@ -3142,7 +3352,7 @@
                                             <div class="scratch-prize-xp">🎁 Mystery XP</div>
                                             <div class="scratch-prize-sub">Keep scratching...</div>
                                         </div>
-                                        <canvas class="scratch-canvas" data-member="${selectedRewardMember}" data-habit-id="${h.id}"></canvas>
+                                        <canvas class="scratch-canvas" data-member="${activeMember}" data-habit-id="${h.id}"></canvas>
                                     </div>
                                 </div>
                             `;
@@ -3216,7 +3426,7 @@
                                     </div>
                                 </div>
                             </div>
-                            <button class="btn voucher-btn" ${disabled ? 'disabled' : ''} onclick="redeemTreat('${selectedRewardMember}', '${t.id}')">${btnLabel}</button>
+                            <button class="btn voucher-btn" ${disabled ? 'disabled' : ''} onclick="redeemTreat('${activeMember}', '${t.id}')">${btnLabel}</button>
                         </div>
                     `;
                 });
@@ -3238,7 +3448,7 @@
                             </div>
                             <div style="display:flex; align-items:center; gap:10px;">
                                 <span style="color:#ffb74d; font-weight:700;">-${r.cost} XP</span>
-                                <button onclick="undoRedemption('${monthKey}', '${selectedRewardMember}', '${r.id}')" title="Undo redemption" style="border:none; background:none; color:#ef5350; cursor:pointer; font-size:1.15em; padding:0 4px;">&times;</button>
+                                <button onclick="undoRedemption('${monthKey}', '${activeMember}', '${r.id}')" title="Undo redemption" style="border:none; background:none; color:#ef5350; cursor:pointer; font-size:1.15em; padding:0 4px;">&times;</button>
                             </div>
                         </div>
                     `;
@@ -3251,39 +3461,30 @@
             resolveTreatImages();
         }
 
-        function renderPuzzles() {
-            const container = document.getElementById('puzzles-container');
-            if (!container) return;
+        function renderPlay() {
+            const container = document.getElementById('play-container');
+            const activeMember = getActiveSingleMember();
 
-            if (state.members.length === 0) {
+            if (!activeMember) {
                 container.innerHTML = `<div class="panel"><p style="margin:0; color:var(--text-muted);">Please add family members in Settings first.</p></div>`;
                 return;
             }
 
-            if (selectedProfile !== 'ALL') {
-                selectedRewardMember = selectedProfile;
-            } else if (!selectedRewardMember || !state.members.includes(selectedRewardMember)) {
-                selectedRewardMember = state.members[0];
-            }
-
-            const member = selectedRewardMember;
-            const memberIndex = state.members.indexOf(member);
+            const memberIndex = state.members.indexOf(activeMember);
             const cardAccent = accentColors[memberIndex % accentColors.length];
-
-            const unlockedToday = getMemberTickedCountToday(member);
-            const startedToday = getMemberStartedPuzzlesToday(member);
-            const remainingToday = Math.max(0, unlockedToday - startedToday);
-            const stats = state.wordle.stats[member] || { solved: 0, played: 0, streak: 0 };
-            const activeGame = state.wordle.active[member];
+            const todayStr = getLocalDateStr(new Date());
+            const unlocked = hasAtLeastOneTickToday(activeMember);
+            const solvedTotal = countMemberPuzzlesSolved(activeMember);
+            const todayGame = state.dailyGames?.[todayStr]?.[activeMember] || null;
 
             let html = '';
 
-            // Member Selector Pills (when viewing All Profiles)
+            // Member Selector Pills (only when viewing All Profiles)
             if (selectedProfile === 'ALL') {
                 html += `<div class="member-pills">`;
                 state.members.forEach((m, idx) => {
                     const accent = accentColors[idx % accentColors.length];
-                    const isSelected = m === member;
+                    const isSelected = m === activeMember;
                     html += `
                         <button class="member-pill" onclick="selectRewardMember('${m}')" style="${isSelected ? `border-color:${accent}; color:${accent}; background:var(--highlight);` : ''}">
                             ${m}
@@ -3293,124 +3494,183 @@
                 html += `</div>`;
             }
 
-            // Stats Bar
+            // Header Banner
             html += `
-                <div class="puzzle-stats-bar">
-                    <div class="puzzle-stat-box" style="border-color: ${remainingToday > 0 ? cardAccent : 'var(--border)'};">
-                        <div class="puzzle-stat-val" style="color:${cardAccent};">${remainingToday}</div>
-                        <div class="puzzle-stat-lbl">Ready Today</div>
+                <div class="play-hero" style="border-color: ${cardAccent};">
+                    <div>
+                        <div class="play-hero-title" style="color: ${cardAccent};">🎮 ${activeMember}'s Daily Puzzle</div>
+                        <div class="play-hero-sub">1 puzzle per day &bull; Unlocks after ticking 1 habit</div>
                     </div>
-                    <div class="puzzle-stat-box">
-                        <div class="puzzle-stat-val" style="color:#81c784;">${stats.solved}</div>
-                        <div class="puzzle-stat-lbl">Words Solved</div>
-                    </div>
-                    <div class="puzzle-stat-box">
-                        <div class="puzzle-stat-val" style="color:#ffd700;">🔥 ${stats.streak}</div>
-                        <div class="puzzle-stat-lbl">Win Streak</div>
+                    <div class="play-solved-badge">
+                        <div class="play-solved-num" style="color: ${cardAccent};">${solvedTotal}</div>
+                        <div class="play-solved-label">Solved</div>
                     </div>
                 </div>
             `;
 
-            // If there is an active or just-finished game, render the Wordle board
-            if (activeGame) {
-                const keyStates = {};
-                const priority = { absent: 1, present: 2, correct: 3 };
-                const evaluatedRows = activeGame.guesses.map(g => {
-                    const evals = evaluateWordleGuess(g, activeGame.word);
+            // Case 1: Not unlocked yet (and hasn't already completed a game today)
+            if (!unlocked && (!todayGame || todayGame.status === 'playing')) {
+                html += `
+                    <div class="play-locked-card">
+                        <div class="play-locked-icon">🔒</div>
+                        <div class="play-locked-title">Today's Puzzle is Locked</div>
+                        <div class="play-locked-sub">Complete and tick at least <strong>1 habit</strong> today on the Track tab to unlock ${activeMember}'s daily game.</div>
+                        <button class="btn" style="max-width: 220px; margin: 0 auto;" onclick="switchTab('log')">Go to Track</button>
+                    </div>
+                `;
+                container.innerHTML = html;
+                return;
+            }
+
+            // Case 2: Unlocked, no game picked yet -> Show 3-game picker
+            if (!todayGame) {
+                html += `
+                    <div class="catalog-header">
+                        <span class="catalog-title">Choose Today's 1 Game</span>
+                        <span style="font-size:0.75em; color:var(--primary-light); font-weight:700;">🔓 Unlocked</span>
+                    </div>
+                    <div class="game-picker-grid">
+                        <button type="button" class="game-choice-card" onclick="startDailyGame('${activeMember}', 'word')">
+                            <div class="game-choice-left">
+                                <div class="game-choice-icon">🔤</div>
+                                <div>
+                                    <div class="game-choice-title">Word Guess</div>
+                                    <div class="game-choice-desc">Crack a 5-letter word in 6 tries</div>
+                                </div>
+                            </div>
+                            <span class="game-choice-go">Play</span>
+                        </button>
+                        <button type="button" class="game-choice-card" onclick="startDailyGame('${activeMember}', 'sudoku')">
+                            <div class="game-choice-left">
+                                <div class="game-choice-icon">🔢</div>
+                                <div>
+                                    <div class="game-choice-title">Mini Sudoku</div>
+                                    <div class="game-choice-desc">Fill the 4&times;4 grid with 1–4</div>
+                                </div>
+                            </div>
+                            <span class="game-choice-go">Play</span>
+                        </button>
+                        <button type="button" class="game-choice-card" onclick="startDailyGame('${activeMember}', 'slide')">
+                            <div class="game-choice-left">
+                                <div class="game-choice-icon">🧩</div>
+                                <div>
+                                    <div class="game-choice-title">Tile Slide</div>
+                                    <div class="game-choice-desc">Order tiles 1 to 8 in a 3&times;3 grid</div>
+                                </div>
+                            </div>
+                            <span class="game-choice-go">Play</span>
+                        </button>
+                    </div>
+                `;
+                container.innerHTML = html;
+                return;
+            }
+
+            // Case 3: Game active or finished today
+            html += `<div class="puzzle-stage">`;
+
+            if (todayGame.status === 'won') {
+                html += `<div class="puzzle-status-banner won">🎉 Puzzle Solved! Daily game complete — come back tomorrow!</div>`;
+            } else if (todayGame.status === 'lost') {
+                html += `<div class="puzzle-status-banner lost">The word was <strong>${todayGame.target}</strong>. Come back tomorrow for a fresh puzzle!</div>`;
+            }
+
+            if (todayGame.gameType === 'word') {
+                // Build keyboard letter states
+                const keyState = {};
+                const priority = { correct: 3, present: 2, absent: 1 };
+                todayGame.guesses.forEach(guess => {
+                    const scores = scoreWordleGuess(guess, todayGame.target);
                     for (let i = 0; i < 5; i++) {
-                        const ch = g[i];
-                        const st = evals[i];
-                        if (!keyStates[ch] || priority[st] > priority[keyStates[ch]]) {
-                            keyStates[ch] = st;
+                        const ch = guess[i];
+                        const st = scores[i];
+                        if (!keyState[ch] || priority[st] > priority[keyState[ch]]) {
+                            keyState[ch] = st;
                         }
                     }
-                    return { guess: g, evals };
                 });
 
-                html += `<div class="wordle-card" style="border-color: ${cardAccent};">`;
-                html += `<div class="member-card-header" style="color:${cardAccent}; margin-bottom:10px; padding-bottom:8px;">🧩 ${member}'s Word Puzzle</div>`;
-                html += `<div id="wordle-toast" class="wordle-toast">${escapeAttr(wordleToastMsg)}</div>`;
-                html += `<div class="wordle-board">`;
-
+                html += `<div class="wordle-grid">`;
                 for (let r = 0; r < 6; r++) {
-                    const isCurrentRow = (r === activeGame.guesses.length && activeGame.status === 'playing');
-                    html += `<div class="wordle-row ${isCurrentRow ? 'current-row' : ''}">`;
+                    html += `<div class="wordle-row">`;
+                    const isPast = r < todayGame.guesses.length;
+                    const isCurrent = r === todayGame.guesses.length && todayGame.status === 'playing';
+                    const rowWord = isPast ? todayGame.guesses[r] : (isCurrent ? wordleCurrentInput : '');
+                    const scores = isPast ? scoreWordleGuess(rowWord, todayGame.target) : null;
+
                     for (let c = 0; c < 5; c++) {
-                        let ch = '';
-                        let cls = '';
-                        if (r < evaluatedRows.length) {
-                            ch = evaluatedRows[r].guess[c];
-                            cls = evaluatedRows[r].evals[c];
-                        } else if (isCurrentRow && c < activeGame.current.length) {
-                            ch = activeGame.current[c];
-                            cls = 'filled';
-                        }
-                        html += `<div class="wordle-tile ${cls}">${ch}</div>`;
+                        const ch = rowWord[c] || '';
+                        let cls = 'wordle-tile';
+                        if (isPast) cls += ` ${scores[c]}`;
+                        else if (ch) cls += ' filled';
+                        html += `<div class="${cls}">${ch}</div>`;
                     }
                     html += `</div>`;
                 }
                 html += `</div>`;
 
-                if (activeGame.status === 'playing') {
-                    const kbRows = [
+                if (todayGame.status === 'playing') {
+                    const rows = [
                         ['Q','W','E','R','T','Y','U','I','O','P'],
                         ['A','S','D','F','G','H','J','K','L'],
                         ['ENTER','Z','X','C','V','B','N','M','BACK']
                     ];
-                    html += `<div class="wordle-keyboard">`;
-                    kbRows.forEach(row => {
+                    html += `<div class="wordle-kb">`;
+                    rows.forEach(row => {
                         html += `<div class="wordle-kb-row">`;
                         row.forEach(k => {
-                            const isWide = (k === 'ENTER' || k === 'BACK');
+                            const isWide = k === 'ENTER' || k === 'BACK';
                             const label = k === 'BACK' ? '⌫' : k;
-                            const stCls = keyStates[k] || '';
-                            html += `<button type="button" class="wordle-key ${isWide ? 'wide' : ''} ${stCls}" onclick="handleWordleKey('${k}')">${label}</button>`;
+                            const stCls = keyState[k] ? ` ${keyState[k]}` : '';
+                            html += `<button type="button" class="kb-key${isWide ? ' wide' : ''}${stCls}" onclick="handleWordleKey('${k}')">${label}</button>`;
                         });
                         html += `</div>`;
                     });
                     html += `</div>`;
-                } else {
-                    const won = activeGame.status === 'won';
+                }
+            } else if (todayGame.gameType === 'sudoku') {
+                html += `<p style="font-size:0.82em; color:var(--text-muted); margin:0 0 12px 0;">Every row, column, and 2&times;2 box must contain 1, 2, 3, and 4.</p>`;
+                html += `<div class="sudoku-grid">`;
+                for (let i = 0; i < 16; i++) {
+                    const r = Math.floor(i / 4), c = i % 4;
+                    const val = todayGame.board[i];
+                    const isFixed = todayGame.fixed[i];
+                    const isSel = sudokuSelectedCell === i && todayGame.status === 'playing';
+                    let cls = 'sudoku-cell';
+                    if (isFixed) cls += ' fixed';
+                    if (isSel) cls += ' selected';
+                    if (c === 1) cls += ' box-right';
+                    if (r === 1) cls += ' box-bottom';
+                    html += `<div class="${cls}" onclick="selectSudokuCell(${i})">${val || ''}</div>`;
+                }
+                html += `</div>`;
+
+                if (todayGame.status === 'playing') {
                     html += `
-                        <div class="wordle-banner">
-                            <div style="font-size:1.15em; font-weight:800; color:${won ? '#81c784' : '#ffb74d'}; margin-bottom:4px;">
-                                ${won ? `🎉 Solved in ${activeGame.guesses.length}/6!` : `Word was ${activeGame.word}`}
-                            </div>
-                            <div style="font-size:0.84em; color:var(--text-muted); margin-bottom:12px;">
-                                ${remainingToday > 0
-                                    ? `You have ${remainingToday} more ${remainingToday === 1 ? 'puzzle' : 'puzzles'} unlocked today.`
-                                    : `Tick another habit on Track to unlock your next puzzle!`}
-                            </div>
-                            ${remainingToday > 0
-                                ? `<button class="btn" onclick="startNewWordle('${member}')">Play Next Puzzle (${remainingToday} left)</button>`
-                                : `<button class="btn btn-secondary" onclick="switchTab('log')">Go to Track</button>`}
+                        <div class="sudoku-pad">
+                            <button type="button" onclick="inputSudokuNum(1)">1</button>
+                            <button type="button" onclick="inputSudokuNum(2)">2</button>
+                            <button type="button" onclick="inputSudokuNum(3)">3</button>
+                            <button type="button" onclick="inputSudokuNum(4)">4</button>
+                            <button type="button" onclick="inputSudokuNum(0)" style="color:#ef9a9a;">✕</button>
                         </div>
                     `;
                 }
-
+            } else if (todayGame.gameType === 'slide') {
+                html += `<p style="font-size:0.82em; color:var(--text-muted); margin:0 0 12px 0;">Tap a tile next to the blank space to slide it &bull; Moves: <strong style="color:var(--text);">${todayGame.moves || 0}</strong></p>`;
+                html += `<div class="slide-grid">`;
+                todayGame.board.forEach((val, idx) => {
+                    const isEmpty = val === 0;
+                    const isCorrect = !isEmpty && val === idx + 1;
+                    let cls = 'slide-tile';
+                    if (isEmpty) cls += ' empty';
+                    else if (isCorrect) cls += ' correct-pos';
+                    html += `<div class="${cls}" onclick="tapSlideTile(${idx})">${isEmpty ? '' : val}</div>`;
+                });
                 html += `</div>`;
-            } else {
-                // No active game yet
-                html += `
-                    <div class="wordle-locked-panel" style="border-color: ${remainingToday > 0 ? cardAccent : 'var(--border)'};">
-                        <div style="font-size:2em; margin-bottom:8px;">${remainingToday > 0 ? '🧩' : '🔒'}</div>
-                        <div style="font-size:1.05em; font-weight:700; margin-bottom:6px; color:${remainingToday > 0 ? cardAccent : 'var(--text)'};">
-                            ${remainingToday > 0
-                                ? `${remainingToday} Word ${remainingToday === 1 ? 'Puzzle' : 'Puzzles'} Unlocked!`
-                                : `No Puzzles Unlocked Yet Today`}
-                        </div>
-                        <p style="font-size:0.86em; color:var(--text-muted); margin:0 0 16px 0;">
-                            ${remainingToday > 0
-                                ? `Guess the secret 5-letter word in 6 tries. Each habit ticked today unlocks a new word.`
-                                : `Every habit ${member} ticks today on the Track tab unlocks a fresh 5-letter word puzzle.`}
-                        </p>
-                        ${remainingToday > 0
-                            ? `<button class="btn" onclick="startNewWordle('${member}')">Start Word Puzzle</button>`
-                            : `<button class="btn btn-secondary" onclick="switchTab('log')">Go to Track</button>`}
-                    </div>
-                `;
             }
 
+            html += `</div>`;
             container.innerHTML = html;
         }
 
