@@ -1406,6 +1406,86 @@
             background: rgba(46, 125, 50, 0.25);
         }
 
+        /* Daily GK Quiz */
+        .gk-meta-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 8px;
+            margin-bottom: 12px;
+            font-size: 0.78em;
+            color: var(--text-muted);
+        }
+        .gk-pill {
+            padding: 3px 9px;
+            border-radius: 12px;
+            background: var(--bg);
+            border: 1px solid var(--border);
+            color: var(--text);
+            font-weight: 600;
+            text-transform: capitalize;
+        }
+        .gk-question-text {
+            font-size: 1.05em;
+            font-weight: 700;
+            line-height: 1.45;
+            text-align: left;
+            margin: 0 0 14px 0;
+            color: #fff;
+        }
+        .gk-options {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            margin-bottom: 14px;
+        }
+        .gk-opt-btn {
+            width: 100%;
+            padding: 12px 14px;
+            border-radius: 10px;
+            border: 1px solid var(--border);
+            background: var(--bg);
+            color: var(--text);
+            font-size: 0.95em;
+            font-weight: 600;
+            text-align: left;
+            cursor: pointer;
+            transition: border-color 0.15s, background 0.15s;
+            font-family: inherit;
+        }
+        .gk-opt-btn:hover:not(:disabled) {
+            border-color: #666;
+        }
+        .gk-opt-btn.correct {
+            background: rgba(46, 125, 50, 0.28);
+            border-color: #4caf50;
+            color: #c8e6c9;
+        }
+        .gk-opt-btn.wrong {
+            background: rgba(211, 47, 47, 0.25);
+            border-color: #ef5350;
+            color: #ffcdd2;
+        }
+        .gk-review-list {
+            text-align: left;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            margin-top: 10px;
+        }
+        .gk-review-item {
+            background: var(--bg);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 10px 12px;
+            font-size: 0.85em;
+        }
+        .gk-source-note {
+            font-size: 0.72em;
+            color: var(--text-muted);
+            margin-top: 12px;
+        }
+
         @media (min-width: 600px) {
             body { padding: 20px 20px 90px 20px; }
             .flex { flex-direction: row; align-items: center; }
@@ -1579,7 +1659,7 @@
 
     <script>
         // State Management
-        let state = { members: [], habits: [], logs: {}, bonuses: {}, treats: [], redemptions: {}, scratchBonuses: {}, scratchOverrides: {}, dailyGames: {} };
+        let state = { members: [], habits: [], logs: {}, bonuses: {}, treats: [], redemptions: {}, scratchBonuses: {}, scratchOverrides: {}, dailyGames: {}, gkQuestionBank: {} };
         const STORAGE_KEY = 'family_habit_tracker_data';
         const TREAT_IMG_CACHE_KEY = 'habit_treat_image_cache';
         const LEGACY_START_DATE = '1970-01-01';
@@ -1602,6 +1682,7 @@
         // Daily Puzzle transient UI state
         let wordleCurrentInput = '';
         let sudokuSelectedCell = null;
+        let gkLoadingMember = null;
 
         const WORD_BANK = [
             'APPLE','BRAVE','CLOUD','DANCE','EARTH','FLAME','GIANT','HEART','IVORY','JOKER',
@@ -1612,12 +1693,27 @@
             'BADGE','CABIN','DAISY','EMBER','FAIRY','GLOBE','HONEY','INDEX','JOLLY','KARMA',
             'LASER','MAPLE','NORTH','ORBIT','PIANO','QUEST','RADAR','SCOUT','TOWER','URBAN',
             'VALOR','WATER','BLAZE','CHESS','DREAM','FABLE','GREEN','HAPPY','IMAGE','JUMBO',
-            'LEMON','MEDAL','NOVEL','OTTER','PLANT','QUIET','ROYAL','SPARK','TREES','VOICE',
-            'WHEAT','ARROW','BRICK','CROWN','DRIFT','FLUTE','GHOST','HILLY','JELLY','LOTUS',
-            'MUSIC','OASIS','PRISM','ROCKY','STORM','TRAIL','WINGS','BERRY','CORAL','PRIZE'
+            'MEDAL','NOVEL','OTTER','PLANT','QUIET','ROYAL','SPARK','TREES','VOICE','WHEAT',
+            'ARROW','BRICK','CROWN','DRIFT','FLUTE','GHOST','HILLY','JELLY','LOTUS','MUSIC',
+            'OASIS','PRISM','ROCKY','STORM','TRAIL','WINGS','BERRY','CORAL','PRIZE'
         ].filter(w => w.length === 5);
 
+        // Offline fallback GK questions (used only if both online APIs are unreachable)
+        const OFFLINE_GK_BANK = [
+            { question: "Which planet is known as the Red Planet?", category: "Science", difficulty: "easy", correct: "Mars", incorrect: ["Venus", "Jupiter", "Mercury"] },
+            { question: "What is the largest ocean on Earth?", category: "Geography", difficulty: "easy", correct: "Pacific Ocean", incorrect: ["Atlantic Ocean", "Indian Ocean", "Arctic Ocean"] },
+            { question: "How many continents are there on Earth?", category: "Geography", difficulty: "easy", correct: "7", incorrect: ["5", "6", "8"] },
+            { question: "Which gas do plants absorb from the atmosphere for photosynthesis?", category: "Science", difficulty: "easy", correct: "Carbon dioxide", incorrect: ["Oxygen", "Nitrogen", "Hydrogen"] },
+            { question: "Which is the longest river in the world?", category: "Geography", difficulty: "medium", correct: "Nile", incorrect: ["Amazon", "Yangtze", "Mississippi"] },
+            { question: "What is the hardest natural substance on Earth?", category: "Science", difficulty: "easy", correct: "Diamond", incorrect: ["Gold", "Iron", "Quartz"] },
+            { question: "Which country is home to the Great Barrier Reef?", category: "Geography", difficulty: "easy", correct: "Australia", incorrect: ["Brazil", "Indonesia", "Mexico"] },
+            { question: "What is the capital city of Japan?", category: "Geography", difficulty: "easy", correct: "Tokyo", incorrect: ["Kyoto", "Osaka", "Seoul"] },
+            { question: "How many bones are in the adult human body?", category: "Science", difficulty: "medium", correct: "206", incorrect: ["186", "226", "256"] },
+            { question: "Which instrument measures atmospheric pressure?", category: "Science", difficulty: "medium", correct: "Barometer", incorrect: ["Thermometer", "Hygrometer", "Anemometer"] }
+        ];
+
         const escapeAttr = (str) => String(str || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        const escapeHtml = (str) => String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
         // --- Open-Source Treat Image Resolver (Wikimedia Commons + OpenMoji Fallback) ---
         let treatImageCache = {};
@@ -1776,6 +1872,7 @@
             if (!state.scratchBonuses) state.scratchBonuses = {};
             if (!state.scratchOverrides) state.scratchOverrides = {};
             if (!state.dailyGames) state.dailyGames = {};
+            if (!state.gkQuestionBank) state.gkQuestionBank = {};
             state.treats.forEach(t => {
                 if (typeof t.description === 'undefined') t.description = '';
             });
@@ -1820,7 +1917,7 @@
             return Object.values(memberLogs).some(Boolean);
         }
 
-        // Shared Monthly Earned XP Calculator (includes Base + Perfect Day + Manual Bonus + Scratch Card Bonus)
+        // Shared Monthly Earned XP Calculator
         function calculateMemberMonthEarnedXP(member, year, monthIndex) {
             const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
             const monthStr = String(monthIndex + 1).padStart(2, '0');
@@ -2336,6 +2433,76 @@
             saveData();
         }
 
+        // --- DAILY GK QUIZ FETCHER (Saved per day in state.gkQuestionBank) ---
+        function formatShuffledGKQuestion(question, category, difficulty, correctAnswer, incorrectAnswers) {
+            const options = [correctAnswer, ...incorrectAnswers].sort(() => Math.random() - 0.5);
+            return {
+                question,
+                category: category || 'General Knowledge',
+                difficulty: difficulty || 'medium',
+                options,
+                correctIndex: options.indexOf(correctAnswer)
+            };
+        }
+
+        async function fetchAndSaveDailyGK(dateStr) {
+            if (state.gkQuestionBank && state.gkQuestionBank[dateStr] && state.gkQuestionBank[dateStr].questions?.length === 5) {
+                return state.gkQuestionBank[dateStr];
+            }
+
+            // 1. Primary: The Trivia API v2 (Wikidata-backed, clean JSON, CORS-enabled, free)
+            try {
+                const resp = await fetch('https://the-trivia-api.com/v2/questions?limit=5&categories=general_knowledge,science,geography,history&difficulties=easy,medium');
+                if (resp.ok) {
+                    const data = await resp.json();
+                    if (Array.isArray(data) && data.length === 5) {
+                        const questions = data.map(item => formatShuffledGKQuestion(
+                            item.question.text,
+                            (item.category || 'General Knowledge').replace(/_/g, ' '),
+                            item.difficulty,
+                            item.correctAnswer,
+                            item.incorrectAnswers
+                        ));
+                        const pack = { source: 'The Trivia API', fetchedAt: new Date().toISOString(), questions };
+                        if (!state.gkQuestionBank) state.gkQuestionBank = {};
+                        state.gkQuestionBank[dateStr] = pack;
+                        return pack;
+                    }
+                }
+            } catch (e) {}
+
+            // 2. Fallback: Open Trivia Database (CC BY-SA 4.0, free, CORS-enabled)
+            try {
+                const resp = await fetch('https://opentdb.com/api.php?amount=5&category=9&type=multiple&encode=url3986');
+                if (resp.ok) {
+                    const data = await resp.json();
+                    if (data.response_code === 0 && Array.isArray(data.results) && data.results.length === 5) {
+                        const questions = data.results.map(item => formatShuffledGKQuestion(
+                            decodeURIComponent(item.question),
+                            decodeURIComponent(item.category),
+                            decodeURIComponent(item.difficulty),
+                            decodeURIComponent(item.correct_answer),
+                            item.incorrect_answers.map(a => decodeURIComponent(a))
+                        ));
+                        const pack = { source: 'Open Trivia DB', fetchedAt: new Date().toISOString(), questions };
+                        if (!state.gkQuestionBank) state.gkQuestionBank = {};
+                        state.gkQuestionBank[dateStr] = pack;
+                        return pack;
+                    }
+                }
+            } catch (e) {}
+
+            // 3. Offline Fallback Bank (if device has no internet)
+            const picked = [...OFFLINE_GK_BANK].sort(() => Math.random() - 0.5).slice(0, 5);
+            const questions = picked.map(item => formatShuffledGKQuestion(
+                item.question, item.category, item.difficulty, item.correct, item.incorrect
+            ));
+            const pack = { source: 'Offline GK Bank', fetchedAt: new Date().toISOString(), questions };
+            if (!state.gkQuestionBank) state.gkQuestionBank = {};
+            state.gkQuestionBank[dateStr] = pack;
+            return pack;
+        }
+
         // --- DAILY PUZZLE ENGINE (1 Game Per Day When >= 1 Habit Ticked) ---
         function countMemberPuzzlesSolved(member) {
             let count = 0;
@@ -2349,32 +2516,25 @@
         }
 
         function generateMiniSudoku() {
-            // Base valid 4x4 grid
             let grid = [
                 [1, 2, 3, 4],
                 [3, 4, 1, 2],
                 [2, 1, 4, 3],
                 [4, 3, 2, 1]
             ];
-            // Random digit permutation
             const digits = [1, 2, 3, 4].sort(() => Math.random() - 0.5);
             grid = grid.map(row => row.map(v => digits[v - 1]));
 
-            // Optional row swaps within bands
             if (Math.random() > 0.5) [grid[0], grid[1]] = [grid[1], grid[0]];
             if (Math.random() > 0.5) [grid[2], grid[3]] = [grid[3], grid[2]];
-
-            // Optional band swap
             if (Math.random() > 0.5) [grid[0], grid[1], grid[2], grid[3]] = [grid[2], grid[3], grid[0], grid[1]];
-
-            // Optional transpose
             if (Math.random() > 0.5) {
                 grid = grid[0].map((_, c) => grid.map(r => r[c]));
             }
 
             const flatSol = grid.flat();
             const indices = Array.from({ length: 16 }, (_, i) => i).sort(() => Math.random() - 0.5);
-            const blanks = new Set(indices.slice(0, 8)); // 8 given clues, 8 to fill
+            const blanks = new Set(indices.slice(0, 8));
 
             const board = flatSol.map((v, idx) => blanks.has(idx) ? 0 : v);
             const fixed = flatSol.map((_, idx) => !blanks.has(idx));
@@ -2416,19 +2576,34 @@
                 lastBlank = blankIdx;
                 blankIdx = pick;
             }
-            // Guarantee it's not already solved
             if (board.every((v, i) => v === (i === 8 ? 0 : i + 1))) {
                 [board[7], board[8]] = [board[8], board[7]];
             }
             return board;
         }
 
-        function startDailyGame(member, gameType) {
+        async function startDailyGame(member, gameType) {
             if (!hasAtLeastOneTickToday(member)) return;
             const todayStr = getLocalDateStr(new Date());
             if (!state.dailyGames) state.dailyGames = {};
             if (!state.dailyGames[todayStr]) state.dailyGames[todayStr] = {};
-            if (state.dailyGames[todayStr][member]) return; // Already chose today's 1 game
+            if (state.dailyGames[todayStr][member]) return;
+
+            if (gameType === 'gk') {
+                gkLoadingMember = member;
+                renderPlay();
+                await fetchAndSaveDailyGK(todayStr);
+                gkLoadingMember = null;
+                state.dailyGames[todayStr][member] = {
+                    gameType: 'gk',
+                    status: 'playing',
+                    currentIndex: 0,
+                    answers: [],
+                    score: 0
+                };
+                saveData();
+                return;
+            }
 
             if (gameType === 'word') {
                 const target = WORD_BANK[Math.floor(Math.random() * WORD_BANK.length)];
@@ -2459,7 +2634,39 @@
             saveData();
         }
 
-        // Word Guess evaluation (handles duplicate letters accurately)
+        function answerGKQuestion(optIdx) {
+            const member = getActiveSingleMember();
+            if (!member) return;
+            const todayStr = getLocalDateStr(new Date());
+            const g = state.dailyGames?.[todayStr]?.[member];
+            const pack = state.gkQuestionBank?.[todayStr];
+            if (!g || g.gameType !== 'gk' || g.status !== 'playing' || !pack) return;
+            if (typeof g.answers[g.currentIndex] !== 'undefined') return; // Already answered this question
+
+            g.answers[g.currentIndex] = optIdx;
+            if (optIdx === pack.questions[g.currentIndex].correctIndex) {
+                g.score = (g.score || 0) + 1;
+            }
+            saveData();
+        }
+
+        function nextGKQuestion() {
+            const member = getActiveSingleMember();
+            if (!member) return;
+            const todayStr = getLocalDateStr(new Date());
+            const g = state.dailyGames?.[todayStr]?.[member];
+            const pack = state.gkQuestionBank?.[todayStr];
+            if (!g || g.gameType !== 'gk' || g.status !== 'playing' || !pack) return;
+
+            if (g.currentIndex + 1 < pack.questions.length) {
+                g.currentIndex++;
+            } else {
+                g.status = (g.score >= 3) ? 'won' : 'lost';
+            }
+            saveData();
+        }
+
+        // Word Guess evaluation
         function scoreWordleGuess(guess, target) {
             const res = Array(5).fill('absent');
             const targetCounts = {};
@@ -2884,7 +3091,7 @@
                 aList.innerHTML = '';
             }
 
-            // Render Configured Treats Management List (with Rename + Image Description)
+            // Render Configured Treats Management List
             const configList = document.getElementById('treats-config-list');
             if (state.treats.length === 0) {
                 configList.innerHTML = `<p style="font-size:0.85em; color:var(--text-muted); margin:0;">No treats configured yet. Add one above.</p>`;
@@ -3255,7 +3462,6 @@
 
             let html = '';
 
-            // Member Selector Pills (only shown when viewing All Profiles)
             if (selectedProfile === 'ALL') {
                 html += `<div class="member-pills">`;
                 state.members.forEach((m, idx) => {
@@ -3479,7 +3685,6 @@
 
             let html = '';
 
-            // Member Selector Pills (only when viewing All Profiles)
             if (selectedProfile === 'ALL') {
                 html += `<div class="member-pills">`;
                 state.members.forEach((m, idx) => {
@@ -3499,7 +3704,7 @@
                 <div class="play-hero" style="border-color: ${cardAccent};">
                     <div>
                         <div class="play-hero-title" style="color: ${cardAccent};">🎮 ${activeMember}'s Daily Puzzle</div>
-                        <div class="play-hero-sub">1 puzzle per day &bull; Unlocks after ticking 1 habit</div>
+                        <div class="play-hero-sub">1 game per day &bull; Unlocks after ticking 1 habit</div>
                     </div>
                     <div class="play-solved-badge">
                         <div class="play-solved-num" style="color: ${cardAccent};">${solvedTotal}</div>
@@ -3508,7 +3713,20 @@
                 </div>
             `;
 
-            // Case 1: Not unlocked yet (and hasn't already completed a game today)
+            // Loading GK Quiz from internet
+            if (gkLoadingMember === activeMember) {
+                html += `
+                    <div class="play-locked-card">
+                        <div class="play-locked-icon">🌍</div>
+                        <div class="play-locked-title">Loading Today's 5 GK Questions...</div>
+                        <div class="play-locked-sub">Fetching fresh questions and saving them locally.</div>
+                    </div>
+                `;
+                container.innerHTML = html;
+                return;
+            }
+
+            // Case 1: Not unlocked yet
             if (!unlocked && (!todayGame || todayGame.status === 'playing')) {
                 html += `
                     <div class="play-locked-card">
@@ -3522,7 +3740,7 @@
                 return;
             }
 
-            // Case 2: Unlocked, no game picked yet -> Show 3-game picker
+            // Case 2: Unlocked, no game picked yet -> Show 4-game picker
             if (!todayGame) {
                 html += `
                     <div class="catalog-header">
@@ -3530,6 +3748,16 @@
                         <span style="font-size:0.75em; color:var(--primary-light); font-weight:700;">🔓 Unlocked</span>
                     </div>
                     <div class="game-picker-grid">
+                        <button type="button" class="game-choice-card" onclick="startDailyGame('${activeMember}', 'gk')">
+                            <div class="game-choice-left">
+                                <div class="game-choice-icon">🌍</div>
+                                <div>
+                                    <div class="game-choice-title">Daily GK Quiz</div>
+                                    <div class="game-choice-desc">5 fresh general knowledge questions</div>
+                                </div>
+                            </div>
+                            <span class="game-choice-go">Play</span>
+                        </button>
                         <button type="button" class="game-choice-card" onclick="startDailyGame('${activeMember}', 'word')">
                             <div class="game-choice-left">
                                 <div class="game-choice-icon">🔤</div>
@@ -3569,105 +3797,164 @@
             // Case 3: Game active or finished today
             html += `<div class="puzzle-stage">`;
 
-            if (todayGame.status === 'won') {
-                html += `<div class="puzzle-status-banner won">🎉 Puzzle Solved! Daily game complete — come back tomorrow!</div>`;
-            } else if (todayGame.status === 'lost') {
-                html += `<div class="puzzle-status-banner lost">The word was <strong>${todayGame.target}</strong>. Come back tomorrow for a fresh puzzle!</div>`;
-            }
+            if (todayGame.gameType === 'gk') {
+                const pack = state.gkQuestionBank?.[todayStr];
+                if (!pack || !pack.questions || pack.questions.length === 0) {
+                    html += `<p style="color:var(--text-muted);">Questions unavailable.</p>`;
+                } else if (todayGame.status !== 'playing') {
+                    const score = todayGame.score || 0;
+                    const bannerCls = score >= 3 ? 'won' : 'lost';
+                    html += `<div class="puzzle-status-banner ${bannerCls}">${score >= 3 ? '🎉' : '👍'} Daily GK Quiz Complete — Score: <strong>${score} / 5</strong></div>`;
+                    html += `<div class="gk-review-list">`;
+                    pack.questions.forEach((q, idx) => {
+                        const chosen = todayGame.answers[idx];
+                        const isRight = chosen === q.correctIndex;
+                        html += `
+                            <div class="gk-review-item">
+                                <div style="font-weight:700; margin-bottom:4px;">${idx + 1}. ${escapeHtml(q.question)}</div>
+                                <div style="color:${isRight ? '#81c784' : '#ef9a9a'};">
+                                    ${isRight ? '✓' : '✕'} Your answer: <strong>${escapeHtml(q.options[chosen] || '—')}</strong>
+                                </div>
+                                ${!isRight ? `<div style="color:#81c784; margin-top:2px;">✓ Correct: <strong>${escapeHtml(q.options[q.correctIndex])}</strong></div>` : ''}
+                            </div>
+                        `;
+                    });
+                    html += `</div>`;
+                    html += `<div class="gk-source-note">Source: ${escapeHtml(pack.source)} &bull; Saved locally for ${todayStr}</div>`;
+                } else {
+                    const qIdx = todayGame.currentIndex || 0;
+                    const q = pack.questions[qIdx];
+                    const chosen = todayGame.answers[qIdx];
+                    const hasAnswered = typeof chosen !== 'undefined';
 
-            if (todayGame.gameType === 'word') {
-                // Build keyboard letter states
-                const keyState = {};
-                const priority = { correct: 3, present: 2, absent: 1 };
-                todayGame.guesses.forEach(guess => {
-                    const scores = scoreWordleGuess(guess, todayGame.target);
-                    for (let i = 0; i < 5; i++) {
-                        const ch = guess[i];
-                        const st = scores[i];
-                        if (!keyState[ch] || priority[st] > priority[keyState[ch]]) {
-                            keyState[ch] = st;
+                    html += `
+                        <div class="gk-meta-row">
+                            <span>Question <strong>${qIdx + 1} / ${pack.questions.length}</strong> &bull; Score: <strong>${todayGame.score || 0}</strong></span>
+                            <span class="gk-pill">${escapeHtml(q.category)}</span>
+                        </div>
+                        <div class="gk-question-text">${escapeHtml(q.question)}</div>
+                        <div class="gk-options">
+                    `;
+                    q.options.forEach((opt, optIdx) => {
+                        let cls = 'gk-opt-btn';
+                        if (hasAnswered) {
+                            if (optIdx === q.correctIndex) cls += ' correct';
+                            else if (optIdx === chosen) cls += ' wrong';
                         }
+                        html += `
+                            <button type="button" class="${cls}" ${hasAnswered ? 'disabled' : ''} onclick="answerGKQuestion(${optIdx})">
+                                ${escapeHtml(opt)}
+                            </button>
+                        `;
+                    });
+                    html += `</div>`;
+
+                    if (hasAnswered) {
+                        const isLast = qIdx + 1 >= pack.questions.length;
+                        html += `<button type="button" class="btn" style="max-width:220px; margin:0 auto;" onclick="nextGKQuestion()">${isLast ? 'Finish Quiz' : 'Next Question →'}</button>`;
                     }
-                });
+                    html += `<div class="gk-source-note">Source: ${escapeHtml(pack.source)} &bull; Saved for today</div>`;
+                }
+            } else {
+                if (todayGame.status === 'won') {
+                    html += `<div class="puzzle-status-banner won">🎉 Puzzle Solved! Daily game complete — come back tomorrow!</div>`;
+                } else if (todayGame.status === 'lost') {
+                    html += `<div class="puzzle-status-banner lost">The word was <strong>${todayGame.target}</strong>. Come back tomorrow for a fresh puzzle!</div>`;
+                }
 
-                html += `<div class="wordle-grid">`;
-                for (let r = 0; r < 6; r++) {
-                    html += `<div class="wordle-row">`;
-                    const isPast = r < todayGame.guesses.length;
-                    const isCurrent = r === todayGame.guesses.length && todayGame.status === 'playing';
-                    const rowWord = isPast ? todayGame.guesses[r] : (isCurrent ? wordleCurrentInput : '');
-                    const scores = isPast ? scoreWordleGuess(rowWord, todayGame.target) : null;
+                if (todayGame.gameType === 'word') {
+                    const keyState = {};
+                    const priority = { correct: 3, present: 2, absent: 1 };
+                    todayGame.guesses.forEach(guess => {
+                        const scores = scoreWordleGuess(guess, todayGame.target);
+                        for (let i = 0; i < 5; i++) {
+                            const ch = guess[i];
+                            const st = scores[i];
+                            if (!keyState[ch] || priority[st] > priority[keyState[ch]]) {
+                                keyState[ch] = st;
+                            }
+                        }
+                    });
 
-                    for (let c = 0; c < 5; c++) {
-                        const ch = rowWord[c] || '';
-                        let cls = 'wordle-tile';
-                        if (isPast) cls += ` ${scores[c]}`;
-                        else if (ch) cls += ' filled';
-                        html += `<div class="${cls}">${ch}</div>`;
+                    html += `<div class="wordle-grid">`;
+                    for (let r = 0; r < 6; r++) {
+                        html += `<div class="wordle-row">`;
+                        const isPast = r < todayGame.guesses.length;
+                        const isCurrent = r === todayGame.guesses.length && todayGame.status === 'playing';
+                        const rowWord = isPast ? todayGame.guesses[r] : (isCurrent ? wordleCurrentInput : '');
+                        const scores = isPast ? scoreWordleGuess(rowWord, todayGame.target) : null;
+
+                        for (let c = 0; c < 5; c++) {
+                            const ch = rowWord[c] || '';
+                            let cls = 'wordle-tile';
+                            if (isPast) cls += ` ${scores[c]}`;
+                            else if (ch) cls += ' filled';
+                            html += `<div class="${cls}">${ch}</div>`;
+                        }
+                        html += `</div>`;
                     }
                     html += `</div>`;
-                }
-                html += `</div>`;
 
-                if (todayGame.status === 'playing') {
-                    const rows = [
-                        ['Q','W','E','R','T','Y','U','I','O','P'],
-                        ['A','S','D','F','G','H','J','K','L'],
-                        ['ENTER','Z','X','C','V','B','N','M','BACK']
-                    ];
-                    html += `<div class="wordle-kb">`;
-                    rows.forEach(row => {
-                        html += `<div class="wordle-kb-row">`;
-                        row.forEach(k => {
-                            const isWide = k === 'ENTER' || k === 'BACK';
-                            const label = k === 'BACK' ? '⌫' : k;
-                            const stCls = keyState[k] ? ` ${keyState[k]}` : '';
-                            html += `<button type="button" class="kb-key${isWide ? ' wide' : ''}${stCls}" onclick="handleWordleKey('${k}')">${label}</button>`;
+                    if (todayGame.status === 'playing') {
+                        const rows = [
+                            ['Q','W','E','R','T','Y','U','I','O','P'],
+                            ['A','S','D','F','G','H','J','K','L'],
+                            ['ENTER','Z','X','C','V','B','N','M','BACK']
+                        ];
+                        html += `<div class="wordle-kb">`;
+                        rows.forEach(row => {
+                            html += `<div class="wordle-kb-row">`;
+                            row.forEach(k => {
+                                const isWide = k === 'ENTER' || k === 'BACK';
+                                const label = k === 'BACK' ? '⌫' : k;
+                                const stCls = keyState[k] ? ` ${keyState[k]}` : '';
+                                html += `<button type="button" class="kb-key${isWide ? ' wide' : ''}${stCls}" onclick="handleWordleKey('${k}')">${label}</button>`;
+                            });
+                            html += `</div>`;
                         });
                         html += `</div>`;
+                    }
+                } else if (todayGame.gameType === 'sudoku') {
+                    html += `<p style="font-size:0.82em; color:var(--text-muted); margin:0 0 12px 0;">Every row, column, and 2&times;2 box must contain 1, 2, 3, and 4.</p>`;
+                    html += `<div class="sudoku-grid">`;
+                    for (let i = 0; i < 16; i++) {
+                        const r = Math.floor(i / 4), c = i % 4;
+                        const val = todayGame.board[i];
+                        const isFixed = todayGame.fixed[i];
+                        const isSel = sudokuSelectedCell === i && todayGame.status === 'playing';
+                        let cls = 'sudoku-cell';
+                        if (isFixed) cls += ' fixed';
+                        if (isSel) cls += ' selected';
+                        if (c === 1) cls += ' box-right';
+                        if (r === 1) cls += ' box-bottom';
+                        html += `<div class="${cls}" onclick="selectSudokuCell(${i})">${val || ''}</div>`;
+                    }
+                    html += `</div>`;
+
+                    if (todayGame.status === 'playing') {
+                        html += `
+                            <div class="sudoku-pad">
+                                <button type="button" onclick="inputSudokuNum(1)">1</button>
+                                <button type="button" onclick="inputSudokuNum(2)">2</button>
+                                <button type="button" onclick="inputSudokuNum(3)">3</button>
+                                <button type="button" onclick="inputSudokuNum(4)">4</button>
+                                <button type="button" onclick="inputSudokuNum(0)" style="color:#ef9a9a;">✕</button>
+                            </div>
+                        `;
+                    }
+                } else if (todayGame.gameType === 'slide') {
+                    html += `<p style="font-size:0.82em; color:var(--text-muted); margin:0 0 12px 0;">Tap a tile next to the blank space to slide it &bull; Moves: <strong style="color:var(--text);">${todayGame.moves || 0}</strong></p>`;
+                    html += `<div class="slide-grid">`;
+                    todayGame.board.forEach((val, idx) => {
+                        const isEmpty = val === 0;
+                        const isCorrect = !isEmpty && val === idx + 1;
+                        let cls = 'slide-tile';
+                        if (isEmpty) cls += ' empty';
+                        else if (isCorrect) cls += ' correct-pos';
+                        html += `<div class="${cls}" onclick="tapSlideTile(${idx})">${isEmpty ? '' : val}</div>`;
                     });
                     html += `</div>`;
                 }
-            } else if (todayGame.gameType === 'sudoku') {
-                html += `<p style="font-size:0.82em; color:var(--text-muted); margin:0 0 12px 0;">Every row, column, and 2&times;2 box must contain 1, 2, 3, and 4.</p>`;
-                html += `<div class="sudoku-grid">`;
-                for (let i = 0; i < 16; i++) {
-                    const r = Math.floor(i / 4), c = i % 4;
-                    const val = todayGame.board[i];
-                    const isFixed = todayGame.fixed[i];
-                    const isSel = sudokuSelectedCell === i && todayGame.status === 'playing';
-                    let cls = 'sudoku-cell';
-                    if (isFixed) cls += ' fixed';
-                    if (isSel) cls += ' selected';
-                    if (c === 1) cls += ' box-right';
-                    if (r === 1) cls += ' box-bottom';
-                    html += `<div class="${cls}" onclick="selectSudokuCell(${i})">${val || ''}</div>`;
-                }
-                html += `</div>`;
-
-                if (todayGame.status === 'playing') {
-                    html += `
-                        <div class="sudoku-pad">
-                            <button type="button" onclick="inputSudokuNum(1)">1</button>
-                            <button type="button" onclick="inputSudokuNum(2)">2</button>
-                            <button type="button" onclick="inputSudokuNum(3)">3</button>
-                            <button type="button" onclick="inputSudokuNum(4)">4</button>
-                            <button type="button" onclick="inputSudokuNum(0)" style="color:#ef9a9a;">✕</button>
-                        </div>
-                    `;
-                }
-            } else if (todayGame.gameType === 'slide') {
-                html += `<p style="font-size:0.82em; color:var(--text-muted); margin:0 0 12px 0;">Tap a tile next to the blank space to slide it &bull; Moves: <strong style="color:var(--text);">${todayGame.moves || 0}</strong></p>`;
-                html += `<div class="slide-grid">`;
-                todayGame.board.forEach((val, idx) => {
-                    const isEmpty = val === 0;
-                    const isCorrect = !isEmpty && val === idx + 1;
-                    let cls = 'slide-tile';
-                    if (isEmpty) cls += ' empty';
-                    else if (isCorrect) cls += ' correct-pos';
-                    html += `<div class="${cls}" onclick="tapSlideTile(${idx})">${isEmpty ? '' : val}</div>`;
-                });
-                html += `</div>`;
             }
 
             html += `</div>`;
