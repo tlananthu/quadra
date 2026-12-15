@@ -15,25 +15,24 @@
             --text: #e0e0e0;
             --text-muted: #888;
             --border: #333;
-            --highlight: rgba(255, 255, 255, 0.08); 
+            --highlight: rgba(255, 255, 255, 0.08);
             --radius: 12px;
         }
-        
+
         * { box-sizing: border-box; }
 
         body {
             font-family: system-ui, -apple-system, sans-serif;
-            margin: 0;
+            margin: 0 auto;
             padding: 10px 10px 85px 10px;
             background: var(--bg);
             color: var(--text);
             max-width: 800px;
-            margin: 0 auto;
             overflow-x: hidden;
         }
 
         h2, h3 { margin-top: 0; }
-        
+
         /* Top Header Layout with Logger + Profile Switcher + Sync */
         .top-header {
             display: flex;
@@ -65,7 +64,7 @@
 
         .profile-switcher {
             width: auto !important;
-            max-width: 135px;
+            max-width: 145px;
             padding: 6px 10px !important;
             font-size: 0.82em !important;
             font-weight: 600;
@@ -96,7 +95,37 @@
         }
         .sync-btn.syncing { color: #ffd54f; border-color: rgba(255, 213, 79, 0.45); }
         .sync-btn.synced { color: #81c784; border-color: rgba(129, 199, 132, 0.4); }
+        .sync-btn.local-mode { color: #ffb74d; border-color: rgba(255, 183, 77, 0.45); }
         .sync-btn.error { color: #ef9a9a; border-color: rgba(239, 154, 154, 0.45); }
+
+        /* Profile Mode Switcher in Settings */
+        .mode-toggle-row {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 8px;
+            margin-bottom: 12px;
+        }
+        .mode-card-btn {
+            background: var(--bg);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 10px;
+            color: var(--text);
+            cursor: pointer;
+            text-align: left;
+            font-family: inherit;
+            transition: border-color 0.2s, background 0.2s;
+        }
+        .mode-card-btn.active-cloud {
+            border-color: #4fc3f7;
+            background: rgba(79, 195, 247, 0.12);
+        }
+        .mode-card-btn.active-local {
+            border-color: #ffb74d;
+            background: rgba(255, 183, 77, 0.12);
+        }
+        .mode-card-title { font-weight: 700; font-size: 0.92em; margin-bottom: 2px; }
+        .mode-card-sub { font-size: 0.75em; color: var(--text-muted); }
 
         /* Consolidated Today at a Glance Bar */
         .glance-bar {
@@ -112,6 +141,7 @@
             align-items: center;
             gap: 8px;
             margin-bottom: 8px;
+            flex-wrap: wrap;
         }
         .glance-title {
             font-size: 0.76em;
@@ -120,10 +150,7 @@
             letter-spacing: 0.8px;
             color: var(--text-muted);
         }
-        .owner-filter-pills {
-            display: flex;
-            gap: 4px;
-        }
+        .owner-filter-pills { display: flex; gap: 4px; }
         .owner-filter-btn {
             background: var(--bg);
             color: var(--text-muted);
@@ -158,10 +185,7 @@
             font-weight: 700;
             margin-bottom: 4px;
         }
-        .glance-meta {
-            font-size: 0.82em;
-            color: var(--text-muted);
-        }
+        .glance-meta { font-size: 0.82em; color: var(--text-muted); }
 
         /* Fixed Bottom Navigation Bar */
         .bottom-nav {
@@ -177,7 +201,7 @@
             padding: 6px 6px calc(6px + env(safe-area-inset-bottom, 0px)) 6px;
         }
         .bottom-nav-inner {
-            max-width: 800px;
+            max-width: 900px;
             margin: 0 auto;
             display: flex;
             justify-content: space-around;
@@ -222,14 +246,14 @@
 
         /* Forms & Inputs */
         .flex { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
-        input[type="text"], input[type="url"], input[type="number"], input[type="month"], input[type="date"], input[type="time"], select { 
+        input[type="text"], input[type="url"], input[type="number"], input[type="month"], input[type="date"], input[type="time"], select {
             width: 100%;
-            padding: 10px; 
+            padding: 10px;
             background: var(--bg);
             color: var(--text);
-            border: 1px solid var(--border); 
-            border-radius: 8px; 
-            font-size: 16px; 
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            font-size: 16px;
         }
         input[type="month"]::-webkit-calendar-picker-indicator,
         input[type="date"]::-webkit-calendar-picker-indicator,
@@ -262,30 +286,30 @@
         }
         .time-range-group { display: flex; align-items: center; gap: 6px; }
 
-        button.btn { 
+        button.btn {
             width: 100%;
-            padding: 10px 15px; 
-            background: var(--primary); 
-            color: white; 
-            border: none; 
-            border-radius: 8px; 
-            cursor: pointer; 
-            font-size: 16px;
+            padding: 10px 15px;
+            background: var(--primary);
+            color: white;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            font-size: 15px;
             font-weight: bold;
         }
         button.btn:disabled { background: #2b2b2b; color: #666; cursor: not-allowed; }
         button.btn-danger { background: #d32f2f; }
         button.btn-secondary { background: var(--border); color: var(--text); }
         button.btn-archive { background: #546e7a; color: white; }
-        
-        .badge { 
+
+        .badge {
             display: inline-block;
-            background: #333; 
+            background: #333;
             color: #ddd;
-            padding: 4px 10px; 
-            border-radius: 12px; 
-            font-size: 0.85em; 
-            margin: 4px 4px 0 0; 
+            padding: 4px 10px;
+            border-radius: 12px;
+            font-size: 0.85em;
+            margin: 4px 4px 0 0;
         }
         .owner-tag {
             display: inline-block;
@@ -327,12 +351,18 @@
         }
         .week-navigator span { font-weight: bold; font-size: 1em; }
 
+        .cards-responsive-grid {
+            display: grid;
+            grid-template-columns: 1fr;
+            gap: 16px;
+        }
+
         .habit-card {
             background: var(--card-bg);
             border: 1px solid var(--border);
             border-radius: var(--radius);
-            padding: 12px 10px 16px 10px; 
-            margin-bottom: 20px;
+            padding: 12px 10px 16px 10px;
+            margin-bottom: 0;
             transition: border-color 0.3s;
         }
         .member-card-header {
@@ -418,16 +448,16 @@
         .bonus-modal-actions { display: flex; gap: 8px; }
 
         /* REPORTS */
-        .medal-tally-container { background: var(--card-bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 15px; margin-bottom: 25px; }
+        .medal-tally-container { background: var(--card-bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 15px; margin-bottom: 0; grid-column: 1 / -1; }
         .medal-tally-header { text-align: center; font-size: 1.1em; font-weight: bold; margin-bottom: 15px; text-transform: uppercase; letter-spacing: 1px; }
-        .medal-tally-grid { display: flex; flex-direction: column; gap: 10px; }
+        .medal-tally-grid { display: grid; grid-template-columns: 1fr; gap: 10px; }
         .medal-row { display: flex; align-items: center; background: var(--bg); padding: 10px 15px; border-radius: 8px; border-left: 4px solid transparent; }
         .medal-rank { font-size: 1.6em; margin-right: 15px; width: 30px; text-align: center; }
         .medal-info { flex: 1; }
         .medal-name { font-weight: bold; font-size: 1.1em; }
         .medal-level { font-size: 0.8em; color: var(--text-muted); margin-top: 2px; }
         .medal-xp { font-weight: bold; font-size: 1.1em; }
-        .report-calendar-card { background: var(--card-bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 15px 15px 25px 15px; margin-bottom: 20px; text-align: center; }
+        .report-calendar-card { background: var(--card-bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 15px 15px 25px 15px; text-align: center; }
         .report-calendar-header { font-size: 1.2em; font-weight: bold; margin-bottom: 8px; text-transform: uppercase; letter-spacing: 1px; display: flex; align-items: center; justify-content: center; gap: 8px; }
         .report-calendar-subheader { font-size: 1em; margin-bottom: 10px; display: flex; align-items: center; justify-content: center; gap: 15px; }
         .xp-bar-container { width: 80%; max-width: 250px; height: 6px; background: var(--bg); border-radius: 3px; margin: 0 auto 20px auto; overflow: hidden; }
@@ -624,13 +654,22 @@
             #carnado-overlay .cr-telemetry { bottom: 105px; }
         }
         @media (min-width: 600px) {
-            body { padding: 20px 20px 90px 20px; }
+            body { padding: 20px 24px 92px 24px; }
             .flex { flex-direction: row; align-items: center; }
             input[type="text"], input[type="url"], input[type="number"], input[type="month"], input[type="date"], input[type="time"] { flex: 1; }
             button.btn { width: auto; }
             .voucher-btn { width: 100% !important; }
             .day-box, .bonus-btn-cell { max-width: 38px; }
             .catalog-grid { grid-template-columns: repeat(3, 1fr); }
+            .game-picker-grid { grid-template-columns: repeat(2, 1fr); }
+            .game-choice-card.featured-race { grid-column: 1 / -1; }
+        }
+        @media (min-width: 960px) {
+            body { max-width: 1220px; }
+            .cards-responsive-grid.multi-col { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+            .medal-tally-grid { grid-template-columns: repeat(2, 1fr); }
+            .catalog-grid { grid-template-columns: repeat(4, 1fr); }
+            .setup-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
         }
     </style>
 </head>
@@ -655,29 +694,29 @@
         <div id="today-glance-container"></div>
 
         <div class="week-navigator">
-            <button onclick="changeTrackWeek(-1)"><</button>
+            <button onclick="changeTrackWeek(-1)">&lt;</button>
             <span id="track-week-label"></span>
-            <button onclick="changeTrackWeek(1)">></button>
+            <button onclick="changeTrackWeek(1)">&gt;</button>
         </div>
-        <div id="daily-log-container"></div>
+        <div id="daily-log-container" class="cards-responsive-grid"></div>
     </div>
 
     <!-- REPORTS TAB -->
     <div id="reports" class="tab-content">
         <div class="week-navigator" style="margin-bottom: 20px;">
-            <button onclick="changeReportMonth(-1)"><</button>
+            <button onclick="changeReportMonth(-1)">&lt;</button>
             <span id="report-month-label"></span>
-            <button onclick="changeReportMonth(1)">></button>
+            <button onclick="changeReportMonth(1)">&gt;</button>
         </div>
-        <div id="reports-container"></div>
+        <div id="reports-container" class="cards-responsive-grid"></div>
     </div>
 
     <!-- REWARDS / TREATS TAB -->
     <div id="rewards" class="tab-content">
         <div class="week-navigator" style="margin-bottom: 15px;">
-            <button onclick="changeReportMonth(-1)"><</button>
+            <button onclick="changeReportMonth(-1)">&lt;</button>
             <span id="rewards-month-label"></span>
-            <button onclick="changeReportMonth(1)">></button>
+            <button onclick="changeReportMonth(1)">&gt;</button>
         </div>
         <div id="rewards-redeem-container"></div>
     </div>
@@ -686,87 +725,103 @@
     <div id="play" class="tab-content">
         <div id="play-container"></div>
     </div>
-    
+
     <!-- SETUP / SETTINGS TAB -->
     <div id="setup" class="tab-content">
-        <!-- Google Sheets Cloud Sync Panel -->
-        <div class="panel" style="border-color: rgba(79, 195, 247, 0.4);">
-            <h3 style="font-size:1.1em; color:#4fc3f7;">☁️ Google Sheets Sync</h3>
-            <p style="font-size: 0.82em; color: var(--text-muted); margin: 0 0 10px 0;">
-                Logging as <strong id="settings-logger-label" style="color:var(--text);">Dad</strong>. Paste your Apps Script Web App URL below (leave blank for local-only mode).
-            </p>
-            <div class="flex">
-                <input type="url" id="sync-url-input" placeholder="https://script.google.com/macros/s/.../exec">
-                <button class="btn" onclick="saveSyncUrl()">Save URL</button>
-            </div>
-            <div style="display:flex; gap:8px; flex-wrap:wrap;">
-                <button class="btn btn-secondary" style="flex:1;" onclick="syncFromSheet(true)">↻ Pull Latest from Sheet</button>
-                <button id="push-local-btn" class="btn" style="flex:1; background:#0277bd;" onclick="pushLocalToSheet()">⬆ Push Local Data to Sheet</button>
-            </div>
-        </div>
-
-        <div class="panel">
-            <h3 style="font-size:1.1em;">Family Members</h3>
-            <div class="flex">
-                <input type="text" id="new-member" placeholder="Enter name">
-                <button class="btn" onclick="addMember()">Add</button>
-            </div>
-            <div id="members-list" class="assign-cb-wrapper"></div>
-        </div>
-
-        <div class="panel">
-            <h3 style="font-size:1.1em;">Habits</h3>
-            <div class="flex">
-                <input type="text" id="new-habit" placeholder="Habit name (e.g., Sports)">
-                <input type="date" id="new-habit-date" title="Start date">
-            </div>
-            <div class="habit-date-row">
-                <span>Preferred time:</span>
-                <div class="time-range-group">
-                    <input type="time" id="new-habit-start-time" class="habit-date-input">
-                    <span>to</span>
-                    <input type="time" id="new-habit-end-time" class="habit-date-input">
+        <div class="setup-grid">
+            <div>
+                <!-- Tracking Profile & Cloud Sync Panel -->
+                <div class="panel" style="border-color: rgba(79, 195, 247, 0.4);">
+                    <h3 style="font-size:1.1em; color:#4fc3f7;">☁️ Tracking Profile &amp; Cloud Sync</h3>
+                    <div class="mode-toggle-row">
+                        <button type="button" id="mode-btn-cloud" class="mode-card-btn" onclick="switchStorageMode('cloud')">
+                            <div class="mode-card-title">☁️ Cloud (Shared)</div>
+                            <div class="mode-card-sub">Merges safely with Google Sheets</div>
+                        </button>
+                        <button type="button" id="mode-btn-local" class="mode-card-btn" onclick="switchStorageMode('local')">
+                            <div class="mode-card-title">📱 Local Profile</div>
+                            <div class="mode-card-sub">Private to this device; never synced</div>
+                        </button>
+                    </div>
+                    <p style="font-size: 0.82em; color: var(--text-muted); margin: 0 0 10px 0;">
+                        Logging as <strong id="settings-logger-label" style="color:var(--text);">Dad</strong>. Sync merges new data without erasing local habits.
+                    </p>
+                    <div class="flex">
+                        <input type="url" id="sync-url-input" placeholder="https://script.google.com/macros/s/.../exec">
+                        <button class="btn" onclick="saveSyncUrl()">Save URL</button>
+                    </div>
+                    <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                        <button class="btn btn-secondary" style="flex:1;" onclick="syncFromSheet(true)">↻ Merge from Sheet</button>
+                        <button id="push-local-btn" class="btn" style="flex:1; background:#0277bd;" onclick="pushLocalToSheet()">⬆ Push to Sheet</button>
+                    </div>
                 </div>
-                <label>Max Mystery XP:
-                    <input type="number" id="new-habit-max-mystery" class="habit-num-input" min="1" value="30">
-                </label>
-                <label>Tracked by:
-                    <select id="new-habit-owner" class="habit-date-input"></select>
-                </label>
-            </div>
-            <p style="margin: 5px 0 10px; font-size: 0.85em; color: var(--text-muted);">Assign to:</p>
-            <div id="habit-assign-members" class="assign-cb-wrapper"></div>
-            <button class="btn" onclick="addHabit()" style="margin-top: 15px;">Add Habit</button>
-        </div>
-        
-        <div id="habits-list"></div>
-        <div id="archived-habits-list"></div>
 
-        <!-- Configure Treats -->
-        <div class="panel">
-            <h3 style="font-size:1.1em;">Configure Treats</h3>
-            <div class="flex">
-                <input type="text" id="new-treat-name" placeholder="Treat name (e.g., Book, Bun, Football Cards)">
-                <input type="number" id="new-treat-cost" placeholder="XP Cost (e.g., 500)" min="1">
-                <input type="number" id="new-treat-max" placeholder="Max / month (e.g., 2)" min="1">
+                <div class="panel">
+                    <h3 style="font-size:1.1em;">Family Members</h3>
+                    <div class="flex">
+                        <input type="text" id="new-member" placeholder="Enter name">
+                        <button class="btn" onclick="addMember()">Add</button>
+                    </div>
+                    <div id="members-list" class="assign-cb-wrapper"></div>
+                </div>
+
+                <!-- Data Management Section -->
+                <div class="panel">
+                    <h3 style="font-size:1.1em;">Backup &amp; Merge JSON</h3>
+                    <p style="font-size: 0.85em; color: var(--text-muted); margin: 0 0 10px 0;">Export the active profile or safely merge a backup JSON into it.</p>
+                    <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                        <button class="btn" onclick="exportData()" style="flex:1;">Export JSON</button>
+                        <button class="btn btn-secondary" onclick="document.getElementById('import-file').click()" style="flex:1;">Merge JSON</button>
+                        <input type="file" id="import-file" style="display:none;" accept=".json" onchange="importData(event)">
+                    </div>
+                </div>
             </div>
-            <div class="flex">
-                <input type="text" id="new-treat-desc" placeholder="Image description / keyword (optional, e.g., chocolate croissant)">
+
+            <div>
+                <div class="panel">
+                    <h3 style="font-size:1.1em;">Habits</h3>
+                    <div class="flex">
+                        <input type="text" id="new-habit" placeholder="Habit name (e.g., Sports)">
+                        <input type="date" id="new-habit-date" title="Start date">
+                    </div>
+                    <div class="habit-date-row">
+                        <span>Preferred time:</span>
+                        <div class="time-range-group">
+                            <input type="time" id="new-habit-start-time" class="habit-date-input">
+                            <span>to</span>
+                            <input type="time" id="new-habit-end-time" class="habit-date-input">
+                        </div>
+                        <label>Max Mystery XP:
+                            <input type="number" id="new-habit-max-mystery" class="habit-num-input" min="1" value="30">
+                        </label>
+                        <label>Tracked by:
+                            <select id="new-habit-owner" class="habit-date-input"></select>
+                        </label>
+                    </div>
+                    <p style="margin: 5px 0 10px; font-size: 0.85em; color: var(--text-muted);">Assign to:</p>
+                    <div id="habit-assign-members" class="assign-cb-wrapper"></div>
+                    <button class="btn" onclick="addHabit()" style="margin-top: 15px;">Add Habit</button>
+                </div>
+
+                <!-- Configure Treats -->
+                <div class="panel">
+                    <h3 style="font-size:1.1em;">Configure Treats</h3>
+                    <div class="flex">
+                        <input type="text" id="new-treat-name" placeholder="Treat name (e.g., Book, Bun)">
+                        <input type="number" id="new-treat-cost" placeholder="XP Cost (e.g., 500)" min="1">
+                        <input type="number" id="new-treat-max" placeholder="Max / month (e.g., 2)" min="1">
+                    </div>
+                    <div class="flex">
+                        <input type="text" id="new-treat-desc" placeholder="Image description / keyword (optional)">
+                    </div>
+                    <button class="btn" onclick="addTreat()">Add Treat</button>
+                    <div id="treats-config-list" style="margin-top: 12px;"></div>
+                </div>
             </div>
-            <button class="btn" onclick="addTreat()">Add Treat</button>
-            <div id="treats-config-list" style="margin-top: 12px;"></div>
         </div>
 
-        <!-- Data Management Section -->
-        <div class="panel">
-            <h3 style="font-size:1.1em;">Local Backup</h3>
-            <p style="font-size: 0.85em; color: var(--text-muted); margin: 0 0 10px 0;">Export or import a JSON snapshot anytime.</p>
-            <div style="display: flex; gap: 10px;">
-                <button class="btn" onclick="exportData()" style="flex:1;">Export JSON</button>
-                <button class="btn btn-secondary" onclick="document.getElementById('import-file').click()" style="flex:1;">Import JSON</button>
-                <input type="file" id="import-file" style="display:none;" accept=".json" onchange="importData(event)">
-            </div>
-        </div>
+        <div id="habits-list" class="cards-responsive-grid multi-col"></div>
+        <div id="archived-habits-list" style="margin-top:16px;"></div>
     </div>
 
     <!-- CUSTOM EXTRA BONUS MODAL -->
@@ -835,7 +890,7 @@
                 <p class="cr-sub">Hit orange stunt ramps, grab cyan NOS pads, and beat 5 rivals across the skyway!</p>
                 <p style="font-size:0.75rem; color:#9aa5b1; background:rgba(255,255,255,0.05); padding:8px; border-radius:8px; margin:0 0 12px 0;">
                     <strong>Desktop:</strong> WASD / Arrows + Space (NOS)<br>
-                    <strong>Mobile:</strong> Multi-touch steering, pedals & NOS
+                    <strong>Mobile:</strong> Multi-touch steering, pedals &amp; NOS
                 </p>
                 <div class="cr-actions">
                     <button class="cr-btn-pri" id="cr-btn-start">START RACE</button>
@@ -857,7 +912,7 @@
         <div class="cr-modal-bg" id="cr-modal-garage">
             <div class="cr-modal">
                 <h2 class="cr-title">GARAGE</h2>
-                <p class="cr-sub">Pick your paint & trim color.</p>
+                <p class="cr-sub">Pick your paint &amp; trim color.</p>
                 <div style="text-align:left; font-size:0.75rem; color:#9aa5b1; margin-bottom:6px; font-weight:700;">BODY PAINT</div>
                 <div class="cr-swatches" id="cr-body-swatches"></div>
                 <div style="text-align:left; font-size:0.75rem; color:#9aa5b1; margin-bottom:6px; font-weight:700;">ACCENT TRIM</div>
@@ -903,13 +958,18 @@
 
     <script>
         // =====================================================================
-        // GOOGLE SHEETS SYNC CONFIG & ENGINE (Configured in Settings, not code)
+        // STORAGE PROFILES & GOOGLE SHEETS SYNC (MERGE-SAFE, NEVER OVERWRITES)
         // =====================================================================
+        const STORAGE_KEY = 'family_habit_tracker_data';
+        const LOCAL_PROFILE_KEY = 'habit_local_profile_data';
+        const ACTIVE_MODE_KEY = 'habit_storage_mode'; // 'cloud' | 'local'
         const SYNC_URL_KEY = 'habit_sheets_sync_url';
         const LOGGER_KEY = 'habit_current_logger';
         const OWNER_FILTER_KEY = 'habit_owner_filter';
+        const TREAT_IMG_CACHE_KEY = 'habit_treat_image_cache';
+        const LEGACY_START_DATE = '1970-01-01';
 
-        // Optional: allow one-tap setup via URL query (?sync=https://...)
+        // Optional: one-tap setup via URL query (?sync=https://...)
         const urlParams = new URLSearchParams(window.location.search);
         if (urlParams.get('sync')) {
             localStorage.setItem(SYNC_URL_KEY, urlParams.get('sync').trim());
@@ -917,8 +977,115 @@
         }
 
         let syncUrl = localStorage.getItem(SYNC_URL_KEY) || '';
+        let storageMode = localStorage.getItem(ACTIVE_MODE_KEY) || (syncUrl ? 'cloud' : 'local');
         let currentLogger = localStorage.getItem(LOGGER_KEY) || 'Dad';
-        let ownerFilterMode = localStorage.getItem(OWNER_FILTER_KEY) || 'ALL'; // 'ALL' | 'MINE'
+        let ownerFilterMode = localStorage.getItem(OWNER_FILTER_KEY) || 'ALL';
+
+        function emptyState() {
+            return { loggers: ['Dad', 'Mom'], members: [], habits: [], logs: {}, bonuses: {}, treats: [], redemptions: {}, scratchBonuses: {}, scratchOverrides: {}, dailyGames: {}, gkQuestionBank: {} };
+        }
+
+        let state = emptyState();
+
+        function getActiveStorageKey() {
+            return storageMode === 'local' ? LOCAL_PROFILE_KEY : STORAGE_KEY;
+        }
+
+        // Protect existing local data by snapshotting it to LOCAL_PROFILE_KEY before first cloud sync
+        function snapshotLocalProfile() {
+            const current = localStorage.getItem(STORAGE_KEY);
+            if (!current || localStorage.getItem(LOCAL_PROFILE_KEY)) return;
+            try {
+                const parsed = JSON.parse(current);
+                const hasData = (parsed.members?.length > 0) || (parsed.habits?.length > 0) || (Object.keys(parsed.logs || {}).length > 0);
+                if (hasData) localStorage.setItem(LOCAL_PROFILE_KEY, current);
+            } catch (e) {}
+        }
+
+        // Non-destructive merge: unions local + incoming data without erasing local habits/ticks
+        function mergeIntoState(remote) {
+            if (!remote) return;
+            if (remote.loggers?.length) {
+                state.loggers = Array.from(new Set([...(state.loggers || []), ...remote.loggers]));
+            }
+            state.members = Array.from(new Set([...(state.members || []), ...(remote.members || [])]));
+
+            const habitMap = new Map((state.habits || []).map(h => [String(h.id), h]));
+            (remote.habits || []).forEach(rh => {
+                const id = String(rh.id);
+                if (!habitMap.has(id)) {
+                    habitMap.set(id, rh);
+                } else {
+                    const lh = habitMap.get(id);
+                    const mergedAssignees = Array.from(new Set([...(lh.assignees || []), ...(rh.assignees || [])]));
+                    const mergedAssignedDates = { ...(lh.assignedDates || {}), ...(rh.assignedDates || {}) };
+                    habitMap.set(id, { ...lh, ...rh, assignees: mergedAssignees, assignedDates: mergedAssignedDates });
+                }
+            });
+            state.habits = Array.from(habitMap.values());
+
+            Object.entries(remote.logs || {}).forEach(([dt, mMap]) => {
+                if (!state.logs[dt]) state.logs[dt] = {};
+                Object.entries(mMap || {}).forEach(([m, hMap]) => {
+                    if (!state.logs[dt][m]) state.logs[dt][m] = {};
+                    Object.entries(hMap || {}).forEach(([hid, done]) => {
+                        if (done) state.logs[dt][m][hid] = true;
+                    });
+                });
+            });
+
+            Object.entries(remote.bonuses || {}).forEach(([dt, mMap]) => {
+                if (!state.bonuses[dt]) state.bonuses[dt] = {};
+                Object.entries(mMap || {}).forEach(([m, xp]) => {
+                    state.bonuses[dt][m] = Math.max(state.bonuses[dt][m] || 0, Number(xp) || 0);
+                });
+            });
+
+            Object.entries(remote.scratchBonuses || {}).forEach(([dt, mMap]) => {
+                if (!state.scratchBonuses[dt]) state.scratchBonuses[dt] = {};
+                Object.entries(mMap || {}).forEach(([m, hMap]) => {
+                    if (!state.scratchBonuses[dt][m]) state.scratchBonuses[dt][m] = {};
+                    Object.entries(hMap || {}).forEach(([hid, xp]) => {
+                        if (!state.scratchBonuses[dt][m][hid] && xp > 0) state.scratchBonuses[dt][m][hid] = xp;
+                    });
+                });
+            });
+
+            Object.entries(remote.scratchOverrides || {}).forEach(([dt, mMap]) => {
+                if (!state.scratchOverrides[dt]) state.scratchOverrides[dt] = {};
+                Object.entries(mMap || {}).forEach(([m, hMap]) => {
+                    if (!state.scratchOverrides[dt][m]) state.scratchOverrides[dt][m] = {};
+                    Object.entries(hMap || {}).forEach(([hid, v]) => {
+                        if (v) state.scratchOverrides[dt][m][hid] = true;
+                    });
+                });
+            });
+
+            const treatMap = new Map((state.treats || []).map(t => [String(t.id), t]));
+            (remote.treats || []).forEach(rt => treatMap.set(String(rt.id), rt));
+            state.treats = Array.from(treatMap.values());
+
+            Object.entries(remote.redemptions || {}).forEach(([mk, mMap]) => {
+                if (!state.redemptions[mk]) state.redemptions[mk] = {};
+                Object.entries(mMap || {}).forEach(([m, list]) => {
+                    const existing = state.redemptions[mk][m] || [];
+                    const seen = new Set(existing.map(r => String(r.id)));
+                    (list || []).forEach(r => { if (!seen.has(String(r.id))) existing.push(r); });
+                    state.redemptions[mk][m] = existing;
+                });
+            });
+
+            Object.entries(remote.dailyGames || {}).forEach(([dt, mMap]) => {
+                if (!state.dailyGames[dt]) state.dailyGames[dt] = {};
+                Object.entries(mMap || {}).forEach(([m, g]) => {
+                    if (!state.dailyGames[dt][m] || g.status === 'won') state.dailyGames[dt][m] = g;
+                });
+            });
+
+            if (remote.gkQuestionBank) {
+                state.gkQuestionBank = { ...(state.gkQuestionBank || {}), ...remote.gkQuestionBank };
+            }
+        }
 
         function setSyncBadge(status, label) {
             const btn = document.getElementById('sync-status-btn');
@@ -927,13 +1094,29 @@
             btn.textContent = label;
         }
 
+        function switchStorageMode(mode) {
+            if (mode !== 'cloud' && mode !== 'local') return;
+            if (mode === storageMode) return;
+            localStorage.setItem(getActiveStorageKey(), JSON.stringify(state));
+            storageMode = mode;
+            localStorage.setItem(ACTIVE_MODE_KEY, mode);
+            loadData();
+            if (mode === 'local') {
+                setSyncBadge('local-mode', '📱 Local Profile');
+                renderAll();
+            } else {
+                renderAll();
+                if (syncUrl) syncFromSheet(false);
+                else setSyncBadge('', '☁️ No URL');
+            }
+        }
+
         function normalizeSheetDate(val) {
             if (!val) return '';
             const s = String(val).trim();
             if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
             const d = new Date(s);
-            if (!isNaN(d.getTime())) return getLocalDateStr(d);
-            return '';
+            return !isNaN(d.getTime()) ? getLocalDateStr(d) : '';
         }
 
         function normalizeSheetTime(val) {
@@ -944,14 +1127,11 @@
                 return `${h.padStart(2, '0')}:${m.slice(0, 2)}`;
             }
             const d = new Date(s);
-            if (!isNaN(d.getTime())) {
-                return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-            }
-            return '';
+            return !isNaN(d.getTime()) ? `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` : '';
         }
 
         function postToSheet(payload) {
-            if (!syncUrl) return Promise.resolve();
+            if (storageMode === 'local' || !syncUrl) return Promise.resolve();
             setSyncBadge('syncing', '↻ Saving...');
             const body = JSON.stringify({ ...payload, loggedBy: currentLogger });
             return fetch(syncUrl, {
@@ -965,30 +1145,33 @@
                 else setSyncBadge('error', '⚠ Retry');
                 return res;
             })
-            .catch(() => {
-                setSyncBadge('error', '⚠ Offline');
-            });
+            .catch(() => { setSyncBadge('error', '⚠ Offline'); });
         }
 
         async function syncFromSheet(showFeedback = false) {
+            if (storageMode === 'local') {
+                setSyncBadge('local-mode', '📱 Local Profile');
+                if (showFeedback) switchTab('setup');
+                return;
+            }
             if (!syncUrl) {
-                setSyncBadge('', '☁️ Local');
+                setSyncBadge('', '☁️ No URL');
                 if (showFeedback) {
                     switchTab('setup');
                     document.getElementById('sync-url-input')?.focus();
                 }
                 return;
             }
-            setSyncBadge('syncing', '↻ Syncing...');
+            setSyncBadge('syncing', '↻ Merging...');
             try {
                 const resp = await fetch(`${syncUrl}?t=${Date.now()}`);
                 const json = await resp.json();
                 if (!json || !json.ok || !json.data) throw new Error('Bad response');
 
                 const d = json.data;
-                const sheetHasData = (d.members && d.members.length > 0) || (d.habits && d.habits.length > 0) || (d.logs && d.logs.length > 0);
+                const sheetHasData = (d.members?.length > 0) || (d.habits?.length > 0) || (d.logs?.length > 0);
 
-                if (d.loggers && d.loggers.length > 0) {
+                if (d.loggers?.length > 0) {
                     state.loggers = d.loggers;
                     if (!state.loggers.includes(currentLogger)) {
                         currentLogger = state.loggers[0];
@@ -997,111 +1180,81 @@
                 }
 
                 if (sheetHasData) {
-                    state.members = d.members || [];
+                    snapshotLocalProfile();
 
-                    state.habits = (d.habits || []).map(row => {
-                        const created = normalizeSheetDate(row.CreatedDate) || LEGACY_START_DATE;
-                        const assignees = String(row.Assignees || '').split(',').map(x => x.trim()).filter(Boolean);
-                        const assignedDates = {};
-                        assignees.forEach(m => { assignedDates[m] = created; });
-                        return {
-                            id: String(row.HabitID),
+                    const remote = {
+                        loggers: d.loggers || [],
+                        members: d.members || [],
+                        habits: (d.habits || []).map(row => {
+                            const created = normalizeSheetDate(row.CreatedDate) || LEGACY_START_DATE;
+                            const assignees = String(row.Assignees || '').split(',').map(x => x.trim()).filter(Boolean);
+                            const assignedDates = {};
+                            assignees.forEach(m => { assignedDates[m] = created; });
+                            return {
+                                id: String(row.HabitID),
+                                name: String(row.Name || ''),
+                                assignees,
+                                owner: String(row.Owner || 'Both'),
+                                createdDate: created,
+                                assignedDates,
+                                archivedDate: normalizeSheetDate(row.ArchivedDate) || null,
+                                startTime: normalizeSheetTime(row.StartTime),
+                                endTime: normalizeSheetTime(row.EndTime),
+                                maxMysteryXP: Number(row.MaxMysteryXP) || DEFAULT_MAX_MYSTERY_XP
+                            };
+                        }),
+                        logs: {},
+                        bonuses: {},
+                        scratchBonuses: {},
+                        scratchOverrides: {},
+                        treats: (d.treats || []).map(row => ({
+                            id: String(row.TreatID),
                             name: String(row.Name || ''),
-                            assignees,
-                            owner: String(row.Owner || 'Both'),
-                            createdDate: created,
-                            assignedDates,
-                            archivedDate: normalizeSheetDate(row.ArchivedDate) || null,
-                            startTime: normalizeSheetTime(row.StartTime),
-                            endTime: normalizeSheetTime(row.EndTime),
-                            maxMysteryXP: Number(row.MaxMysteryXP) || DEFAULT_MAX_MYSTERY_XP
-                        };
-                    });
+                            cost: Number(row.Cost || 100),
+                            maxPerMonth: Number(row.MaxPerMonth || 1),
+                            description: String(row.Description || '')
+                        })),
+                        redemptions: {},
+                        dailyGames: {}
+                    };
 
-                    const newLogs = {};
                     (d.logs || []).forEach(row => {
-                        const isDone = row.Done === true || String(row.Done).toLowerCase() === 'true';
-                        if (!isDone) return;
-                        const dt = normalizeSheetDate(row.Date);
-                        const m = String(row.Member || '');
-                        const hid = String(row.HabitID || '');
+                        if (!(row.Done === true || String(row.Done).toLowerCase() === 'true')) return;
+                        const dt = normalizeSheetDate(row.Date), m = String(row.Member || ''), hid = String(row.HabitID || '');
                         if (!dt || !m || !hid) return;
-                        if (!newLogs[dt]) newLogs[dt] = {};
-                        if (!newLogs[dt][m]) newLogs[dt][m] = {};
-                        newLogs[dt][m][hid] = true;
+                        if (!remote.logs[dt]) remote.logs[dt] = {};
+                        if (!remote.logs[dt][m]) remote.logs[dt][m] = {};
+                        remote.logs[dt][m][hid] = true;
                     });
-                    state.logs = newLogs;
-
-                    const newBonuses = {}, newScratch = {}, newOverrides = {};
                     (d.bonuses || []).forEach(row => {
-                        const dt = normalizeSheetDate(row.Date);
-                        const m = String(row.Member || '');
-                        const type = String(row.Type || '');
-                        const hid = String(row.HabitID || '');
-                        const xp = Number(row.XP || 0);
+                        const dt = normalizeSheetDate(row.Date), m = String(row.Member || ''), type = String(row.Type || ''), hid = String(row.HabitID || ''), xp = Number(row.XP || 0);
                         if (!dt || !m) return;
-                        if (type === 'extra' && xp > 0) {
-                            if (!newBonuses[dt]) newBonuses[dt] = {};
-                            newBonuses[dt][m] = xp;
-                        } else if (type === 'scratch' && hid && xp > 0) {
-                            if (!newScratch[dt]) newScratch[dt] = {};
-                            if (!newScratch[dt][m]) newScratch[dt][m] = {};
-                            newScratch[dt][m][hid] = xp;
-                        } else if (type === 'override' && hid) {
-                            if (!newOverrides[dt]) newOverrides[dt] = {};
-                            if (!newOverrides[dt][m]) newOverrides[dt][m] = {};
-                            newOverrides[dt][m][hid] = true;
-                        }
+                        if (type === 'extra' && xp > 0) { if (!remote.bonuses[dt]) remote.bonuses[dt] = {}; remote.bonuses[dt][m] = xp; }
+                        else if (type === 'scratch' && hid && xp > 0) { if (!remote.scratchBonuses[dt]) remote.scratchBonuses[dt] = {}; if (!remote.scratchBonuses[dt][m]) remote.scratchBonuses[dt][m] = {}; remote.scratchBonuses[dt][m][hid] = xp; }
+                        else if (type === 'override' && hid) { if (!remote.scratchOverrides[dt]) remote.scratchOverrides[dt] = {}; if (!remote.scratchOverrides[dt][m]) remote.scratchOverrides[dt][m] = {}; remote.scratchOverrides[dt][m][hid] = true; }
                     });
-                    state.bonuses = newBonuses;
-                    state.scratchBonuses = newScratch;
-                    state.scratchOverrides = newOverrides;
-
-                    state.treats = (d.treats || []).map(row => ({
-                        id: String(row.TreatID),
-                        name: String(row.Name || ''),
-                        cost: Number(row.Cost || 100),
-                        maxPerMonth: Number(row.MaxPerMonth || 1),
-                        description: String(row.Description || '')
-                    }));
-
-                    const newRedemptions = {};
                     (d.redemptions || []).forEach(row => {
-                        const mk = String(row.MonthKey || '').slice(0, 7);
-                        const m = String(row.Member || '');
+                        const mk = String(row.MonthKey || '').slice(0, 7), m = String(row.Member || '');
                         if (!mk || !m) return;
-                        if (!newRedemptions[mk]) newRedemptions[mk] = {};
-                        if (!newRedemptions[mk][m]) newRedemptions[mk][m] = [];
-                        newRedemptions[mk][m].push({
-                            id: String(row.RedemptionID),
-                            treatId: String(row.TreatID),
-                            treatName: String(row.TreatName || ''),
-                            cost: Number(row.Cost || 0),
-                            date: normalizeSheetDate(row.Date)
-                        });
+                        if (!remote.redemptions[mk]) remote.redemptions[mk] = {};
+                        if (!remote.redemptions[mk][m]) remote.redemptions[mk][m] = [];
+                        remote.redemptions[mk][m].push({ id: String(row.RedemptionID), treatId: String(row.TreatID), treatName: String(row.TreatName || ''), cost: Number(row.Cost || 0), date: normalizeSheetDate(row.Date) });
                     });
-                    state.redemptions = newRedemptions;
-
-                    const newGames = {};
                     (d.dailyGames || []).forEach(row => {
-                        const dt = normalizeSheetDate(row.Date);
-                        const m = String(row.Member || '');
+                        const dt = normalizeSheetDate(row.Date), m = String(row.Member || '');
                         if (!dt || !m || !row.DataJSON) return;
-                        try {
-                            if (!newGames[dt]) newGames[dt] = {};
-                            newGames[dt][m] = JSON.parse(row.DataJSON);
-                        } catch (e) {}
+                        try { if (!remote.dailyGames[dt]) remote.dailyGames[dt] = {}; remote.dailyGames[dt][m] = JSON.parse(row.DataJSON); } catch (e) {}
                     });
-                    state.dailyGames = newGames;
 
+                    mergeIntoState(remote);
                     normalizeStateDates();
-                    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+                    localStorage.setItem(getActiveStorageKey(), JSON.stringify(state));
                 }
 
                 setSyncBadge('synced', '✓ Synced');
                 renderAll();
                 if (showFeedback && !sheetHasData) {
-                    alert('Connected to Google Sheet! The sheet is currently empty — tap "Push Local Data to Sheet" in Settings to upload your existing habits.');
+                    alert('Connected to Google Sheet! The sheet is currently empty — tap "Push to Sheet" in Settings to upload your habits.');
                 }
             } catch (err) {
                 setSyncBadge('error', '⚠ Offline');
@@ -1111,7 +1264,11 @@
 
         async function pushLocalToSheet() {
             if (!syncUrl) { alert('Please save a Google Sheets Web App URL first.'); return; }
-            if (!confirm(`Upload your local HabIT data (members, habits, treats, logs & bonuses) to Google Sheets as "${currentLogger}"?`)) return;
+            if (storageMode === 'local') {
+                if (!confirm('You are currently on the Local Profile. Push this profile\'s data to Google Sheets anyway?')) return;
+            } else {
+                if (!confirm(`Upload your active HabIT data to Google Sheets as "${currentLogger}"?`)) return;
+            }
 
             const btn = document.getElementById('push-local-btn');
             if (btn) { btn.disabled = true; btn.textContent = 'Uploading...'; }
@@ -1120,7 +1277,6 @@
             state.members.forEach(m => queue.push({ action: 'saveMember', member: m }));
             state.habits.forEach(h => queue.push({ action: 'saveHabit', habit: h }));
             state.treats.forEach(t => queue.push({ action: 'saveTreat', treat: t }));
-
             Object.entries(state.logs || {}).forEach(([date, mMap]) => {
                 Object.entries(mMap || {}).forEach(([member, hMap]) => {
                     Object.entries(hMap || {}).forEach(([habitId, done]) => {
@@ -1147,28 +1303,35 @@
             });
 
             let doneCount = 0;
+            const prevMode = storageMode;
+            storageMode = 'cloud';
             for (const item of queue) {
                 await postToSheet(item);
                 doneCount++;
                 if (btn) btn.textContent = `Uploading ${doneCount}/${queue.length}...`;
             }
+            storageMode = prevMode;
 
-            if (btn) { btn.disabled = false; btn.textContent = '⬆ Push Local Data to Sheet'; }
+            if (btn) { btn.disabled = false; btn.textContent = '⬆ Push to Sheet'; }
             alert(`Uploaded ${doneCount} records to Google Sheets!`);
-            syncFromSheet(false);
+            if (storageMode === 'cloud') syncFromSheet(false);
         }
 
         function saveSyncUrl() {
             const val = document.getElementById('sync-url-input').value.trim();
             syncUrl = val;
             if (val) {
+                snapshotLocalProfile();
                 localStorage.setItem(SYNC_URL_KEY, val);
+                storageMode = 'cloud';
+                localStorage.setItem(ACTIVE_MODE_KEY, 'cloud');
+                loadData();
                 syncFromSheet(true);
             } else {
                 localStorage.removeItem(SYNC_URL_KEY);
-                setSyncBadge('', '☁️ Local');
+                setSyncBadge(storageMode === 'local' ? 'local-mode' : '', storageMode === 'local' ? '📱 Local Profile' : '☁️ No URL');
                 renderHeaderControls();
-                alert('Disconnected from Google Sheets. Running in local-only mode.');
+                alert('Sync URL cleared.');
             }
         }
 
@@ -1185,13 +1348,8 @@
         }
 
         // =====================================================================
-        // HABIT TRACKER STATE & UTILITIES
+        // HABIT TRACKER CORE
         // =====================================================================
-        let state = { loggers: ['Dad', 'Mom'], members: [], habits: [], logs: {}, bonuses: {}, treats: [], redemptions: {}, scratchBonuses: {}, scratchOverrides: {}, dailyGames: {}, gkQuestionBank: {} };
-        const STORAGE_KEY = 'family_habit_tracker_data';
-        const TREAT_IMG_CACHE_KEY = 'habit_treat_image_cache';
-        const LEGACY_START_DATE = '1970-01-01';
-        
         const accentColors = ['#b388ff', '#ffb74d', '#81c784', '#4fc3f7', '#f48fb1', '#fff59d'];
         const MAX_DAILY_XP = 100;
         const XP_PER_LEVEL = 500;
@@ -1233,10 +1391,10 @@
             { question: "Which instrument measures atmospheric pressure?", category: "Science", difficulty: "medium", correct: "Barometer", incorrect: ["Thermometer", "Hygrometer", "Anemometer"] }
         ];
 
-        const escapeAttr = (str) => String(str || '').replace(/&/g, '&').replace(/"/g, '"').replace(/</g, '<').replace(/>/g, '>');
-        const escapeHtml = (str) => String(str || '').replace(/&/g, '&').replace(/</g, '<').replace(/>/g, '>');
+        const escapeAttr = (str) => String(str || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        const escapeHtml = (str) => String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-        // --- Open-Source Treat Image Resolver ---
+        // --- Treat Image Resolver ---
         let treatImageCache = {};
         const pendingImageLookups = new Set();
         try { treatImageCache = JSON.parse(localStorage.getItem(TREAT_IMG_CACHE_KEY) || '{}'); } catch (e) { treatImageCache = {}; }
@@ -1337,6 +1495,9 @@
 
         function normalizeStateDates() {
             if (!state.loggers || state.loggers.length === 0) state.loggers = ['Dad', 'Mom'];
+            if (!state.members) state.members = [];
+            if (!state.habits) state.habits = [];
+            if (!state.logs) state.logs = {};
             if (!state.bonuses) state.bonuses = {};
             if (!state.treats) state.treats = [];
             if (!state.redemptions) state.redemptions = {};
@@ -1401,12 +1562,17 @@
         }
 
         function loadData() {
-            const data = localStorage.getItem(STORAGE_KEY);
-            if (data) { state = JSON.parse(data); normalizeStateDates(); }
+            const data = localStorage.getItem(getActiveStorageKey());
+            if (data) {
+                try { state = JSON.parse(data); } catch (e) { state = emptyState(); }
+            } else {
+                state = emptyState();
+            }
+            normalizeStateDates();
         }
 
         function saveData() {
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+            localStorage.setItem(getActiveStorageKey(), JSON.stringify(state));
             renderAll();
         }
 
@@ -1434,6 +1600,13 @@
 
             const urlInput = document.getElementById('sync-url-input');
             if (urlInput && !urlInput.matches(':focus')) urlInput.value = syncUrl;
+
+            const cloudBtn = document.getElementById('mode-btn-cloud');
+            const localBtn = document.getElementById('mode-btn-local');
+            if (cloudBtn && localBtn) {
+                cloudBtn.className = 'mode-card-btn' + (storageMode === 'cloud' ? ' active-cloud' : '');
+                localBtn.className = 'mode-card-btn' + (storageMode === 'local' ? ' active-local' : '');
+            }
         }
 
         // Swipe navigation
@@ -1925,11 +2098,15 @@
             postToSheet({ action: 'saveRedemption', monthKey, member, redemption: { id }, remove: true });
         }
 
-        // --- Local Backup Import/Export ---
+        // --- Local Backup Export & Non-Destructive Merge Import ---
         function exportData() {
-            const blob = new Blob([localStorage.getItem(STORAGE_KEY) || JSON.stringify(state)], { type: "application/json" });
+            const blob = new Blob([localStorage.getItem(getActiveStorageKey()) || JSON.stringify(state)], { type: "application/json" });
             const url = URL.createObjectURL(blob);
-            const a = document.createElement('a'); a.href = url; a.download = `HabIT_Backup_${getLocalDateStr(new Date())}.json`; a.click(); URL.revokeObjectURL(url);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `HabIT_${storageMode}_${getLocalDateStr(new Date())}.json`;
+            a.click();
+            URL.revokeObjectURL(url);
         }
         function importData(event) {
             const file = event.target.files[0]; if (!file) return;
@@ -1937,8 +2114,13 @@
             reader.onload = e => {
                 try {
                     const d = JSON.parse(e.target.result);
-                    if (d.members && d.habits && d.logs) { state = d; normalizeStateDates(); saveData(); alert("Data imported locally! Tap 'Push Local Data to Sheet' if you want to sync it."); }
-                    else alert("Invalid backup file format.");
+                    if (d.members && d.habits && d.logs) {
+                        snapshotLocalProfile();
+                        mergeIntoState(d);
+                        normalizeStateDates();
+                        saveData();
+                        alert("Backup merged safely without erasing existing habits! Tap 'Push to Sheet' if you want to upload the merged data.");
+                    } else alert("Invalid backup file format.");
                 } catch (err) { alert("Error reading file."); }
                 event.target.value = '';
             };
@@ -2003,7 +2185,7 @@
 
         // --- Render Tabs ---
         function renderSetup() {
-            document.getElementById('members-list').innerHTML = state.members.map(m => `<span class="badge">${m} <button onclick="removeMember('${m}')" style="border:none; background:none; color:red; cursor:pointer; font-size:1.2em; padding:0 0 0 5px;">×</button></span>`).join('');
+            document.getElementById('members-list').innerHTML = state.members.map(m => `<span class="badge">${m} <button onclick="removeMember('${m}')" style="border:none; background:none; color:red; cursor:pointer; font-size:1.2em; padding:0 0 0 5px;">&times;</button></span>`).join('');
             document.getElementById('habit-assign-members').innerHTML = state.members.map(m => `<label class="checkbox-label"><input type="checkbox" class="assign-cb" value="${m}" style="transform: scale(1.2); margin-right: 6px;"> ${m}</label>`).join('');
             const dIn = document.getElementById('new-habit-date'); if (dIn && !dIn.value) dIn.value = getLocalDateStr(new Date());
 
@@ -2018,7 +2200,7 @@
             document.getElementById('habits-list').innerHTML = activeHabits.map(h => {
                 const startVal = (h.createdDate && h.createdDate !== LEGACY_START_DATE) ? h.createdDate : '';
                 const curOwner = h.owner || 'Both';
-                return `<div class="panel habit-row" style="display:flex; flex-direction:column; margin-bottom:10px;">
+                return `<div class="panel habit-row" style="display:flex; flex-direction:column; margin-bottom:0;">
                     <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; margin-bottom: 8px;">
                         <strong style="font-size:0.95em;">${h.name}</strong>
                         <div style="display:flex; gap:6px; flex-shrink:0;">
@@ -2056,15 +2238,17 @@
 
             if (state.members.length === 0) {
                 glanceContainer.innerHTML = '';
+                container.className = 'cards-responsive-grid';
                 container.innerHTML = "<p>Please add members and habits in Settings.</p>";
                 return;
             }
 
             const visibleMembers = selectedProfile === 'ALL' ? [...state.members].sort((a, b) => a.localeCompare(b)) : [selectedProfile];
+            container.className = 'cards-responsive-grid' + (visibleMembers.length > 1 ? ' multi-col' : '');
 
             let glanceHtml = `<div class="glance-bar">
                 <div class="glance-header">
-                    <span class="glance-title">📊 Today Combined</span>
+                    <span class="glance-title">${storageMode === 'local' ? '📱 Local Today' : '📊 Today Combined'}</span>
                     <div class="owner-filter-pills">
                         <button type="button" class="owner-filter-btn ${ownerFilterMode==='ALL'?'active':''}" onclick="setOwnerFilter('ALL')">All Habits</button>
                         <button type="button" class="owner-filter-btn ${ownerFilterMode==='MINE'?'active':''}" onclick="setOwnerFilter('MINE')">${escapeHtml(currentLogger)}'s Only</button>
@@ -2086,7 +2270,7 @@
             glanceHtml += `</div></div>`;
             glanceContainer.innerHTML = glanceHtml;
 
-            let html = '', habitsFound = false, isFirst = true;
+            let html = '', habitsFound = false;
             const dayNames = ['M', 'Tu', 'W', 'Th', 'F', 'Sa', 'Su'];
 
             visibleMembers.forEach(member => {
@@ -2100,7 +2284,8 @@
                     habitsFound = true;
                     const acc = accentColors[idx % accentColors.length];
                     html += `<div class="habit-card" style="border: 1px solid ${acc};"><div class="member-card-header" style="color: ${acc};">${member}</div><div class="habit-grid">`;
-                    if (isFirst) { html += `<div></div>` + days.map((d, di) => `<div class="grid-day-name ${getLocalDateStr(d)===todayStr?'today':''}">${dayNames[di]}</div>`).join(''); isFirst = false; }
+                    html += `<div></div>` + days.map((d, di) => `<div class="grid-day-name ${getLocalDateStr(d)===todayStr?'today':''}">${dayNames[di]}</div>`).join('');
+
                     mHabits.forEach(h => {
                         const tl = (h.startTime && h.endTime) ? `<div class="habit-time-sub">⏰ ${formatTime12h(h.startTime)} - ${formatTime12h(h.endTime)}</div>` : '';
                         const ownerBadge = (h.owner && h.owner !== 'Both') ? `<span class="owner-tag">${escapeHtml(h.owner)}</span>` : '';
@@ -2135,7 +2320,11 @@
             const year = currentReportDate.getFullYear(), monthIndex = currentReportDate.getMonth();
             const monthPrefix = `${year}-${String(monthIndex + 1).padStart(2, '0')}`;
             document.getElementById('report-month-label').innerText = `${monthNames[monthIndex]} ${year}`;
-            if (state.members.length === 0) { container.innerHTML = "<p>Please add members and habits in Settings.</p>"; return; }
+            if (state.members.length === 0) {
+                container.className = 'cards-responsive-grid';
+                container.innerHTML = "<p>Please add members and habits in Settings.</p>";
+                return;
+            }
             const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
             const firstDay = new Date(year, monthIndex, 1).getDay(), shift = firstDay === 0 ? 6 : firstDay - 1;
             const dayNamesHeader = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(d => `<div class="report-day-name">${d}</div>`).join('');
@@ -2159,6 +2348,7 @@
             memberStats.sort((a, b) => b.xp - a.xp);
             memberStats.forEach((s, i) => s.rank = i);
             const visible = selectedProfile === 'ALL' ? memberStats : memberStats.filter(s => s.name === selectedProfile);
+            container.className = 'cards-responsive-grid' + (visible.length > 1 ? ' multi-col' : '');
             let html = '';
             if (selectedProfile === 'ALL' && memberStats.length > 0) {
                 html += `<div class="medal-tally-container"><div class="medal-tally-header">🏆 Monthly Leaderboard</div><div class="medal-tally-grid">` + memberStats.map(s => {
@@ -2193,7 +2383,7 @@
             const availPct = earnedXP > 0 ? Math.min(100, Math.round((availableXP / earnedXP) * 100)) : 0;
 
             let html = selectedProfile === 'ALL' ? `<div class="member-pills">${state.members.map((m, idx) => `<button class="member-pill" onclick="selectRewardMember('${m}')" style="${m===activeMember?`border-color:${accentColors[idx%accentColors.length]}; color:${accentColors[idx%accentColors.length]}; background:var(--highlight);`:''}">${m}</button>`).join('')}</div>` : '';
-            html += `<div class="cc-card" style="--cc-accent:${cardAccent}; border-color:${cardAccent};"><div class="cc-top-row"><div class="cc-brand">HABIT REWARDS</div><div class="cc-tier">LEVEL ${level}</div></div><div class="cc-mid-row"><div class="cc-chip"></div><div class="cc-balance-block"><div class="cc-balance-label">Available Points</div><div class="cc-balance-value">${availableXP.toLocaleString()}<span>XP</span></div></div></div><div class="cc-util-bar"><div class="cc-util-fill" style="width:${availPct}%;"></div></div><div class="cc-footer-row"><div class="cc-holder">${activeMember}</div><div>Earned: <strong style="color:var(--text);">${earnedXP}</strong> • Used: <strong style="color:#ffb74d;">${spentXP}</strong></div></div></div>`;
+            html += `<div class="cc-card" style="--cc-accent:${cardAccent}; border-color:${cardAccent};"><div class="cc-top-row"><div class="cc-brand">HABIT REWARDS</div><div class="cc-tier">LEVEL ${level}</div></div><div class="cc-mid-row"><div class="cc-chip"></div><div class="cc-balance-block"><div class="cc-balance-label">Available Points</div><div class="cc-balance-value">${availableXP.toLocaleString()}<span>XP</span></div></div></div><div class="cc-util-bar"><div class="cc-util-fill" style="width:${availPct}%;"></div></div><div class="cc-footer-row"><div class="cc-holder">${activeMember}</div><div>Earned: <strong style="color:var(--text);">${earnedXP}</strong> &bull; Used: <strong style="color:#ffb74d;">${spentXP}</strong></div></div></div>`;
 
             const now = new Date(), todayStr = getLocalDateStr(now);
             if (year === now.getFullYear() && monthIndex === now.getMonth()) {
@@ -2209,9 +2399,9 @@
                         if (claimedXP) {
                             html += `<div class="scratch-card-wrapper"><div class="scratch-card-meta"><strong>${h.name}</strong>${(!inW&&hasOv)?`<span class="scratch-override-badge">🔓 On-Time Override</span>`:`<span class="scratch-live-badge">⏰ ${wt}</span>`}</div><div class="scratch-box"><div class="scratch-underneath"><div class="scratch-prize-xp">🎉 +${claimedXP} XP Claimed!</div><div class="scratch-prize-sub">Added to ${activeMember}'s points</div></div></div></div>`;
                         } else if (done) {
-                            html += `<div class="scratch-card-wrapper"><div class="scratch-card-meta"><strong>${h.name}</strong>${(!inW&&hasOv)?`<span class="scratch-override-badge">🔓 On-Time Override</span>`:`<span class="scratch-live-badge">⏰ ${wt} • Up to +${maxXP} XP</span>`}</div><div class="scratch-box"><div class="scratch-underneath"><div class="scratch-prize-xp">🎁 Mystery XP</div><div class="scratch-prize-sub">Keep scratching...</div></div><canvas class="scratch-canvas" data-member="${activeMember}" data-habit-id="${h.id}"></canvas></div></div>`;
+                            html += `<div class="scratch-card-wrapper"><div class="scratch-card-meta"><strong>${h.name}</strong>${(!inW&&hasOv)?`<span class="scratch-override-badge">🔓 On-Time Override</span>`:`<span class="scratch-live-badge">⏰ ${wt} &bull; Up to +${maxXP} XP</span>`}</div><div class="scratch-box"><div class="scratch-underneath"><div class="scratch-prize-xp">🎁 Mystery XP</div><div class="scratch-prize-sub">Keep scratching...</div></div><canvas class="scratch-canvas" data-member="${activeMember}" data-habit-id="${h.id}"></canvas></div></div>`;
                         } else {
-                            html += `<div class="scratch-card-wrapper eligible-locked"><div class="scratch-card-meta"><strong>${h.name}</strong><span class="scratch-eligible-badge">Eligible • ${wt}</span></div><div class="scratch-box locked"><div class="scratch-underneath"><div class="scratch-prize-xp">🔒 Eligible for up to +${maxXP} XP</div><div class="scratch-prize-sub">Tick "${h.name}" on Track to unlock scratch card</div></div></div></div>`;
+                            html += `<div class="scratch-card-wrapper eligible-locked"><div class="scratch-card-meta"><strong>${h.name}</strong><span class="scratch-eligible-badge">Eligible &bull; ${wt}</span></div><div class="scratch-box locked"><div class="scratch-underneath"><div class="scratch-prize-xp">🔒 Eligible for up to +${maxXP} XP</div><div class="scratch-prize-sub">Tick "${h.name}" on Track to unlock scratch card</div></div></div></div>`;
                         }
                     });
                     html += `</div>`;
@@ -2235,7 +2425,7 @@
             }
 
             if (memberRedemptions.length > 0) {
-                html += `<div class="statement-panel"><div class="catalog-title" style="margin-bottom:8px;">Points Statement • ${monthNames[monthIndex]}</div>` + memberRedemptions.slice().reverse().map(r => `<div class="statement-row"><div><strong>${r.treatName}</strong><div class="statement-date">${r.date}</div></div><div style="display:flex; align-items:center; gap:10px;"><span style="color:#ffb74d; font-weight:700;">-${r.cost} XP</span><button onclick="undoRedemption('${monthKey}', '${activeMember}', '${r.id}')" style="border:none; background:none; color:#ef5350; cursor:pointer; font-size:1.15em; padding:0 4px;">×</button></div></div>`).join('') + `</div>`;
+                html += `<div class="statement-panel"><div class="catalog-title" style="margin-bottom:8px;">Points Statement &bull; ${monthNames[monthIndex]}</div>` + memberRedemptions.slice().reverse().map(r => `<div class="statement-row"><div><strong>${r.treatName}</strong><div class="statement-date">${r.date}</div></div><div style="display:flex; align-items:center; gap:10px;"><span style="color:#ffb74d; font-weight:700;">-${r.cost} XP</span><button onclick="undoRedemption('${monthKey}', '${activeMember}', '${r.id}')" style="border:none; background:none; color:#ef5350; cursor:pointer; font-size:1.15em; padding:0 4px;">&times;</button></div></div>`).join('') + `</div>`;
             }
             container.innerHTML = html;
             initScratchCanvases();
@@ -2254,7 +2444,7 @@
             const todayGame = state.dailyGames?.[todayStr]?.[activeMember] || null;
 
             let html = selectedProfile === 'ALL' ? `<div class="member-pills">${state.members.map((m, idx) => `<button class="member-pill" onclick="selectRewardMember('${m}')" style="${m===activeMember?`border-color:${accentColors[idx%accentColors.length]}; color:${accentColors[idx%accentColors.length]}; background:var(--highlight);`:''}">${m}</button>`).join('')}</div>` : '';
-            html += `<div class="play-hero" style="border-color:${cardAccent};"><div><div class="play-hero-title" style="color:${cardAccent};">🎮 ${activeMember}'s Daily Game</div><div class="play-hero-sub">1 game per day • Unlocks after ticking 1 habit</div></div><div class="play-solved-badge"><div class="play-solved-num" style="color:${cardAccent};">${solvedTotal}</div><div class="play-solved-label">Solved</div></div></div>`;
+            html += `<div class="play-hero" style="border-color:${cardAccent};"><div><div class="play-hero-title" style="color:${cardAccent};">🎮 ${activeMember}'s Daily Game</div><div class="play-hero-sub">1 game per day &bull; Unlocks after ticking 1 habit</div></div><div class="play-solved-badge"><div class="play-solved-num" style="color:${cardAccent};">${solvedTotal}</div><div class="play-solved-label">Solved</div></div></div>`;
 
             if (gkLoadingMember === activeMember) {
                 container.innerHTML = html + `<div class="play-locked-card"><div class="play-locked-icon">🌍</div><div class="play-locked-title">Loading Today's 5 GK Questions...</div><div class="play-locked-sub">Fetching fresh questions and saving them locally.</div></div>`;
@@ -2268,7 +2458,7 @@
                 html += `<div class="catalog-header"><span class="catalog-title">Choose Today's 1 Game</span><span style="font-size:0.75em; color:var(--primary-light); font-weight:700;">🔓 Unlocked</span></div>
                     <div class="game-picker-grid">
                         <button type="button" class="game-choice-card featured-race" onclick="startDailyGame('${activeMember}', 'race')">
-                            <div class="game-choice-left"><div class="game-choice-icon">🏎️</div><div><div class="game-choice-title">Carnado Stunt Racer 3D</div><div class="game-choice-desc">3D skyway stunt race with ramps, NOS & 5 AI rivals</div></div></div>
+                            <div class="game-choice-left"><div class="game-choice-icon">🏎️</div><div><div class="game-choice-title">Carnado Stunt Racer 3D</div><div class="game-choice-desc">3D skyway stunt race with ramps, NOS &amp; 5 AI rivals</div></div></div>
                             <span class="game-choice-go" style="background:#ff6d00;">Race</span>
                         </button>
                         <button type="button" class="game-choice-card" onclick="startDailyGame('${activeMember}', 'gk')">
@@ -2280,11 +2470,11 @@
                             <span class="game-choice-go">Play</span>
                         </button>
                         <button type="button" class="game-choice-card" onclick="startDailyGame('${activeMember}', 'sudoku')">
-                            <div class="game-choice-left"><div class="game-choice-icon">🔢</div><div><div class="game-choice-title">Mini Sudoku</div><div class="game-choice-desc">Fill the 4×4 grid with 1–4</div></div></div>
+                            <div class="game-choice-left"><div class="game-choice-icon">🔢</div><div><div class="game-choice-title">Mini Sudoku</div><div class="game-choice-desc">Fill the 4&times;4 grid with 1–4</div></div></div>
                             <span class="game-choice-go">Play</span>
                         </button>
                         <button type="button" class="game-choice-card" onclick="startDailyGame('${activeMember}', 'slide')">
-                            <div class="game-choice-left"><div class="game-choice-icon">🧩</div><div><div class="game-choice-title">Tile Slide</div><div class="game-choice-desc">Order tiles 1 to 8 in a 3×3 grid</div></div></div>
+                            <div class="game-choice-left"><div class="game-choice-icon">🧩</div><div><div class="game-choice-title">Tile Slide</div><div class="game-choice-desc">Order tiles 1 to 8 in a 3&times;3 grid</div></div></div>
                             <span class="game-choice-go">Play</span>
                         </button>
                     </div>`;
@@ -2312,10 +2502,10 @@
                     html += `<div class="puzzle-status-banner ${score>=3?'won':'lost'}">${score>=3?'🎉':'👍'} Daily GK Quiz Complete — Score: <strong>${score} / 5</strong></div><div class="gk-review-list">` + pack.questions.map((q, idx) => {
                         const chosen = todayGame.answers[idx], ok = chosen === q.correctIndex;
                         return `<div class="gk-review-item"><div style="font-weight:700; margin-bottom:4px;">${idx+1}. ${escapeHtml(q.question)}</div><div style="color:${ok?'#81c784':'#ef9a9a'};">${ok?'✓':'✕'} Your answer: <strong>${escapeHtml(q.options[chosen]||'—')}</strong></div>${!ok?`<div style="color:#81c784; margin-top:2px;">✓ Correct: <strong>${escapeHtml(q.options[q.correctIndex])}</strong></div>`:''}</div>`;
-                    }).join('') + `</div><div class="gk-source-note">Source: ${escapeHtml(pack.source)} • Saved locally for ${todayStr}</div>`;
+                    }).join('') + `</div><div class="gk-source-note">Source: ${escapeHtml(pack.source)} &bull; Saved locally for ${todayStr}</div>`;
                 } else {
                     const qIdx = todayGame.currentIndex || 0, q = pack.questions[qIdx], chosen = todayGame.answers[qIdx], ans = typeof chosen !== 'undefined';
-                    html += `<div class="gk-meta-row"><span>Question <strong>${qIdx+1} / ${pack.questions.length}</strong> • Score: <strong>${todayGame.score||0}</strong></span><span class="gk-pill">${escapeHtml(q.category)}</span></div><div class="gk-question-text">${escapeHtml(q.question)}</div><div class="gk-options">` + q.options.map((opt, oi) => `<button type="button" class="gk-opt-btn ${ans?(oi===q.correctIndex?'correct':(oi===chosen?'wrong':'')):''}" ${ans?'disabled':''} onclick="answerGKQuestion(${oi})">${escapeHtml(opt)}</button>`).join('') + `</div>` + (ans ? `<button type="button" class="btn" style="max-width:220px; margin:0 auto;" onclick="nextGKQuestion()">${qIdx+1>=pack.questions.length?'Finish Quiz':'Next Question →'}</button>` : '') + `<div class="gk-source-note">Source: ${escapeHtml(pack.source)} • Saved for today</div>`;
+                    html += `<div class="gk-meta-row"><span>Question <strong>${qIdx+1} / ${pack.questions.length}</strong> &bull; Score: <strong>${todayGame.score||0}</strong></span><span class="gk-pill">${escapeHtml(q.category)}</span></div><div class="gk-question-text">${escapeHtml(q.question)}</div><div class="gk-options">` + q.options.map((opt, oi) => `<button type="button" class="gk-opt-btn ${ans?(oi===q.correctIndex?'correct':(oi===chosen?'wrong':'')):''}" ${ans?'disabled':''} onclick="answerGKQuestion(${oi})">${escapeHtml(opt)}</button>`).join('') + `</div>` + (ans ? `<button type="button" class="btn" style="max-width:220px; margin:0 auto;" onclick="nextGKQuestion()">${qIdx+1>=pack.questions.length?'Finish Quiz':'Next Question →'}</button>` : '') + `<div class="gk-source-note">Source: ${escapeHtml(pack.source)} &bull; Saved for today</div>`;
                 }
             } else {
                 if (todayGame.status === 'won') html += `<div class="puzzle-status-banner won">🎉 Puzzle Solved! Daily game complete — come back tomorrow!</div>`;
@@ -2335,10 +2525,10 @@
                         html += `<div class="wordle-kb">` + [['Q','W','E','R','T','Y','U','I','O','P'],['A','S','D','F','G','H','J','K','L'],['ENTER','Z','X','C','V','B','N','M','BACK']].map(row => `<div class="wordle-kb-row">${row.map(k => `<button type="button" class="kb-key ${k==='ENTER'||k==='BACK'?'wide':''} ${ks[k]||''}" onclick="handleWordleKey('${k}')">${k==='BACK'?'⌫':k}</button>`).join('')}</div>`).join('') + `</div>`;
                     }
                 } else if (todayGame.gameType === 'sudoku') {
-                    html += `<p style="font-size:0.82em; color:var(--text-muted); margin:0 0 12px 0;">Every row, column, and 2×2 box must contain 1–4.</p><div class="sudoku-grid">` + todayGame.board.map((v,i) => `<div class="sudoku-cell ${todayGame.fixed[i]?'fixed':''} ${sudokuSelectedCell===i&&todayGame.status==='playing'?'selected':''} ${i%4===1?'box-right':''} ${Math.floor(i/4)===1?'box-bottom':''}" onclick="selectSudokuCell(${i})">${v||''}</div>`).join('') + `</div>`;
+                    html += `<p style="font-size:0.82em; color:var(--text-muted); margin:0 0 12px 0;">Every row, column, and 2&times;2 box must contain 1–4.</p><div class="sudoku-grid">` + todayGame.board.map((v,i) => `<div class="sudoku-cell ${todayGame.fixed[i]?'fixed':''} ${sudokuSelectedCell===i&&todayGame.status==='playing'?'selected':''} ${i%4===1?'box-right':''} ${Math.floor(i/4)===1?'box-bottom':''}" onclick="selectSudokuCell(${i})">${v||''}</div>`).join('') + `</div>`;
                     if (todayGame.status === 'playing') html += `<div class="sudoku-pad"><button type="button" onclick="inputSudokuNum(1)">1</button><button type="button" onclick="inputSudokuNum(2)">2</button><button type="button" onclick="inputSudokuNum(3)">3</button><button type="button" onclick="inputSudokuNum(4)">4</button><button type="button" onclick="inputSudokuNum(0)" style="color:#ef9a9a;">✕</button></div>`;
                 } else if (todayGame.gameType === 'slide') {
-                    html += `<p style="font-size:0.82em; color:var(--text-muted); margin:0 0 12px 0;">Tap a tile next to the blank space • Moves: <strong style="color:var(--text);">${todayGame.moves||0}</strong></p><div class="slide-grid">` + todayGame.board.map((v,i) => `<div class="slide-tile ${v===0?'empty':(v===i+1?'correct-pos':'')}" onclick="tapSlideTile(${i})">${v===0?'':v}</div>`).join('') + `</div>`;
+                    html += `<p style="font-size:0.82em; color:var(--text-muted); margin:0 0 12px 0;">Tap a tile next to the blank space &bull; Moves: <strong style="color:var(--text);">${todayGame.moves||0}</strong></p><div class="slide-grid">` + todayGame.board.map((v,i) => `<div class="slide-tile ${v===0?'empty':(v===i+1?'correct-pos':'')}" onclick="tapSlideTile(${i})">${v===0?'':v}</div>`).join('') + `</div>`;
                 }
             }
             html += `</div>`;
@@ -2704,13 +2894,15 @@
             carnadoInstance.open(level || 1);
         }
 
-        // Initialize HabIT & Pull Latest from Google Sheets (if configured)
+        // Initialize HabIT (Merge-Safe)
         loadData();
         renderAll();
-        if (syncUrl) {
+        if (storageMode === 'local') {
+            setSyncBadge('local-mode', '📱 Local Profile');
+        } else if (syncUrl) {
             syncFromSheet(false);
         } else {
-            setSyncBadge('', '☁️ Local');
+            setSyncBadge('', '☁️ No URL');
         }
     </script>
 </body>
