@@ -646,7 +646,7 @@
             <select id="profile-switcher" class="profile-switcher" aria-label="Switch Kid Profile" onchange="changeGlobalProfile(this.value)">
                 <option value="ALL">All Kids</option>
             </select>
-            <button id="sync-status-btn" class="sync-btn" onclick="syncFromSheet(true)" title="Sync with Google Sheets">↻ Sync</button>
+            <button id="sync-status-btn" class="sync-btn" onclick="syncFromSheet(true)" title="Sync with Google Sheets">☁️ Local</button>
         </div>
     </header>
 
@@ -693,10 +693,10 @@
         <div class="panel" style="border-color: rgba(79, 195, 247, 0.4);">
             <h3 style="font-size:1.1em; color:#4fc3f7;">☁️ Google Sheets Sync</h3>
             <p style="font-size: 0.82em; color: var(--text-muted); margin: 0 0 10px 0;">
-                Connected as <strong id="settings-logger-label" style="color:var(--text);">Dad</strong>. Changes sync automatically with your shared sheet.
+                Logging as <strong id="settings-logger-label" style="color:var(--text);">Dad</strong>. Paste your Apps Script Web App URL below (leave blank for local-only mode).
             </p>
             <div class="flex">
-                <input type="url" id="sync-url-input" placeholder="Apps Script Web App URL">
+                <input type="url" id="sync-url-input" placeholder="https://script.google.com/macros/s/.../exec">
                 <button class="btn" onclick="saveSyncUrl()">Save URL</button>
             </div>
             <div style="display:flex; gap:8px; flex-wrap:wrap;">
@@ -708,7 +708,7 @@
         <div class="panel">
             <h3 style="font-size:1.1em;">Family Members</h3>
             <div class="flex">
-                <input type="text" id="new-member" placeholder="Enter name (e.g., Advaith)">
+                <input type="text" id="new-member" placeholder="Enter name">
                 <button class="btn" onclick="addMember()">Add</button>
             </div>
             <div id="members-list" class="assign-cb-wrapper"></div>
@@ -903,14 +903,20 @@
 
     <script>
         // =====================================================================
-        // GOOGLE SHEETS SYNC CONFIG & ENGINE
+        // GOOGLE SHEETS SYNC CONFIG & ENGINE (Configured in Settings, not code)
         // =====================================================================
-        const DEFAULT_SYNC_URL = 'https://script.google.com/macros/s/AKfycbxqbsDgpgS0SMZKDC0yy2dmRRiGIwRI_ez80CFDGIkgqI1W3XZpNRW11nX7W60FoRgQ/exec';
         const SYNC_URL_KEY = 'habit_sheets_sync_url';
         const LOGGER_KEY = 'habit_current_logger';
         const OWNER_FILTER_KEY = 'habit_owner_filter';
 
-        let syncUrl = localStorage.getItem(SYNC_URL_KEY) || DEFAULT_SYNC_URL;
+        // Optional: allow one-tap setup via URL query (?sync=https://...)
+        const urlParams = new URLSearchParams(window.location.search);
+        if (urlParams.get('sync')) {
+            localStorage.setItem(SYNC_URL_KEY, urlParams.get('sync').trim());
+            window.history.replaceState({}, '', window.location.pathname);
+        }
+
+        let syncUrl = localStorage.getItem(SYNC_URL_KEY) || '';
         let currentLogger = localStorage.getItem(LOGGER_KEY) || 'Dad';
         let ownerFilterMode = localStorage.getItem(OWNER_FILTER_KEY) || 'ALL'; // 'ALL' | 'MINE'
 
@@ -921,7 +927,6 @@
             btn.textContent = label;
         }
 
-        // Normalize Google Sheets Date/Time cells (handles UTC ISO timestamps returned by Sheets in IST)
         function normalizeSheetDate(val) {
             if (!val) return '';
             const s = String(val).trim();
@@ -949,7 +954,6 @@
             if (!syncUrl) return Promise.resolve();
             setSyncBadge('syncing', '↻ Saving...');
             const body = JSON.stringify({ ...payload, loggedBy: currentLogger });
-            // Use text/plain to avoid CORS preflight rejection by Google Apps Script
             return fetch(syncUrl, {
                 method: 'POST',
                 headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -967,7 +971,14 @@
         }
 
         async function syncFromSheet(showFeedback = false) {
-            if (!syncUrl) return;
+            if (!syncUrl) {
+                setSyncBadge('', '☁️ Local');
+                if (showFeedback) {
+                    switchTab('setup');
+                    document.getElementById('sync-url-input')?.focus();
+                }
+                return;
+            }
             setSyncBadge('syncing', '↻ Syncing...');
             try {
                 const resp = await fetch(`${syncUrl}?t=${Date.now()}`);
@@ -977,7 +988,6 @@
                 const d = json.data;
                 const sheetHasData = (d.members && d.members.length > 0) || (d.habits && d.habits.length > 0) || (d.logs && d.logs.length > 0);
 
-                // Always update logger profiles from sheet
                 if (d.loggers && d.loggers.length > 0) {
                     state.loggers = d.loggers;
                     if (!state.loggers.includes(currentLogger)) {
@@ -986,7 +996,6 @@
                     }
                 }
 
-                // Only overwrite local data if sheet actually has records (protects brand-new sheet before initial push)
                 if (sheetHasData) {
                     state.members = d.members || [];
 
@@ -1009,7 +1018,6 @@
                         };
                     });
 
-                    // Rebuild logs
                     const newLogs = {};
                     (d.logs || []).forEach(row => {
                         const isDone = row.Done === true || String(row.Done).toLowerCase() === 'true';
@@ -1024,7 +1032,6 @@
                     });
                     state.logs = newLogs;
 
-                    // Rebuild bonuses, scratchBonuses, scratchOverrides
                     const newBonuses = {}, newScratch = {}, newOverrides = {};
                     (d.bonuses || []).forEach(row => {
                         const dt = normalizeSheetDate(row.Date);
@@ -1050,7 +1057,6 @@
                     state.scratchBonuses = newScratch;
                     state.scratchOverrides = newOverrides;
 
-                    // Rebuild treats
                     state.treats = (d.treats || []).map(row => ({
                         id: String(row.TreatID),
                         name: String(row.Name || ''),
@@ -1059,7 +1065,6 @@
                         description: String(row.Description || '')
                     }));
 
-                    // Rebuild redemptions
                     const newRedemptions = {};
                     (d.redemptions || []).forEach(row => {
                         const mk = String(row.MonthKey || '').slice(0, 7);
@@ -1077,7 +1082,6 @@
                     });
                     state.redemptions = newRedemptions;
 
-                    // Rebuild dailyGames
                     const newGames = {};
                     (d.dailyGames || []).forEach(row => {
                         const dt = normalizeSheetDate(row.Date);
@@ -1157,9 +1161,15 @@
         function saveSyncUrl() {
             const val = document.getElementById('sync-url-input').value.trim();
             syncUrl = val;
-            localStorage.setItem(SYNC_URL_KEY, val);
-            if (val) syncFromSheet(true);
-            else setSyncBadge('', 'Local');
+            if (val) {
+                localStorage.setItem(SYNC_URL_KEY, val);
+                syncFromSheet(true);
+            } else {
+                localStorage.removeItem(SYNC_URL_KEY);
+                setSyncBadge('', '☁️ Local');
+                renderHeaderControls();
+                alert('Disconnected from Google Sheets. Running in local-only mode.');
+            }
         }
 
         function changeLogger(val) {
@@ -2052,7 +2062,6 @@
 
             const visibleMembers = selectedProfile === 'ALL' ? [...state.members].sort((a, b) => a.localeCompare(b)) : [selectedProfile];
 
-            // Consolidated "Today at a Glance" Bar (Always shows combined Dad + Mom totals)
             let glanceHtml = `<div class="glance-bar">
                 <div class="glance-header">
                     <span class="glance-title">📊 Today Combined</span>
@@ -2695,10 +2704,14 @@
             carnadoInstance.open(level || 1);
         }
 
-        // Initialize HabIT & Pull Latest from Google Sheets
+        // Initialize HabIT & Pull Latest from Google Sheets (if configured)
         loadData();
         renderAll();
-        if (syncUrl) syncFromSheet(false);
+        if (syncUrl) {
+            syncFromSheet(false);
+        } else {
+            setSyncBadge('', '☁️ Local');
+        }
     </script>
 </body>
 </html>
