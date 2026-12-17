@@ -150,22 +150,6 @@
             letter-spacing: 0.8px;
             color: var(--text-muted);
         }
-        .owner-filter-pills { display: flex; gap: 4px; }
-        .owner-filter-btn {
-            background: var(--bg);
-            color: var(--text-muted);
-            border: 1px solid var(--border);
-            border-radius: 12px;
-            padding: 3px 9px;
-            font-size: 0.72em;
-            font-weight: 700;
-            cursor: pointer;
-        }
-        .owner-filter-btn.active {
-            background: rgba(79, 195, 247, 0.16);
-            color: #4fc3f7;
-            border-color: rgba(79, 195, 247, 0.45);
-        }
         .glance-grid {
             display: grid;
             grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
@@ -678,12 +662,13 @@
     <header class="top-header">
         <h2 class="brand-header">🏡 Hab<span>IT</span></h2>
         <div class="header-controls">
-            <select id="logger-switcher" class="profile-switcher logger-switcher" aria-label="Logged in Parent" title="Who is logging?" onchange="changeLogger(this.value)">
+            <select id="logger-switcher" class="profile-switcher logger-switcher" aria-label="Logged in Parent" title="Filter by who is tracking" onchange="changeLogger(this.value)">
+                <option value="ALL">👥 All</option>
                 <option value="Dad">👤 Dad</option>
                 <option value="Mom">👤 Mom</option>
             </select>
-            <select id="profile-switcher" class="profile-switcher" aria-label="Switch Kid Profile" onchange="changeGlobalProfile(this.value)">
-                <option value="ALL">All Kids</option>
+            <select id="profile-switcher" class="profile-switcher" aria-label="Switch Member" onchange="changeGlobalProfile(this.value)">
+                <option value="ALL">All Members</option>
             </select>
             <button id="sync-status-btn" class="sync-btn" onclick="syncFromSheet(true)" title="Sync with Google Sheets">☁️ Local</button>
         </div>
@@ -744,7 +729,7 @@
                         </button>
                     </div>
                     <p style="font-size: 0.82em; color: var(--text-muted); margin: 0 0 10px 0;">
-                        Logging as <strong id="settings-logger-label" style="color:var(--text);">Dad</strong>. Sync merges new data without erasing local habits.
+                        Active view: <strong id="settings-logger-label" style="color:var(--text);">All</strong>. Sync merges new data without erasing local habits.
                     </p>
                     <div class="flex">
                         <input type="url" id="sync-url-input" placeholder="https://script.google.com/macros/s/.../exec">
@@ -965,7 +950,6 @@
         const ACTIVE_MODE_KEY = 'habit_storage_mode'; // 'cloud' | 'local'
         const SYNC_URL_KEY = 'habit_sheets_sync_url';
         const LOGGER_KEY = 'habit_current_logger';
-        const OWNER_FILTER_KEY = 'habit_owner_filter';
         const TREAT_IMG_CACHE_KEY = 'habit_treat_image_cache';
         const LEGACY_START_DATE = '1970-01-01';
 
@@ -978,8 +962,7 @@
 
         let syncUrl = localStorage.getItem(SYNC_URL_KEY) || '';
         let storageMode = localStorage.getItem(ACTIVE_MODE_KEY) || (syncUrl ? 'cloud' : 'local');
-        let currentLogger = localStorage.getItem(LOGGER_KEY) || 'Dad';
-        let ownerFilterMode = localStorage.getItem(OWNER_FILTER_KEY) || 'ALL';
+        let currentLogger = localStorage.getItem(LOGGER_KEY) || 'ALL';
 
         function emptyState() {
             return { loggers: ['Dad', 'Mom'], members: [], habits: [], logs: {}, bonuses: {}, treats: [], redemptions: {}, scratchBonuses: {}, scratchOverrides: {}, dailyGames: {}, gkQuestionBank: {} };
@@ -989,6 +972,12 @@
 
         function getActiveStorageKey() {
             return storageMode === 'local' ? LOCAL_PROFILE_KEY : STORAGE_KEY;
+        }
+
+        // Helper: returns true if a habit belongs to the currently selected logger profile (or ALL)
+        function isHabitRelevantToLogger(h) {
+            if (currentLogger === 'ALL') return true;
+            return !h.owner || h.owner === 'Both' || h.owner === currentLogger;
         }
 
         // Protect existing local data by snapshotting it to LOCAL_PROFILE_KEY before first cloud sync
@@ -1133,7 +1122,8 @@
         function postToSheet(payload) {
             if (storageMode === 'local' || !syncUrl) return Promise.resolve();
             setSyncBadge('syncing', '↻ Saving...');
-            const body = JSON.stringify({ ...payload, loggedBy: currentLogger });
+            const loggerLabel = currentLogger === 'ALL' ? 'Shared' : currentLogger;
+            const body = JSON.stringify({ ...payload, loggedBy: loggerLabel });
             return fetch(syncUrl, {
                 method: 'POST',
                 headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -1173,8 +1163,8 @@
 
                 if (d.loggers?.length > 0) {
                     state.loggers = d.loggers;
-                    if (!state.loggers.includes(currentLogger)) {
-                        currentLogger = state.loggers[0];
+                    if (currentLogger !== 'ALL' && !state.loggers.includes(currentLogger)) {
+                        currentLogger = 'ALL';
                         localStorage.setItem(LOGGER_KEY, currentLogger);
                     }
                 }
@@ -1264,10 +1254,11 @@
 
         async function pushLocalToSheet() {
             if (!syncUrl) { alert('Please save a Google Sheets Web App URL first.'); return; }
+            const loggerLabel = currentLogger === 'ALL' ? 'Shared' : currentLogger;
             if (storageMode === 'local') {
                 if (!confirm('You are currently on the Local Profile. Push this profile\'s data to Google Sheets anyway?')) return;
             } else {
-                if (!confirm(`Upload your active HabIT data to Google Sheets as "${currentLogger}"?`)) return;
+                if (!confirm(`Upload your active HabIT data to Google Sheets as "${loggerLabel}"?`)) return;
             }
 
             const btn = document.getElementById('push-local-btn');
@@ -1339,12 +1330,6 @@
             currentLogger = val;
             localStorage.setItem(LOGGER_KEY, val);
             renderAll();
-        }
-
-        function setOwnerFilter(mode) {
-            ownerFilterMode = mode;
-            localStorage.setItem(OWNER_FILTER_KEY, mode);
-            renderLog();
         }
 
         // =====================================================================
@@ -1587,16 +1572,19 @@
         function renderHeaderControls() {
             const lSel = document.getElementById('logger-switcher');
             const loggers = state.loggers || ['Dad', 'Mom'];
-            if (!loggers.includes(currentLogger)) currentLogger = loggers[0];
-            lSel.innerHTML = loggers.map(l => `<option value="${escapeAttr(l)}" ${currentLogger === l ? 'selected' : ''}>👤 ${escapeHtml(l)}</option>`).join('');
+            if (currentLogger !== 'ALL' && !loggers.includes(currentLogger)) {
+                currentLogger = 'ALL';
+            }
+            lSel.innerHTML = `<option value="ALL" ${currentLogger === 'ALL' ? 'selected' : ''}>👥 All</option>` +
+                loggers.map(l => `<option value="${escapeAttr(l)}" ${currentLogger === l ? 'selected' : ''}>👤 ${escapeHtml(l)}</option>`).join('');
 
             const pSel = document.getElementById('profile-switcher');
             if (selectedProfile !== 'ALL' && !state.members.includes(selectedProfile)) selectedProfile = 'ALL';
-            pSel.innerHTML = `<option value="ALL" ${selectedProfile === 'ALL' ? 'selected' : ''}>All Kids</option>` +
+            pSel.innerHTML = `<option value="ALL" ${selectedProfile === 'ALL' ? 'selected' : ''}>All Members</option>` +
                 state.members.map(m => `<option value="${escapeAttr(m)}" ${selectedProfile === m ? 'selected' : ''}>${escapeHtml(m)}</option>`).join('');
 
             const lbl = document.getElementById('settings-logger-label');
-            if (lbl) lbl.textContent = currentLogger;
+            if (lbl) lbl.textContent = currentLogger === 'ALL' ? 'All (Combined)' : currentLogger;
 
             const urlInput = document.getElementById('sync-url-input');
             if (urlInput && !urlInput.matches(':focus')) urlInput.value = syncUrl;
@@ -1702,7 +1690,7 @@
                     id: Date.now().toString(),
                     name,
                     assignees,
-                    owner: ownerInput ? ownerInput.value : 'Both',
+                    owner: ownerInput ? ownerInput.value : (currentLogger === 'ALL' ? 'Both' : currentLogger),
                     createdDate: startDate,
                     assignedDates,
                     archivedDate: null,
@@ -2192,8 +2180,8 @@
             const ownerOptions = ['Both', ...(state.loggers || ['Dad', 'Mom'])];
             const newOwnerSel = document.getElementById('new-habit-owner');
             if (newOwnerSel) {
-                const prev = newOwnerSel.value || 'Both';
-                newOwnerSel.innerHTML = ownerOptions.map(o => `<option value="${escapeAttr(o)}" ${prev === o ? 'selected' : ''}>${escapeHtml(o)}</option>`).join('');
+                const defaultOwner = currentLogger === 'ALL' ? 'Both' : currentLogger;
+                newOwnerSel.innerHTML = ownerOptions.map(o => `<option value="${escapeAttr(o)}" ${defaultOwner === o ? 'selected' : ''}>${escapeHtml(o)}</option>`).join('');
             }
 
             const activeHabits = state.habits.filter(h => !h.archivedDate), archivedHabits = state.habits.filter(h => h.archivedDate);
@@ -2244,41 +2232,54 @@
             }
 
             const visibleMembers = selectedProfile === 'ALL' ? [...state.members].sort((a, b) => a.localeCompare(b)) : [selectedProfile];
-            container.className = 'cards-responsive-grid' + (visibleMembers.length > 1 ? ' multi-col' : '');
 
-            let glanceHtml = `<div class="glance-bar">
-                <div class="glance-header">
-                    <span class="glance-title">${storageMode === 'local' ? '📱 Local Today' : '📊 Today Combined'}</span>
-                    <div class="owner-filter-pills">
-                        <button type="button" class="owner-filter-btn ${ownerFilterMode==='ALL'?'active':''}" onclick="setOwnerFilter('ALL')">All Habits</button>
-                        <button type="button" class="owner-filter-btn ${ownerFilterMode==='MINE'?'active':''}" onclick="setOwnerFilter('MINE')">${escapeHtml(currentLogger)}'s Only</button>
+            // When a specific parent (Dad/Mom) is selected, show only members who have at least 1 relevant habit
+            const filteredMembers = currentLogger === 'ALL'
+                ? visibleMembers
+                : visibleMembers.filter(m => state.habits.some(h => h.assignees.includes(m) && isHabitRelevantToLogger(h)));
+
+            container.className = 'cards-responsive-grid' + (filteredMembers.length > 1 ? ' multi-col' : '');
+
+            const glanceTitle = storageMode === 'local'
+                ? (currentLogger === 'ALL' ? '📱 Local Today (All)' : `📱 ${escapeHtml(currentLogger)}'s Today`)
+                : (currentLogger === 'ALL' ? '📊 Today Combined (All)' : `👤 ${escapeHtml(currentLogger)}'s Today`);
+
+            if (filteredMembers.length > 0) {
+                let glanceHtml = `<div class="glance-bar">
+                    <div class="glance-header">
+                        <span class="glance-title">${glanceTitle}</span>
                     </div>
-                </div>
-                <div class="glance-grid">`;
-            visibleMembers.forEach(m => {
-                const idx = state.members.indexOf(m), acc = accentColors[idx % accentColors.length];
-                const allToday = getActiveHabitsForMemberOnDate(m, todayStr);
-                const doneCount = allToday.filter(h => state.logs[todayStr]?.[m]?.[h.id]).length;
-                const isPerf = allToday.length > 0 && doneCount === allToday.length;
-                const gameDone = state.dailyGames?.[todayStr]?.[m]?.status === 'won';
-                const statusTxt = isPerf ? '🔥 Perfect Day!' : (doneCount > 0 ? (gameDone ? '🎮 Game Done' : '🔓 Game Ready') : 'Pending');
-                glanceHtml += `<div class="glance-item" style="border-left:3px solid ${acc};">
-                    <div class="glance-item-top"><span style="color:${acc};">${escapeHtml(m)}</span><span>${doneCount}/${allToday.length}</span></div>
-                    <div class="glance-meta">${statusTxt}</div>
-                </div>`;
-            });
-            glanceHtml += `</div></div>`;
-            glanceContainer.innerHTML = glanceHtml;
+                    <div class="glance-grid">`;
+                filteredMembers.forEach(m => {
+                    const idx = state.members.indexOf(m), acc = accentColors[idx % accentColors.length];
+                    const relevantToday = getActiveHabitsForMemberOnDate(m, todayStr).filter(isHabitRelevantToLogger);
+                    const doneCount = relevantToday.filter(h => state.logs[todayStr]?.[m]?.[h.id]).length;
+                    const allToday = getActiveHabitsForMemberOnDate(m, todayStr);
+                    const allDoneCount = allToday.filter(h => state.logs[todayStr]?.[m]?.[h.id]).length;
+                    const isPerf = allToday.length > 0 && allDoneCount === allToday.length;
+                    const gameDone = state.dailyGames?.[todayStr]?.[m]?.status === 'won';
+                    const statusTxt = isPerf ? '🔥 Perfect Day!' : (allDoneCount > 0 ? (gameDone ? '🎮 Game Done' : '🔓 Game Ready') : 'Pending');
+                    glanceHtml += `<div class="glance-item" style="border-left:3px solid ${acc};">
+                        <div class="glance-item-top"><span style="color:${acc};">${escapeHtml(m)}</span><span>${doneCount}/${relevantToday.length}</span></div>
+                        <div class="glance-meta">${statusTxt}</div>
+                    </div>`;
+                });
+                glanceHtml += `</div></div>`;
+                glanceContainer.innerHTML = glanceHtml;
+            } else {
+                glanceContainer.innerHTML = '';
+            }
 
             let html = '', habitsFound = false;
             const dayNames = ['M', 'Tu', 'W', 'Th', 'F', 'Sa', 'Su'];
 
-            visibleMembers.forEach(member => {
+            filteredMembers.forEach(member => {
                 const idx = state.members.indexOf(member);
-                let mHabits = state.habits.filter(h => h.assignees.includes(member) && weekDateStrs.some(ds => isHabitActiveOnDate(h, member, ds)));
-                if (ownerFilterMode === 'MINE') {
-                    mHabits = mHabits.filter(h => !h.owner || h.owner === 'Both' || h.owner === currentLogger);
-                }
+                const mHabits = state.habits.filter(h =>
+                    h.assignees.includes(member) &&
+                    isHabitRelevantToLogger(h) &&
+                    weekDateStrs.some(ds => isHabitActiveOnDate(h, member, ds))
+                );
 
                 if (mHabits.length > 0) {
                     habitsFound = true;
@@ -2288,7 +2289,7 @@
 
                     mHabits.forEach(h => {
                         const tl = (h.startTime && h.endTime) ? `<div class="habit-time-sub">⏰ ${formatTime12h(h.startTime)} - ${formatTime12h(h.endTime)}</div>` : '';
-                        const ownerBadge = (h.owner && h.owner !== 'Both') ? `<span class="owner-tag">${escapeHtml(h.owner)}</span>` : '';
+                        const ownerBadge = (currentLogger === 'ALL' && h.owner && h.owner !== 'Both') ? `<span class="owner-tag">${escapeHtml(h.owner)}</span>` : '';
                         html += `<div class="habit-info"><div class="habit-info-title">${h.name}${ownerBadge}</div>${tl}</div>`;
                         days.forEach(d => {
                             const ds = getLocalDateStr(d), active = isHabitActiveOnDate(h, member, ds), done = state.logs[ds]?.[member]?.[h.id] || false, isT = ds === todayStr;
@@ -2311,7 +2312,7 @@
                     html += `</div></div>`;
                 }
             });
-            container.innerHTML = habitsFound ? html : `<p style='color:var(--text-muted); font-size:0.9em;'>No habits matching this filter. Switch to "All Habits" or add habits in Settings.</p>`;
+            container.innerHTML = habitsFound ? html : `<p style='color:var(--text-muted); font-size:0.9em;'>No habits assigned to <strong>${escapeHtml(currentLogger === 'ALL' ? 'anyone' : currentLogger)}</strong> for this week. Switch to <strong>👥 All</strong> or add habits in Settings.</p>`;
         }
 
         function renderReports() {
@@ -2330,7 +2331,7 @@
             const dayNamesHeader = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(d => `<div class="report-day-name">${d}</div>`).join('');
             let memberStats = [];
             state.members.forEach((member, mIdx) => {
-                if (!state.habits.some(h => h.assignees.includes(member))) return;
+                if (!state.habits.some(h => h.assignees.includes(member) && isHabitRelevantToLogger(h))) return;
                 let gridHtml = '<div></div>'.repeat(shift);
                 for (let i = 1; i <= daysInMonth; i++) {
                     const ds = `${monthPrefix}-${String(i).padStart(2, '0')}`;
@@ -2362,7 +2363,7 @@
                 const rb = selectedProfile !== 'ALL' ? `<span style="font-size:0.85em;">${['🥇','🥈','🥉'][s.rank] || `#${s.rank+1}`}</span>` : '';
                 html += `<div class="report-calendar-card" style="border:1px solid ${acc};"><div class="report-calendar-header" style="color:${acc};">${rb} ${s.name}</div><div class="report-calendar-subheader"><span>⭐ <strong style="color:${acc};">${s.xp}</strong> XP</span><span style="color:var(--border);">|</span><span>🏅 Level <strong style="color:white;">${s.level}</strong></span></div><div class="xp-bar-container"><div class="xp-bar-fill" style="width:${s.progress}%; background-color:${acc};"></div></div><div class="report-calendar-grid">${dayNamesHeader}${s.gridHtml}</div></div>`;
             });
-            container.innerHTML = visible.length ? html : "<p style='color:var(--text-muted);'>No habits assigned. Go to Settings.</p>";
+            container.innerHTML = visible.length ? html : "<p style='color:var(--text-muted);'>No habits assigned for this profile. Switch to All or go to Settings.</p>";
         }
 
         function renderRewards() {
@@ -2387,7 +2388,7 @@
 
             const now = new Date(), todayStr = getLocalDateStr(now);
             if (year === now.getFullYear() && monthIndex === now.getMonth()) {
-                const live = getActiveHabitsForMemberOnDate(activeMember, todayStr).filter(h => h.startTime && h.endTime && (isWithinTimeWindow(h.startTime, h.endTime) || Boolean(state.scratchOverrides?.[todayStr]?.[activeMember]?.[h.id])));
+                const live = getActiveHabitsForMemberOnDate(activeMember, todayStr).filter(h => isHabitRelevantToLogger(h) && h.startTime && h.endTime && (isWithinTimeWindow(h.startTime, h.endTime) || Boolean(state.scratchOverrides?.[todayStr]?.[activeMember]?.[h.id])));
                 if (live.length > 0) {
                     html += `<div class="scratch-section"><div class="catalog-header"><span class="catalog-title" style="color:#ffd700;">✨ Live Mystery Scratch Cards</span><span style="font-size:0.72em; color:var(--text-muted);">Expires after time window</span></div>`;
                     live.forEach(h => {
