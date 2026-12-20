@@ -205,7 +205,34 @@
 
   .hint { font-size: 11.5px; color: var(--muted); line-height: 1.45; margin-top: 6px; }
   code.inline { background: #0c1220; padding: 1px 5px; border-radius: 5px; color: var(--accent-2); font-size: 11.5px; }
+
+  .ocr-box {
+    background: #0c1220; border: 1px dashed rgba(56,189,248,0.35);
+    border-radius: 14px; padding: 12px; margin-bottom: 14px;
+  }
+  .ocr-preview-wrap {
+    display: none; margin-top: 10px; text-align: center;
+  }
+  .ocr-preview-wrap.show { display: block; }
+  .ocr-canvas {
+    max-width: 100%; max-height: 220px; border-radius: 10px;
+    border: 1px solid var(--border); background: #000; display: block; margin: 0 auto 8px;
+  }
+  .ocr-status {
+    font-size: 12px; color: var(--accent-2); margin: 6px 0; min-height: 18px;
+  }
+  .ocr-raw {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11px; color: var(--muted); background: #080d18;
+    border: 1px solid var(--border); border-radius: 8px; padding: 8px;
+    max-height: 72px; overflow-y: auto; text-align: left; white-space: pre-wrap;
+    margin-top: 6px; display: none;
+  }
+  .ocr-raw.show { display: block; }
+  .hidden-input { display: none; }
+  .row-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
 </style>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js" defer></script>
 </head>
 <body>
 <div class="app">
@@ -324,6 +351,31 @@
 
   <!-- ADD LOG PAGE -->
   <section class="page" id="page-log">
+    <div class="card">
+      <div class="card-title">
+        <span>Scan Dashboard (Local OCR)</span>
+        <span class="text-sky" style="font-size:10.5px;">No Cloud AI</span>
+      </div>
+      <div class="ocr-box">
+        <input type="file" id="inCamFile" class="hidden-input" accept="image/*" capture="environment" />
+        <input type="file" id="inGalFile" class="hidden-input" accept="image/*" />
+        <div class="row-2">
+          <button class="btn btn-primary btn-sm w-full" type="button" id="btnOpenCam">📷 Take Photo</button>
+          <button class="btn btn-secondary btn-sm w-full" type="button" id="btnOpenGal">🖼️ From Gallery</button>
+        </div>
+        <div class="ocr-preview-wrap" id="ocrPreviewWrap">
+          <canvas id="ocrCanvas" class="ocr-canvas"></canvas>
+          <div class="row-3">
+            <button class="btn btn-ghost btn-sm w-full" type="button" id="btnRotateImg">↻ Rotate 90°</button>
+            <button class="btn btn-secondary btn-sm w-full" type="button" id="btnRunOcr">🔍 Read OCR</button>
+            <button class="btn btn-ghost btn-sm w-full" type="button" id="btnSavePhoto">💾 Save Photo</button>
+          </div>
+          <div class="ocr-status" id="ocrStatus"></div>
+          <div class="ocr-raw" id="ocrRaw"></div>
+        </div>
+      </div>
+    </div>
+
     <div class="card">
       <div class="card-title"><span>Start Charge Reading</span></div>
       <div class="hint prev-banner" id="prevRefBanner">Loading previous reading...</div>
@@ -1670,6 +1722,187 @@ document.addEventListener('click', e => {
   else if (action === 'delete-vehicle') deleteVehicle(id);
   else if (action === 'delete-tariff') deleteTariff(id);
 });
+
+
+// --- Local OCR (Tesseract.js) & Dashboard Photo ---
+let ocrImage = null;
+let ocrRotation = 0; // degrees: 0, 90, 180, 270
+let ocrLastFilename = '';
+
+function handlePhotoFile(file, fromCamera) {
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = function (ev) {
+    const img = new Image();
+    img.onload = function () {
+      ocrImage = img;
+      // If portrait photo of a landscape dashboard, default to 90deg CW if height > width
+      ocrRotation = img.height > img.width ? 90 : 0;
+      ocrLastFilename = `voltlog-dash-${todayIso()}-${Date.now().toString().slice(-4)}.jpg`;
+      drawOcrCanvas();
+      document.getElementById('ocrPreviewWrap').classList.add('show');
+      document.getElementById('ocrStatus').textContent = fromCamera
+        ? 'Photo captured. Running local OCR...'
+        : 'Photo loaded. Running local OCR...';
+      runLocalOcr();
+    };
+    img.src = ev.target.result;
+  };
+  reader.readAsDataURL(file);
+}
+
+function drawOcrCanvas() {
+  if (!ocrImage) return;
+  const canvas = document.getElementById('ocrCanvas');
+  const ctx = canvas.getContext('2d');
+  const maxDim = 1400;
+  let w = ocrImage.width;
+  let h = ocrImage.height;
+  const scale = Math.min(1, maxDim / Math.max(w, h));
+  w = Math.round(w * scale);
+  h = Math.round(h * scale);
+
+  if (ocrRotation === 90 || ocrRotation === 270) {
+    canvas.width = h;
+    canvas.height = w;
+  } else {
+    canvas.width = w;
+    canvas.height = h;
+  }
+
+  ctx.save();
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.translate(canvas.width / 2, canvas.height / 2);
+  ctx.rotate((ocrRotation * Math.PI) / 180);
+  ctx.drawImage(ocrImage, -w / 2, -h / 2, w, h);
+  ctx.restore();
+}
+
+function buildPreprocessedCanvas() {
+  const src = document.getElementById('ocrCanvas');
+  const out = document.createElement('canvas');
+  out.width = src.width;
+  out.height = src.height;
+  const ctx = out.getContext('2d');
+  ctx.drawImage(src, 0, 0);
+  const imgData = ctx.getImageData(0, 0, out.width, out.height);
+  const d = imgData.data;
+  // Grayscale + mild contrast stretch for LCD screens
+  for (let i = 0; i < d.length; i += 4) {
+    let gray = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+    gray = Math.max(0, Math.min(255, (gray - 128) * 1.35 + 128));
+    d[i] = d[i + 1] = d[i + 2] = gray;
+  }
+  ctx.putImageData(imgData, 0, 0);
+  return out;
+}
+
+function parseDashboardText(text) {
+  const clean = String(text || '').replace(/,/g, '.');
+  let battery = null;
+  let odo = null;
+
+  // 1. Battery %: look for 1-3 digits followed by %
+  const pctMatches = [...clean.matchAll(/\b(\d{1,3})\s*%/g)]
+    .map(m => parseInt(m[1], 10))
+    .filter(n => n >= 0 && n <= 100);
+  if (pctMatches.length) {
+    battery = pctMatches[0];
+  }
+
+  // 2. Odometer: prefer number near "odo", else decimal number like 2822.5
+  const odoNear = clean.match(/(\d{2,6}(?:\.\d)?)\s*(?:km)?\s*odo/i) ||
+                  clean.match(/odo\s*[:\-]?\s*(\d{2,6}(?:\.\d)?)/i);
+  if (odoNear) {
+    odo = parseFloat(odoNear[1]);
+  } else {
+    const sorted = getSortedReadings();
+    const prevOdo = sorted.length ? Number(sorted[sorted.length - 1].odo) : 0;
+    const decMatches = [...clean.matchAll(/\b(\d{2,6}\.\d)\b/g)]
+      .map(m => parseFloat(m[1]))
+      .filter(n => !Number.isNaN(n));
+    if (decMatches.length) {
+      const abovePrev = decMatches.filter(n => n >= prevOdo);
+      odo = abovePrev.length ? Math.min.apply(null, abovePrev) : Math.max.apply(null, decMatches);
+    }
+  }
+  return { odo, battery };
+}
+
+async function runLocalOcr() {
+  const statusEl = document.getElementById('ocrStatus');
+  const rawEl = document.getElementById('ocrRaw');
+  if (!ocrImage) return toast('Take or choose a photo first');
+  if (typeof Tesseract === 'undefined') {
+    statusEl.textContent = 'Local OCR engine (Tesseract.js) not loaded. Connect once to cache it.';
+    return;
+  }
+
+  try {
+    statusEl.textContent = 'Reading dashboard locally... (0%)';
+    const prep = buildPreprocessedCanvas();
+    const res = await Tesseract.recognize(prep, 'eng', {
+      logger: function (m) {
+        if (m.status === 'recognizing text' && typeof m.progress === 'number') {
+          statusEl.textContent = `Reading dashboard locally... (${Math.round(m.progress * 100)}%)`;
+        }
+      }
+    });
+    const text = (res && res.data && res.data.text) ? res.data.text.trim() : '';
+    rawEl.textContent = text || '(No text detected — try Rotate 90°)';
+    rawEl.classList.add('show');
+
+    const parsed = parseDashboardText(text);
+    const found = [];
+    if (parsed.odo !== null && !Number.isNaN(parsed.odo)) {
+      document.getElementById('inOdo').value = parsed.odo;
+      found.push(`Odo ${parsed.odo}`);
+    }
+    if (parsed.battery !== null && !Number.isNaN(parsed.battery)) {
+      document.getElementById('inStartPct').value = parsed.battery;
+      found.push(`Battery ${parsed.battery}%`);
+    }
+
+    updateLiveCalc();
+    if (found.length) {
+      statusEl.textContent = `Detected: ${found.join(' • ')} — review below & tap Add Reading`;
+      toast(`OCR filled: ${found.join(', ')}`);
+    } else {
+      statusEl.textContent = 'Could not auto-detect Odo/Battery. Try Rotate 90° or edit manually below.';
+    }
+  } catch (err) {
+    statusEl.textContent = 'OCR failed. Try rotating the image or entering values manually.';
+  }
+}
+
+function savePhotoToDevice() {
+  if (!ocrImage) return toast('No photo to save');
+  const canvas = document.getElementById('ocrCanvas');
+  const link = document.createElement('a');
+  link.download = ocrLastFilename || `voltlog-dash-${todayIso()}.jpg`;
+  link.href = canvas.toDataURL('image/jpeg', 0.92);
+  link.click();
+  toast('Photo saved to Downloads / Gallery!');
+}
+
+document.getElementById('btnOpenCam').addEventListener('click', () => {
+  document.getElementById('inCamFile').value = '';
+  document.getElementById('inCamFile').click();
+});
+document.getElementById('btnOpenGal').addEventListener('click', () => {
+  document.getElementById('inGalFile').value = '';
+  document.getElementById('inGalFile').click();
+});
+document.getElementById('inCamFile').addEventListener('change', e => handlePhotoFile(e.target.files[0], true));
+document.getElementById('inGalFile').addEventListener('change', e => handlePhotoFile(e.target.files[0], false));
+document.getElementById('btnRotateImg').addEventListener('click', () => {
+  if (!ocrImage) return;
+  ocrRotation = (ocrRotation + 90) % 360;
+  drawOcrCanvas();
+  runLocalOcr();
+});
+document.getElementById('btnRunOcr').addEventListener('click', runLocalOcr);
+document.getElementById('btnSavePhoto').addEventListener('click', savePhotoToDevice);
 
 // Init
 document.getElementById('inDate').value = todayIso();
