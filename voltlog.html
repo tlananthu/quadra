@@ -1,0 +1,1627 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>VoltLog — Multi-Vehicle EV Charge, Mileage &amp; Expense Tracker</title>
+<style>
+  :root {
+    --bg: #0b0f19;
+    --bg-card: #131a2a;
+    --bg-card-2: #192236;
+    --border: rgba(255,255,255,0.08);
+    --text: #f1f5f9;
+    --muted: #94a3b8;
+    --accent: #00e5a0;
+    --accent-dim: rgba(0,229,160,0.14);
+    --accent-2: #38bdf8;
+    --warn: #fbbf24;
+    --danger: #f87171;
+    --purple: #a78bfa;
+    --radius: 18px;
+    --shadow: 0 10px 30px rgba(0,0,0,0.35);
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; padding: 0;
+    background: radial-gradient(circle at 20% 0%, #16243d 0%, var(--bg) 52%);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+    min-height: 100vh;
+  }
+  .app { max-width: 520px; margin: 0 auto; padding: 16px 14px 96px; }
+  .topbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+  .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .brand-text { min-width: 0; }
+  .logo {
+    width: 40px; height: 40px; border-radius: 12px; flex-shrink: 0;
+    background: linear-gradient(135deg, var(--accent), var(--accent-2));
+    display: grid; place-items: center; color: #062119;
+    font-weight: 900; font-size: 20px; box-shadow: 0 4px 18px rgba(0,229,160,0.35);
+  }
+  .brand h1 { margin: 0; font-size: 18px; letter-spacing: 0.2px; }
+  .brand p { margin: 0; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sync-pill {
+    font-size: 11px; padding: 6px 10px; border-radius: 999px; flex-shrink: 0;
+    background: var(--bg-card); border: 1px solid var(--border);
+    color: var(--muted); display: flex; align-items: center; gap: 6px; cursor: pointer;
+  }
+  .sync-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
+  .sync-dot.ok { background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+  .sync-dot.err { background: var(--danger); }
+
+  .vehicle-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; }
+  .vehicle-bar select {
+    flex: 1; background: var(--bg-card); border: 1px solid rgba(0,229,160,0.25);
+    color: var(--text); padding: 9px 12px; border-radius: 12px; font-size: 13.5px; font-weight: 600;
+  }
+
+  .page { display: none; animation: fadeIn 0.2s ease; }
+  .page.active { display: block; }
+  @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+
+  .card {
+    background: linear-gradient(180deg, var(--bg-card-2) 0%, var(--bg-card) 100%);
+    border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 16px; margin-bottom: 14px; box-shadow: var(--shadow);
+  }
+  .card-title {
+    font-size: 12px; text-transform: uppercase; letter-spacing: 0.8px;
+    color: var(--muted); margin: 0 0 12px; display: flex; justify-content: space-between; align-items: center;
+  }
+  .card-title-pad { padding: 0 4px; }
+  .mt-6 { margin-top: 6px; }
+  .mt-12 { margin-top: 12px; }
+  .mt-16 { margin-top: 16px; }
+  .mb-10 { margin-bottom: 10px; }
+  .mt-0 { margin-top: 0; }
+  .text-accent { color: var(--accent); }
+  .text-warn { color: var(--warn); }
+  .text-purple { color: var(--purple); }
+  .w-full { width: 100%; }
+  .flex-gap { display: flex; gap: 6px; }
+
+  .hero {
+    display: flex; align-items: center; justify-content: space-between; gap: 14px;
+    background: linear-gradient(135deg, rgba(0,229,160,0.16), rgba(56,189,248,0.08) 60%, var(--bg-card));
+    border-color: rgba(0,229,160,0.28);
+  }
+  .hero-main .label { font-size: 12px; color: var(--accent); font-weight: 600; }
+  .hero-main .big { font-size: 38px; font-weight: 800; line-height: 1.05; margin: 4px 0; letter-spacing: -1px; }
+  .hero-main .big span { font-size: 15px; font-weight: 500; color: var(--muted); }
+  .hero-main .sub { font-size: 12px; color: var(--muted); }
+  .ring-wrap { position: relative; width: 96px; height: 96px; flex-shrink: 0; }
+  .ring-wrap svg { transform: rotate(-90deg); width: 96px; height: 96px; }
+  .ring-text { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+  .ring-text strong { font-size: 18px; line-height: 1; }
+  .ring-text span { font-size: 9px; color: var(--muted); margin-top: 2px; text-transform: uppercase; }
+
+  .kpi-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 14px; }
+  .kpi { background: var(--bg-card); border: 1px solid var(--border); border-radius: 15px; padding: 13px; }
+  .kpi.kpi-highlight {
+    grid-column: 1 / -1;
+    background: linear-gradient(135deg, rgba(167,139,250,0.14), rgba(56,189,248,0.08) 60%, var(--bg-card));
+    border-color: rgba(167,139,250,0.32);
+    display: flex; justify-content: space-between; align-items: center; gap: 12px;
+  }
+  .kpi .k-label { font-size: 11px; color: var(--muted); margin-bottom: 4px; }
+  .kpi .k-val { font-size: 20px; font-weight: 700; color: var(--text); }
+  .kpi.kpi-highlight .k-val { font-size: 26px; }
+  .kpi .k-sub { font-size: 11px; color: var(--accent); margin-top: 2px; }
+  .kpi-right { text-align: right; }
+
+  .chart-svg { width: 100%; height: 150px; display: block; }
+  .empty-state { text-align: center; color: var(--muted); padding: 24px 12px; font-size: 13px; }
+
+  .field { margin-bottom: 12px; }
+  .field label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 5px; font-weight: 500; }
+  .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  input, select, textarea {
+    width: 100%; background: #0c1220; border: 1px solid var(--border);
+    color: var(--text); padding: 11px 12px; border-radius: 12px;
+    font-size: 15px; outline: none; transition: border-color 0.15s;
+  }
+  input:focus, select:focus, textarea:focus { border-color: var(--accent); }
+  textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; min-height: 120px; resize: vertical; }
+
+  .btn {
+    width: 100%; border: none; border-radius: 12px; padding: 12px 14px;
+    font-size: 14px; font-weight: 700; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    transition: transform 0.1s, opacity 0.15s;
+  }
+  .btn:active { transform: scale(0.98); }
+  .btn-primary { background: linear-gradient(135deg, var(--accent), #00b894); color: #05221a; box-shadow: 0 6px 18px rgba(0,229,160,0.28); }
+  .btn-secondary { background: rgba(56,189,248,0.14); color: var(--accent-2); border: 1px solid rgba(56,189,248,0.25); }
+  .btn-ghost { background: transparent; color: var(--muted); border: 1px solid var(--border); }
+  .btn-danger { background: rgba(248,113,113,0.14); color: var(--danger); border: 1px solid rgba(248,113,113,0.25); }
+  .btn-sm { padding: 7px 10px; font-size: 12px; width: auto; border-radius: 9px; }
+
+  .prev-banner { margin: 0 0 12px; padding: 10px; background: #0c1220; border-radius: 10px; }
+  .preview-box {
+    background: #0a101d; border: 1px dashed rgba(0,229,160,0.35);
+    border-radius: 12px; padding: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12.5px; line-height: 1.5; white-space: pre-wrap; color: #d1fae5; margin-bottom: 12px;
+  }
+
+  .log-item { background: var(--bg-card); border: 1px solid var(--border); border-radius: 15px; padding: 13px; margin-bottom: 10px; }
+  .log-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+  .log-date { font-size: 11px; color: var(--muted); }
+  .log-odo { font-size: 15px; font-weight: 700; margin-top: 2px; }
+  .badge { font-size: 11px; font-weight: 700; padding: 4px 8px; border-radius: 999px; background: var(--accent-dim); color: var(--accent); white-space: nowrap; }
+  .badge.pending { background: rgba(251,191,36,0.16); color: var(--warn); }
+  .badge.expense { background: rgba(167,139,250,0.16); color: var(--purple); }
+  .log-stats { display: flex; flex-wrap: wrap; gap: 8px 14px; margin: 9px 0 10px; font-size: 12px; color: var(--muted); }
+  .log-stats b { color: var(--text); }
+  .log-actions { display: flex; flex-wrap: wrap; gap: 7px; }
+
+  .list-row {
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    padding: 10px 12px; border-radius: 12px; background: #0c1220;
+    border: 1px solid var(--border); margin-bottom: 8px; font-size: 13px;
+  }
+  .list-row.active-v { border-color: rgba(0,229,160,0.45); background: rgba(0,229,160,0.06); }
+  .list-row .meta { font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+  .nav {
+    position: fixed; bottom: 0; left: 0; right: 0;
+    background: rgba(11,15,25,0.92);
+    -webkit-backdrop-filter: blur(14px);
+    backdrop-filter: blur(14px);
+    border-top: 1px solid var(--border);
+    display: flex; justify-content: center; z-index: 40;
+  }
+  .nav-inner { width: 100%; max-width: 520px; display: grid; grid-template-columns: repeat(5, 1fr); padding: 6px 4px calc(6px + env(safe-area-inset-bottom)); }
+  .nav-btn {
+    background: none; border: none; color: var(--muted); padding: 8px 2px;
+    display: flex; flex-direction: column; align-items: center; gap: 3px;
+    font-size: 10px; font-weight: 600; cursor: pointer; border-radius: 12px;
+  }
+  .nav-btn .ico { font-size: 17px; line-height: 1; }
+  .nav-btn.active { color: var(--accent); background: rgba(0,229,160,0.08); }
+
+  .modal-bg {
+    position: fixed; inset: 0; background: rgba(0,0,0,0.68);
+    display: none; align-items: flex-end; justify-content: center; z-index: 60; padding: 12px;
+  }
+  .modal-bg.open { display: flex; }
+  .modal { width: 100%; max-width: 480px; background: var(--bg-card-2); border: 1px solid var(--border); border-radius: 20px; padding: 18px; box-shadow: var(--shadow); }
+  .modal h3 { margin: 0 0 12px; font-size: 16px; }
+
+  .toast {
+    position: fixed; top: 16px; left: 50%; transform: translateX(-50%) translateY(-20px);
+    background: #112a24; border: 1px solid rgba(0,229,160,0.45); color: #d1fae5;
+    padding: 9px 16px; border-radius: 999px; font-size: 13px; font-weight: 600;
+    opacity: 0; pointer-events: none; transition: all 0.2s ease; z-index: 90;
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  .hint { font-size: 11.5px; color: var(--muted); line-height: 1.45; margin-top: 6px; }
+  code.inline { background: #0c1220; padding: 1px 5px; border-radius: 5px; color: var(--accent-2); font-size: 11.5px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="topbar">
+    <div class="brand">
+      <div class="logo">⚡</div>
+      <div class="brand-text">
+        <h1>VoltLog</h1>
+        <p id="headerSubtitle">EV Charge &amp; Mileage Tracker</p>
+      </div>
+    </div>
+    <button class="sync-pill" type="button" id="btnSyncPill" title="Sync with Google Sheets">
+      <span class="sync-dot" id="syncDot"></span>
+      <span id="syncText">Local Only</span>
+    </button>
+  </div>
+
+  <div class="vehicle-bar">
+    <select id="vehicleSwitcher" aria-label="Select vehicle"></select>
+    <button class="btn btn-secondary btn-sm" type="button" id="btnManageVehicles" title="Manage Vehicles">+ Vehicle</button>
+  </div>
+
+  <!-- HOME PAGE -->
+  <section class="page active" id="page-home">
+    <div class="card hero">
+      <div class="hero-main">
+        <div class="label">Latest Full-Charge Mileage</div>
+        <div class="big" id="heroMileage">-- <span>km</span></div>
+        <div class="sub" id="heroSub">Log a charge to see live efficiency</div>
+      </div>
+      <div class="ring-wrap">
+        <svg viewBox="0 0 100 100" aria-hidden="true">
+          <circle cx="50" cy="50" r="42" stroke="rgba(255,255,255,0.08)" stroke-width="9" fill="none" />
+          <circle id="heroRing" cx="50" cy="50" r="42" stroke="url(#gradRing)" stroke-width="9" fill="none"
+            stroke-linecap="round" stroke-dasharray="263.89" stroke-dashoffset="263.89" />
+          <defs>
+            <linearGradient id="gradRing" x1="0%" y1="0%" x2="100%" y2="0%">
+              <stop offset="0%" stop-color="#00e5a0" />
+              <stop offset="100%" stop-color="#38bdf8" />
+            </linearGradient>
+          </defs>
+        </svg>
+        <div class="ring-text">
+          <strong id="heroSoc">--%</strong>
+          <span>Last SOC</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="kpi-grid">
+      <div class="kpi kpi-highlight">
+        <div>
+          <div class="k-label">Total Running Cost (Energy + Expenses)</div>
+          <div class="k-val" id="kpiTotalRunning">₹0</div>
+          <div class="k-sub" id="kpiRunningSplit">Energy ₹0 • Other ₹0</div>
+        </div>
+        <div class="kpi-right">
+          <div class="k-label">Overall / km</div>
+          <div class="k-val text-purple" id="kpiOverallCostKm">--</div>
+          <div class="k-sub" id="kpiEnergyCostKmSub">Energy: --/km</div>
+        </div>
+      </div>
+
+      <div class="kpi">
+        <div class="k-label">Avg Full-Charge Range</div>
+        <div class="k-val" id="kpiAvgRange">-- km</div>
+        <div class="k-sub" id="kpiBestRange">Best: -- km</div>
+      </div>
+      <div class="kpi">
+        <div class="k-label">Total Tracked Distance</div>
+        <div class="k-val" id="kpiTotalDist">0 km</div>
+        <div class="k-sub" id="kpiLastOdo">Odo: --</div>
+      </div>
+      <div class="kpi">
+        <div class="k-label">Total Energy Cost</div>
+        <div class="k-val" id="kpiTotalCost">₹0</div>
+        <div class="k-sub" id="kpiActiveTariff">Rate: --/kWh</div>
+      </div>
+      <div class="kpi">
+        <div class="k-label">Other Expenses</div>
+        <div class="k-val" id="kpiOtherExpenses">₹0</div>
+        <div class="k-sub" id="kpiExpenseCount">0 entries</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">
+        <span>Mileage Trend (km per 100%)</span>
+        <span id="chartCount" class="text-accent"></span>
+      </div>
+      <div id="mileageChart"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">
+        <span>Latest Shareable Note</span>
+        <button class="btn btn-secondary btn-sm" type="button" id="btnCopyLatest">Copy</button>
+      </div>
+      <div class="preview-box" id="homeCopyPreview">No completed reading yet. Add a charge log to generate your note.</div>
+      <button class="btn btn-primary" type="button" id="btnGoLog">+ Record New Charge</button>
+    </div>
+  </section>
+
+  <!-- ADD LOG PAGE -->
+  <section class="page" id="page-log">
+    <div class="card">
+      <div class="card-title"><span>Start Charge Reading</span></div>
+      <div class="hint prev-banner" id="prevRefBanner">Loading previous reading...</div>
+
+      <div class="row-2">
+        <div class="field">
+          <label for="inDate">Date</label>
+          <input type="date" id="inDate" />
+        </div>
+        <div class="field">
+          <label for="inOdo">Odometer (km)</label>
+          <input type="number" step="0.1" id="inOdo" placeholder="e.g. 2822.5" />
+        </div>
+      </div>
+      <div class="row-2">
+        <div class="field">
+          <label for="inStartPct">Battery % Before Charge</label>
+          <input type="number" min="0" max="100" id="inStartPct" placeholder="e.g. 36" />
+        </div>
+        <div class="field">
+          <label for="inEndPct">Charged Up To %</label>
+          <input type="number" min="0" max="100" id="inEndPct" value="100" placeholder="100" />
+        </div>
+      </div>
+      <div class="field">
+        <label for="inNote">Notes (optional)</label>
+        <input type="text" id="inNote" placeholder="e.g. Home AC, SmartEco mode" />
+      </div>
+
+      <div class="card-title mt-6"><span>Live Calculation &amp; Copy Preview</span></div>
+      <div class="preview-box" id="livePreview">Enter Odo and Battery % to preview distance &amp; #mileage.</div>
+
+      <div class="row-2">
+        <button class="btn btn-primary" type="button" id="btnSaveReading">Add Reading</button>
+        <button class="btn btn-secondary" type="button" id="btnCopyPreview">Copy Text</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- EXPENSES PAGE -->
+  <section class="page" id="page-expenses">
+    <div class="card">
+      <div class="card-title">
+        <span>Add Other Expense</span>
+        <span id="expTotalBadge" class="text-purple">₹0</span>
+      </div>
+      <div class="row-2">
+        <div class="field">
+          <label for="exDate">Date</label>
+          <input type="date" id="exDate" />
+        </div>
+        <div class="field">
+          <label for="exCategory">Category</label>
+          <select id="exCategory">
+            <option value="Service">Service / Maintenance</option>
+            <option value="Insurance">Insurance</option>
+            <option value="Accessories">Accessories</option>
+            <option value="Tyres &amp; Brakes">Tyres &amp; Brakes</option>
+            <option value="Public Charging">Public Charging</option>
+            <option value="Subscription">App / Plan Subscription</option>
+            <option value="Washing &amp; Care">Washing &amp; Care</option>
+            <option value="Other">Other</option>
+          </select>
+        </div>
+      </div>
+      <div class="row-2">
+        <div class="field">
+          <label for="exAmount">Amount (₹)</label>
+          <input type="number" step="0.01" id="exAmount" placeholder="e.g. 1250" />
+        </div>
+        <div class="field">
+          <label for="exOdo">Odometer (optional)</label>
+          <input type="number" step="0.1" id="exOdo" placeholder="e.g. 2850" />
+        </div>
+      </div>
+      <div class="field">
+        <label for="exNote">Notes (optional)</label>
+        <input type="text" id="exNote" placeholder="e.g. Periodic service, Acko renewal" />
+      </div>
+      <button class="btn btn-primary" type="button" id="btnAddExpense">+ Add Expense</button>
+    </div>
+
+    <div class="card-title card-title-pad">
+      <span>Recorded Expenses</span>
+      <span id="expCount">0 entries</span>
+    </div>
+    <div id="expenseList"></div>
+  </section>
+
+  <!-- HISTORY PAGE -->
+  <section class="page" id="page-history">
+    <div class="card-title card-title-pad">
+      <span>Charge History</span>
+      <span id="histCount">0 entries</span>
+    </div>
+    <div id="historyList"></div>
+  </section>
+
+  <!-- SETTINGS PAGE -->
+  <section class="page" id="page-settings">
+    <div class="card">
+      <div class="card-title"><span>Vehicles Configuration</span></div>
+      <div class="row-2">
+        <div class="field">
+          <label for="vName">Vehicle Name</label>
+          <input type="text" id="vName" placeholder="e.g. Ather Rizta Z" />
+        </div>
+        <div class="field">
+          <label for="vReg">Registration No.</label>
+          <input type="text" id="vReg" placeholder="e.g. KA03LB7439" />
+        </div>
+      </div>
+      <div class="field">
+        <label for="vKwh">Default 0–100% Units (kWh)</label>
+        <input type="number" step="0.01" id="vKwh" placeholder="e.g. 2.90" />
+      </div>
+      <button class="btn btn-secondary" type="button" id="btnAddVehicle">+ Add Vehicle</button>
+      <div id="vehicleList" class="mt-12"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">
+        <span>Tariff &amp; Full-Charge Units</span>
+        <span id="tariffVehicleBadge" class="text-accent"></span>
+      </div>
+      <p class="hint mt-0">
+        Effective-dated rates for the currently selected vehicle. Each charge uses the latest rule on or before its date.
+      </p>
+      <div class="row-2">
+        <div class="field">
+          <label for="tDate">Effective Date</label>
+          <input type="date" id="tDate" />
+        </div>
+        <div class="field">
+          <label for="tRate">Rate per Unit (₹/kWh)</label>
+          <input type="number" step="0.01" id="tRate" placeholder="e.g. 8.00" />
+        </div>
+      </div>
+      <div class="field">
+        <label for="tUnits">Typical Units for 0–100% Charge (kWh)</label>
+        <input type="number" step="0.01" id="tUnits" placeholder="e.g. 2.90" />
+      </div>
+      <button class="btn btn-secondary" type="button" id="btnAddTariff">+ Add Tariff Rule</button>
+      <div id="tariffList" class="mt-12"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-title"><span>Google Sheets Integration (Apps Script)</span></div>
+      <div class="field">
+        <label for="gsUrl">Apps Script Web App URL</label>
+        <input type="url" id="gsUrl" placeholder="https://script.google.com/macros/s/.../exec" />
+      </div>
+      <div class="row-2 mb-10">
+        <button class="btn btn-primary" type="button" id="btnSaveUrl">Save URL</button>
+        <button class="btn btn-secondary" type="button" id="btnSyncNow">Sync Now</button>
+      </div>
+      <div class="row-2">
+        <button class="btn btn-ghost btn-sm w-full" type="button" id="btnPullSheets">Pull from Sheets</button>
+        <button class="btn btn-ghost btn-sm w-full" type="button" id="btnPushSheets">Push All to Sheets</button>
+      </div>
+
+      <div class="card-title mt-16">
+        <span>Apps Script Code (4-Tab Sync)</span>
+        <button class="btn btn-secondary btn-sm" type="button" id="btnCopyScript">Copy Code</button>
+      </div>
+      <textarea id="appsScriptCode" aria-label="Google Apps Script code" readonly></textarea>
+      <p class="hint">
+        1. Open your Google Sheet → <code class="inline">Extensions → Apps Script</code>.<br />
+        2. Paste the code above and Save.<br />
+        3. Click <code class="inline">Deploy → New deployment → Web app</code> (or Manage deployments → New version).<br />
+        4. Set <b>Execute as: Me</b> and <b>Who has access: Anyone</b>.<br />
+        5. Copy the Web App URL and paste it above.
+      </p>
+    </div>
+
+    <div class="card">
+      <div class="card-title"><span>Backup &amp; Data Management</span></div>
+      <div class="row-2">
+        <button class="btn btn-ghost" type="button" id="btnExportJson">Export JSON</button>
+        <button class="btn btn-danger" type="button" id="btnResetAll">Reset All Data</button>
+      </div>
+    </div>
+  </section>
+</div>
+
+<!-- Update Reading Modal -->
+<div class="modal-bg" id="editModal">
+  <div class="modal">
+    <h3>Update Reading</h3>
+    <input type="hidden" id="editId" />
+    <div class="row-2">
+      <div class="field">
+        <label for="editOdo">Odometer (km)</label>
+        <input type="number" step="0.1" id="editOdo" />
+      </div>
+      <div class="field">
+        <label for="editStartPct">Before Charge (%)</label>
+        <input type="number" min="0" max="100" id="editStartPct" />
+      </div>
+    </div>
+    <div class="field">
+      <label for="editEndPct">Charged Up To (%)</label>
+      <input type="number" min="0" max="100" id="editEndPct" placeholder="e.g. 100" />
+    </div>
+    <div class="field">
+      <label for="editNote">Notes</label>
+      <input type="text" id="editNote" />
+    </div>
+    <div class="row-2">
+      <button class="btn btn-primary" type="button" id="btnSaveEdit">Update</button>
+      <button class="btn btn-ghost" type="button" id="btnCloseEdit">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<!-- Edit Vehicle Modal -->
+<div class="modal-bg" id="editVehicleModal">
+  <div class="modal">
+    <h3>Edit Vehicle</h3>
+    <input type="hidden" id="evId" />
+    <div class="field">
+      <label for="evName">Vehicle Name</label>
+      <input type="text" id="evName" />
+    </div>
+    <div class="row-2">
+      <div class="field">
+        <label for="evReg">Registration No.</label>
+        <input type="text" id="evReg" />
+      </div>
+      <div class="field">
+        <label for="evKwh">Default 0–100% Units (kWh)</label>
+        <input type="number" step="0.01" id="evKwh" />
+      </div>
+    </div>
+    <div class="row-2">
+      <button class="btn btn-primary" type="button" id="btnSaveVehicleEdit">Save</button>
+      <button class="btn btn-ghost" type="button" id="btnCloseVehicleEdit">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<!-- Edit Expense Modal -->
+<div class="modal-bg" id="editExpenseModal">
+  <div class="modal">
+    <h3>Edit Expense</h3>
+    <input type="hidden" id="eeId" />
+    <div class="row-2">
+      <div class="field">
+        <label for="eeDate">Date</label>
+        <input type="date" id="eeDate" />
+      </div>
+      <div class="field">
+        <label for="eeCategory">Category</label>
+        <select id="eeCategory">
+          <option value="Service">Service / Maintenance</option>
+          <option value="Insurance">Insurance</option>
+          <option value="Accessories">Accessories</option>
+          <option value="Tyres &amp; Brakes">Tyres &amp; Brakes</option>
+          <option value="Public Charging">Public Charging</option>
+          <option value="Subscription">App / Plan Subscription</option>
+          <option value="Washing &amp; Care">Washing &amp; Care</option>
+          <option value="Other">Other</option>
+        </select>
+      </div>
+    </div>
+    <div class="row-2">
+      <div class="field">
+        <label for="eeAmount">Amount (₹)</label>
+        <input type="number" step="0.01" id="eeAmount" />
+      </div>
+      <div class="field">
+        <label for="eeOdo">Odometer (optional)</label>
+        <input type="number" step="0.1" id="eeOdo" />
+      </div>
+    </div>
+    <div class="field">
+      <label for="eeNote">Notes</label>
+      <input type="text" id="eeNote" />
+    </div>
+    <div class="row-2">
+      <button class="btn btn-primary" type="button" id="btnSaveExpenseEdit">Save</button>
+      <button class="btn btn-ghost" type="button" id="btnCloseExpenseEdit">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<!-- Bottom Navigation -->
+<nav class="nav">
+  <div class="nav-inner">
+    <button class="nav-btn active" type="button" data-tab="home"><span class="ico">📊</span><span>Home</span></button>
+    <button class="nav-btn" type="button" data-tab="log"><span class="ico">⚡</span><span>Add</span></button>
+    <button class="nav-btn" type="button" data-tab="expenses"><span class="ico">🧾</span><span>Expenses</span></button>
+    <button class="nav-btn" type="button" data-tab="history"><span class="ico">🗂️</span><span>History</span></button>
+    <button class="nav-btn" type="button" data-tab="settings"><span class="ico">⚙️</span><span>Settings</span></button>
+  </div>
+</nav>
+
+<div class="toast" id="toast"></div>
+
+<script type="text/plain" id="appsScriptTemplate">
+function doGet(e) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var tz = ss.getSpreadsheetTimeZone();
+
+  var vSheet = getOrCreateSheet(ss, 'Vehicles', ['id', 'name', 'regNo', 'batteryKwh', 'createdAt']);
+  var rSheet = getOrCreateSheet(ss, 'Readings', ['id', 'vehicleId', 'date', 'odo', 'startPct', 'endPct', 'note', 'updatedAt']);
+  var tSheet = getOrCreateSheet(ss, 'Tariffs', ['id', 'vehicleId', 'effectiveDate', 'ratePerUnit', 'fullChargeUnits']);
+  var eSheet = getOrCreateSheet(ss, 'Expenses', ['id', 'vehicleId', 'date', 'category', 'amount', 'odo', 'note', 'updatedAt']);
+
+  return ContentService.createTextOutput(JSON.stringify({
+    ok: true,
+    vehicles: sheetToObjects(vSheet, tz, ['createdAt']),
+    readings: sheetToObjects(rSheet, tz, ['date']),
+    tariffs: sheetToObjects(tSheet, tz, ['effectiveDate']),
+    expenses: sheetToObjects(eSheet, tz, ['date'])
+  })).setMimeType(ContentService.MimeType.JSON);
+}
+
+function doPost(e) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+
+  try {
+    var data = JSON.parse(e.postData.contents || '{}');
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+
+    var vSheet = getOrCreateSheet(ss, 'Vehicles', ['id', 'name', 'regNo', 'batteryKwh', 'createdAt']);
+    var rSheet = getOrCreateSheet(ss, 'Readings', ['id', 'vehicleId', 'date', 'odo', 'startPct', 'endPct', 'note', 'updatedAt']);
+    var tSheet = getOrCreateSheet(ss, 'Tariffs', ['id', 'vehicleId', 'effectiveDate', 'ratePerUnit', 'fullChargeUnits']);
+    var eSheet = getOrCreateSheet(ss, 'Expenses', ['id', 'vehicleId', 'date', 'category', 'amount', 'odo', 'note', 'updatedAt']);
+
+    if (data.action === 'syncAll') {
+      replaceSheet(vSheet, ['id', 'name', 'regNo', 'batteryKwh', 'createdAt'], data.vehicles || []);
+      replaceSheet(rSheet, ['id', 'vehicleId', 'date', 'odo', 'startPct', 'endPct', 'note', 'updatedAt'], data.readings || []);
+      replaceSheet(tSheet, ['id', 'vehicleId', 'effectiveDate', 'ratePerUnit', 'fullChargeUnits'], data.tariffs || []);
+      replaceSheet(eSheet, ['id', 'vehicleId', 'date', 'category', 'amount', 'odo', 'note', 'updatedAt'], data.expenses || []);
+    }
+
+    return ContentService.createTextOutput(JSON.stringify({
+      ok: true,
+      vehicles: (data.vehicles || []).length,
+      readings: (data.readings || []).length,
+      tariffs: (data.tariffs || []).length,
+      expenses: (data.expenses || []).length
+    })).setMimeType(ContentService.MimeType.JSON);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function getOrCreateSheet(ss, name, headers) {
+  var sheet = ss.getSheetByName(name);
+  if (!sheet) {
+    sheet = ss.insertSheet(name);
+    sheet.appendRow(headers);
+    sheet.getRange(1, 1, 1, headers.length).setFontWeight('bold');
+    sheet.setFrozenRows(1);
+  }
+  return sheet;
+}
+
+function sheetToObjects(sheet, tz, dateFields) {
+  var rows = sheet.getDataRange().getValues();
+  if (rows.length < 2) return [];
+  var headers = rows[0];
+
+  return rows.slice(1).map(function (row) {
+    var obj = {};
+    headers.forEach(function (h, i) {
+      var val = row[i];
+      if (val instanceof Date) {
+        obj[h] = dateFields.indexOf(h) !== -1
+          ? Utilities.formatDate(val, tz, 'yyyy-MM-dd')
+          : val.toISOString();
+      } else {
+        obj[h] = val;
+      }
+    });
+    return obj;
+  });
+}
+
+function replaceSheet(sheet, headers, list) {
+  sheet.clearContents();
+  var rows = [headers];
+  list.forEach(function (item) {
+    rows.push(headers.map(function (h) {
+      return item[h] !== undefined && item[h] !== null ? item[h] : '';
+    }));
+  });
+  sheet.getRange(1, 1, rows.length, headers.length).setValues(rows);
+}
+</script>
+
+<script>
+const STORAGE_KEY = 'voltlog_ev_data_v2';
+let toastTimer = null;
+
+function todayIso() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function normalizeDate(val) {
+  if (!val) return todayIso();
+  const s = String(val);
+  return s.length >= 10 ? s.slice(0, 10) : s;
+}
+
+function hasValue(v) {
+  return v !== '' && v !== null && v !== undefined && !Number.isNaN(Number(v));
+}
+
+function escapeHtml(s) {
+  const amp = String.fromCharCode(38);
+  return String(s)
+    .replace(/&/g, amp + 'amp;')
+    .replace(/</g, amp + 'lt;')
+    .replace(/>/g, amp + 'gt;')
+    .replace(/"/g, amp + 'quot;')
+    .replace(/'/g, amp + '#39;');
+}
+
+function toast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(function () { t.classList.remove('show'); }, 2200);
+}
+
+function defaultState() {
+  const defaultVehicleId = 'v_default_1';
+  return {
+    gsUrl: '',
+    activeVehicleId: defaultVehicleId,
+    vehicles: [
+      { id: defaultVehicleId, name: 'Ather Rizta Z', regNo: 'KA03LB7439', batteryKwh: 2.9, createdAt: '2026-01-01' }
+    ],
+    tariffs: [
+      { id: 't_default', vehicleId: defaultVehicleId, effectiveDate: '2026-01-01', ratePerUnit: 8.0, fullChargeUnits: 2.9 }
+    ],
+    readings: [
+      { id: 'r_seed_1', vehicleId: defaultVehicleId, date: '2026-12-18', odo: 2797.3, startPct: 28, endPct: 72, note: 'Baseline', updatedAt: new Date().toISOString() },
+      { id: 'r_seed_2', vehicleId: defaultVehicleId, date: '2026-12-20', odo: 2822.5, startPct: 36, endPct: 100, note: 'City commute', updatedAt: new Date().toISOString() }
+    ],
+    expenses: []
+  };
+}
+
+function loadState() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem('voltlog_ev_data_v1');
+    if (!raw) return defaultState();
+    const parsed = JSON.parse(raw);
+    const def = defaultState();
+    const vehicles = Array.isArray(parsed.vehicles) && parsed.vehicles.length ? parsed.vehicles : def.vehicles;
+    const activeVehicleId = parsed.activeVehicleId && vehicles.some(v => v.id === parsed.activeVehicleId)
+      ? parsed.activeVehicleId : vehicles[0].id;
+
+    const readings = (Array.isArray(parsed.readings) ? parsed.readings : []).map(r => Object.assign({}, r, {
+      vehicleId: r.vehicleId || vehicles[0].id,
+      date: normalizeDate(r.date),
+      odo: Number(r.odo),
+      startPct: Number(r.startPct),
+      endPct: hasValue(r.endPct) ? Number(r.endPct) : ''
+    }));
+
+    const tariffs = (Array.isArray(parsed.tariffs) && parsed.tariffs.length ? parsed.tariffs : def.tariffs).map(t => Object.assign({}, t, {
+      vehicleId: t.vehicleId || vehicles[0].id,
+      effectiveDate: normalizeDate(t.effectiveDate),
+      ratePerUnit: Number(t.ratePerUnit),
+      fullChargeUnits: Number(t.fullChargeUnits)
+    }));
+
+    const expenses = (Array.isArray(parsed.expenses) ? parsed.expenses : []).map(ex => Object.assign({}, ex, {
+      vehicleId: ex.vehicleId || vehicles[0].id,
+      date: normalizeDate(ex.date),
+      category: ex.category || 'Other',
+      amount: Number(ex.amount) || 0,
+      odo: hasValue(ex.odo) ? Number(ex.odo) : '',
+      note: ex.note || ''
+    }));
+
+    return { gsUrl: parsed.gsUrl || '', activeVehicleId, vehicles, tariffs, readings, expenses };
+  } catch (e) {
+    return defaultState();
+  }
+}
+
+let state = loadState();
+
+function saveState() {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+}
+
+function getActiveVehicle() {
+  return state.vehicles.find(v => v.id === state.activeVehicleId) || state.vehicles[0];
+}
+
+function getSortedReadings(vehicleId) {
+  const vid = vehicleId || state.activeVehicleId;
+  return state.readings
+    .filter(r => r.vehicleId === vid)
+    .sort((a, b) => Number(a.odo) - Number(b.odo));
+}
+
+function getVehicleExpenses(vehicleId) {
+  const vid = vehicleId || state.activeVehicleId;
+  return state.expenses
+    .filter(ex => ex.vehicleId === vid)
+    .sort((a, b) => normalizeDate(b.date).localeCompare(normalizeDate(a.date)));
+}
+
+function getTariffForDate(dateStr, vehicleId) {
+  const vid = vehicleId || state.activeVehicleId;
+  const v = state.vehicles.find(x => x.id === vid) || getActiveVehicle();
+  const targetDate = normalizeDate(dateStr);
+  const list = state.tariffs
+    .filter(t => t.vehicleId === vid)
+    .sort((a, b) => normalizeDate(a.effectiveDate).localeCompare(normalizeDate(b.effectiveDate)));
+
+  let active = list[0] || { ratePerUnit: 8.0, fullChargeUnits: Number(v && v.batteryKwh) || 2.9, effectiveDate: '' };
+  for (let i = 0; i < list.length; i++) {
+    if (normalizeDate(list[i].effectiveDate) <= targetDate) active = list[i];
+  }
+  return active;
+}
+
+function computeDerived(list, vehicleId) {
+  const vid = vehicleId || state.activeVehicleId;
+  return list.map((r, idx) => {
+    const prev = idx > 0 ? list[idx - 1] : null;
+    const prevOdo = prev ? Number(prev.odo) : null;
+    const prevEndPct = prev && hasValue(prev.endPct) ? Number(prev.endPct) : null;
+    const curOdo = Number(r.odo);
+    const curStart = Number(r.startPct);
+    const curEnd = hasValue(r.endPct) ? Number(r.endPct) : null;
+
+    const dist = prevOdo !== null ? +(curOdo - prevOdo).toFixed(1) : null;
+    const usedPct = prevEndPct !== null ? +(prevEndPct - curStart).toFixed(1) : null;
+    const fullMileage = dist !== null && dist >= 0 && usedPct !== null && usedPct > 0 ? (dist / usedPct) * 100 : null;
+    const chargedPct = curEnd !== null ? +(curEnd - curStart).toFixed(1) : null;
+
+    const tariff = getTariffForDate(r.date, vid);
+    const unitsCharged = chargedPct !== null && chargedPct > 0 ? (chargedPct / 100) * Number(tariff.fullChargeUnits) : 0;
+    const estCost = unitsCharged * Number(tariff.ratePerUnit);
+    const costPerKm = fullMileage && fullMileage > 0
+      ? (Number(tariff.fullChargeUnits) * Number(tariff.ratePerUnit)) / fullMileage
+      : null;
+
+    return Object.assign({}, r, {
+      prevOdo, prevEndPct, dist, usedPct, fullMileage, chargedPct, tariff, unitsCharged, estCost, costPerKm
+    });
+  });
+}
+
+function formatCopyText(d) {
+  const endTxt = hasValue(d.endPct) ? `${d.endPct}%` : '__%';
+  const lines = [`Charged from ${d.startPct}% to ${endTxt}`];
+  if (d.prevOdo !== null) {
+    lines.push(`odo ${d.prevOdo} to ${d.odo}`);
+    if (d.dist < 0) {
+      lines.push(`(Warning: Odometer is lower than previous reading ${d.prevOdo})`);
+    } else if (d.usedPct !== null && d.usedPct > 0) {
+      lines.push(`${d.dist} kms in ${d.usedPct}% charge`);
+      if (d.fullMileage !== null) {
+        lines.push(`#mileage ${Math.round(d.fullMileage)}`);
+      }
+    } else {
+      lines.push(`${d.dist} kms covered (update previous charged-up % to calculate #mileage)`);
+    }
+  } else {
+    lines.push(`odo ${d.odo} (baseline reading)`);
+  }
+  return lines.join('\n');
+}
+
+function goTab(tab) {
+  document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+  document.getElementById(`page-${tab}`).classList.add('active');
+  document.querySelectorAll('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  if (tab === 'log') {
+    if (document.getElementById('inEndPct').value === '') {
+      document.getElementById('inEndPct').value = '100';
+    }
+    refreshLogFormBanner();
+  }
+  renderAll();
+}
+
+function renderAll() {
+  const v = getActiveVehicle();
+  document.getElementById('headerSubtitle').textContent = v
+    ? `${v.name}${v.regNo ? ' • ' + v.regNo : ''}`
+    : 'EV Charge & Mileage Tracker';
+
+  const sel = document.getElementById('vehicleSwitcher');
+  sel.innerHTML = state.vehicles.map(x =>
+    `<option value="${escapeHtml(x.id)}"${x.id === state.activeVehicleId ? ' selected' : ''}>${escapeHtml(x.name)}${x.regNo ? ' (' + escapeHtml(x.regNo) + ')' : ''}</option>`
+  ).join('');
+
+  const sorted = getSortedReadings();
+  const derived = computeDerived(sorted);
+  const completed = derived.filter(d => d.fullMileage !== null && isFinite(d.fullMileage));
+  const latest = derived[derived.length - 1] || null;
+  const latestComp = completed[completed.length - 1] || null;
+  const vehicleExpenses = getVehicleExpenses();
+
+  const heroVal = latestComp ? Math.round(latestComp.fullMileage) : '--';
+  document.getElementById('heroMileage').innerHTML = `${heroVal} <span>km</span>`;
+  document.getElementById('heroSub').textContent = latestComp
+    ? `${latestComp.dist} km in ${latestComp.usedPct}% (${latestComp.date})`
+    : 'Log a charge to see live efficiency';
+
+  const soc = latest ? (hasValue(latest.endPct) ? Number(latest.endPct) : Number(latest.startPct)) : 0;
+  document.getElementById('heroSoc').textContent = latest ? `${soc}%` : '--%';
+  const circ = 263.89;
+  document.getElementById('heroRing').setAttribute('stroke-dashoffset', String(circ - (Math.max(0, Math.min(100, soc)) / 100) * circ));
+
+  if (completed.length) {
+    const avg = completed.reduce((s, d) => s + d.fullMileage, 0) / completed.length;
+    const best = Math.max.apply(null, completed.map(d => d.fullMileage));
+    document.getElementById('kpiAvgRange').textContent = `${avg.toFixed(1)} km`;
+    document.getElementById('kpiBestRange').textContent = `Best: ${Math.round(best)} km`;
+  } else {
+    document.getElementById('kpiAvgRange').textContent = '-- km';
+    document.getElementById('kpiBestRange').textContent = 'Best: -- km';
+  }
+
+  const totalDist = derived.reduce((s, d) => s + (d.dist && d.dist > 0 ? d.dist : 0), 0);
+  document.getElementById('kpiTotalDist').textContent = `${totalDist.toFixed(1)} km`;
+  document.getElementById('kpiLastOdo').textContent = latest ? `Odo: ${latest.odo}` : 'Odo: --';
+
+  const activeTariff = getTariffForDate(todayIso());
+  const totalEnergyCost = derived.reduce((s, d) => s + (d.estCost || 0), 0);
+  const totalOtherCost = vehicleExpenses.reduce((s, ex) => s + (Number(ex.amount) || 0), 0);
+  const totalRunningCost = totalEnergyCost + totalOtherCost;
+  const overallCostKm = totalDist > 0 ? totalRunningCost / totalDist : null;
+
+  document.getElementById('kpiTotalRunning').textContent = `₹${Math.round(totalRunningCost).toLocaleString('en-IN')}`;
+  document.getElementById('kpiRunningSplit').textContent = `Energy ₹${Math.round(totalEnergyCost).toLocaleString('en-IN')} • Other ₹${Math.round(totalOtherCost).toLocaleString('en-IN')}`;
+  document.getElementById('kpiOverallCostKm').textContent = overallCostKm !== null ? `₹${overallCostKm.toFixed(2)}` : '--';
+  document.getElementById('kpiEnergyCostKmSub').textContent = latestComp && latestComp.costPerKm
+    ? `Energy: ₹${latestComp.costPerKm.toFixed(2)}/km`
+    : 'Energy: --/km';
+
+  document.getElementById('kpiTotalCost').textContent = `₹${Math.round(totalEnergyCost).toLocaleString('en-IN')}`;
+  document.getElementById('kpiActiveTariff').textContent = `${derived.length} charges • ₹${activeTariff.ratePerUnit}/kWh`;
+
+  document.getElementById('kpiOtherExpenses').textContent = `₹${Math.round(totalOtherCost).toLocaleString('en-IN')}`;
+  document.getElementById('kpiExpenseCount').textContent = `${vehicleExpenses.length} entries`;
+
+  document.getElementById('homeCopyPreview').textContent = latest
+    ? formatCopyText(latest)
+    : 'No readings yet for this vehicle. Add a charge log to generate your note.';
+
+  renderChart(completed.slice(-10));
+  renderExpenses(vehicleExpenses, totalOtherCost);
+  renderHistory(derived);
+  renderVehicles();
+  renderTariffs();
+  updateSyncPill();
+}
+
+function renderChart(points) {
+  const el = document.getElementById('mileageChart');
+  document.getElementById('chartCount').textContent = points.length ? `${points.length} trips` : '';
+  if (points.length < 2) {
+    el.innerHTML = '<div class="empty-state">Add at least 2 completed trips to plot your mileage trend.</div>';
+    return;
+  }
+  const w = 440, h = 140, padX = 28, padY = 22;
+  const vals = points.map(p => p.fullMileage);
+  const min = Math.floor(Math.min.apply(null, vals) - 5);
+  const max = Math.ceil(Math.max.apply(null, vals) + 5);
+  const range = Math.max(1, max - min);
+
+  const coords = points.map((p, i) => ({
+    x: padX + (i / (points.length - 1)) * (w - padX * 2),
+    y: h - padY - ((p.fullMileage - min) / range) * (h - padY * 2),
+    v: Math.round(p.fullMileage),
+    d: normalizeDate(p.date).slice(5)
+  }));
+
+  const line = coords.map(c => `${c.x},${c.y}`).join(' ');
+  const area = `${coords[0].x},${h - padY} ${line} ${coords[coords.length - 1].x},${h - padY}`;
+  const dots = coords.map(c =>
+    `<circle cx="${c.x}" cy="${c.y}" r="4.5" fill="#0b0f19" stroke="#38bdf8" stroke-width="2.5" />` +
+    `<text x="${c.x}" y="${c.y - 9}" fill="#e2e8f0" font-size="10" font-weight="700" text-anchor="middle">${c.v}</text>` +
+    `<text x="${c.x}" y="${h - 4}" fill="#94a3b8" font-size="9" text-anchor="middle">${c.d}</text>`
+  ).join('');
+
+  el.innerHTML =
+    `<svg class="chart-svg" viewBox="0 0 ${w} ${h}">` +
+    '<defs><linearGradient id="areaGrad" x1="0" y1="0" x2="0" y2="1">' +
+    '<stop offset="0%" stop-color="#00e5a0" stop-opacity="0.32" />' +
+    '<stop offset="100%" stop-color="#00e5a0" stop-opacity="0.0" />' +
+    '</linearGradient></defs>' +
+    `<polygon points="${area}" fill="url(#areaGrad)" />` +
+    `<polyline points="${line}" fill="none" stroke="#00e5a0" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />` +
+    dots +
+    '</svg>';
+}
+
+function renderExpenses(list, total) {
+  document.getElementById('expTotalBadge').textContent = `Total: ₹${Math.round(total).toLocaleString('en-IN')}`;
+  document.getElementById('expCount').textContent = `${list.length} entries`;
+  const el = document.getElementById('expenseList');
+  if (!list.length) {
+    el.innerHTML = '<div class="card empty-state">No other expenses recorded yet for this vehicle.</div>';
+    return;
+  }
+  el.innerHTML = list.map(ex => {
+    const idAttr = escapeHtml(ex.id);
+    const odoTxt = hasValue(ex.odo) ? ` • Odo ${ex.odo}` : '';
+    return (
+      '<div class="log-item">' +
+        '<div class="log-top">' +
+          '<div>' +
+            `<div class="log-date">${escapeHtml(ex.date)}${odoTxt}</div>` +
+            `<div class="log-odo">₹${Number(ex.amount).toLocaleString('en-IN', { maximumFractionDigits: 2 })}</div>` +
+          '</div>' +
+          `<span class="badge expense">${escapeHtml(ex.category)}</span>` +
+        '</div>' +
+        (ex.note ? `<div class="log-stats"><span>${escapeHtml(ex.note)}</span></div>` : '<div class="log-stats"></div>') +
+        '<div class="log-actions">' +
+          `<button class="btn btn-secondary btn-sm" type="button" data-action="edit-expense" data-id="${idAttr}">Edit</button>` +
+          `<button class="btn btn-danger btn-sm" type="button" data-action="delete-expense" data-id="${idAttr}">Delete</button>` +
+        '</div>' +
+      '</div>'
+    );
+  }).join('');
+}
+
+function renderHistory(derived) {
+  const listEl = document.getElementById('historyList');
+  document.getElementById('histCount').textContent = `${derived.length} entries`;
+  if (!derived.length) {
+    listEl.innerHTML = '<div class="card empty-state">No readings logged yet for this vehicle.</div>';
+    return;
+  }
+  const rev = derived.slice().reverse();
+  listEl.innerHTML = rev.map(d => {
+    const isPending = !hasValue(d.endPct);
+    const badge = d.fullMileage !== null
+      ? `<span class="badge">#mileage ${Math.round(d.fullMileage)}</span>`
+      : isPending
+        ? '<span class="badge pending">Pending Charge-Up</span>'
+        : '<span class="badge">Baseline</span>';
+
+    const idAttr = escapeHtml(d.id);
+    return (
+      '<div class="log-item">' +
+        '<div class="log-top">' +
+          '<div>' +
+            `<div class="log-date">${escapeHtml(d.date)}${d.note ? ' • ' + escapeHtml(d.note) : ''}</div>` +
+            `<div class="log-odo">Odo ${d.odo} • ${d.startPct}% → ${isPending ? '—' : d.endPct + '%'}</div>` +
+          '</div>' +
+          badge +
+        '</div>' +
+        '<div class="log-stats">' +
+          `<span>Dist: <b>${d.dist !== null ? d.dist + ' km' : '—'}</b></span>` +
+          `<span>Used: <b>${d.usedPct !== null ? d.usedPct + '%' : '—'}</b></span>` +
+          `<span>Est. Cost: <b>₹${(d.estCost || 0).toFixed(2)}</b></span>` +
+        '</div>' +
+        '<div class="log-actions">' +
+          `<button class="btn btn-secondary btn-sm" type="button" data-action="edit-reading" data-id="${idAttr}">Update Charge %</button>` +
+          `<button class="btn btn-ghost btn-sm" type="button" data-action="copy-reading" data-id="${idAttr}">Copy Note</button>` +
+          `<button class="btn btn-danger btn-sm" type="button" data-action="delete-reading" data-id="${idAttr}">Delete</button>` +
+        '</div>' +
+      '</div>'
+    );
+  }).join('');
+}
+
+function renderVehicles() {
+  const el = document.getElementById('vehicleList');
+  el.innerHTML = state.vehicles.map(v => {
+    const isAct = v.id === state.activeVehicleId;
+    const count = state.readings.filter(r => r.vehicleId === v.id).length;
+    const idAttr = escapeHtml(v.id);
+    const delBtn = state.vehicles.length > 1
+      ? `<button class="btn btn-danger btn-sm" type="button" data-action="delete-vehicle" data-id="${idAttr}">×</button>`
+      : '';
+    return (
+      `<div class="list-row ${isAct ? 'active-v' : ''}">` +
+        '<div>' +
+          `<div><b>${escapeHtml(v.name)}</b> ${v.regNo ? '• ' + escapeHtml(v.regNo) : ''}</div>` +
+          `<div class="meta">${Number(v.batteryKwh).toFixed(2)} kWh • ${count} readings ${isAct ? '• Active' : ''}</div>` +
+        '</div>' +
+        '<div class="flex-gap">' +
+          `<button class="btn btn-ghost btn-sm" type="button" data-action="edit-vehicle" data-id="${idAttr}">Edit</button>` +
+          delBtn +
+        '</div>' +
+      '</div>'
+    );
+  }).join('');
+}
+
+function renderTariffs() {
+  const v = getActiveVehicle();
+  document.getElementById('tariffVehicleBadge').textContent = v ? v.name : '';
+  const el = document.getElementById('tariffList');
+  const sorted = state.tariffs
+    .filter(t => t.vehicleId === state.activeVehicleId)
+    .sort((a, b) => normalizeDate(b.effectiveDate).localeCompare(normalizeDate(a.effectiveDate)));
+
+  if (!sorted.length) {
+    el.innerHTML = `<div class="hint">No tariff rules for this vehicle yet. Defaulting to ₹8.00/kWh &amp; ${v ? v.batteryKwh : 2.9} units.</div>`;
+    return;
+  }
+  el.innerHTML = sorted.map(t => {
+    const idAttr = escapeHtml(t.id);
+    const delBtn = sorted.length > 1
+      ? `<button class="btn btn-danger btn-sm" type="button" data-action="delete-tariff" data-id="${idAttr}">×</button>`
+      : '';
+    return (
+      '<div class="list-row">' +
+        '<div>' +
+          `<div><b>₹${Number(t.ratePerUnit).toFixed(2)}/kWh</b> • ${Number(t.fullChargeUnits).toFixed(2)} units (0–100%)</div>` +
+          `<div class="meta">Effective from ${escapeHtml(normalizeDate(t.effectiveDate))}</div>` +
+        '</div>' +
+        delBtn +
+      '</div>'
+    );
+  }).join('');
+}
+
+function refreshLogFormBanner() {
+  const sorted = getSortedReadings();
+  const prev = sorted[sorted.length - 1];
+  const banner = document.getElementById('prevRefBanner');
+  if (!prev) {
+    banner.innerHTML = 'No previous reading for this vehicle. This entry will be your baseline odometer reading.';
+  } else {
+    const endTxt = hasValue(prev.endPct)
+      ? `<b>${prev.endPct}%</b>` : '<b class="text-warn">not updated yet</b>';
+    banner.innerHTML = `Previous: <b>${escapeHtml(prev.date)}</b> • Odo <b>${prev.odo}</b> • Charged up to ${endTxt}`;
+  }
+  updateLiveCalc();
+}
+
+function updateLiveCalc() {
+  const odo = parseFloat(document.getElementById('inOdo').value);
+  const startPct = parseFloat(document.getElementById('inStartPct').value);
+  const endRaw = document.getElementById('inEndPct').value;
+  const endPct = endRaw === '' ? '' : parseFloat(endRaw);
+  const preview = document.getElementById('livePreview');
+
+  if (Number.isNaN(odo) || Number.isNaN(startPct)) {
+    const sorted = getSortedReadings();
+    const latest = sorted[sorted.length - 1];
+    if (latest) {
+      const derived = computeDerived(sorted);
+      preview.textContent = formatCopyText(derived[derived.length - 1]);
+    } else {
+      preview.textContent = 'Enter Odo and Battery % to preview distance & #mileage.';
+    }
+    return;
+  }
+  const sorted = getSortedReadings();
+  const prev = sorted[sorted.length - 1] || null;
+  const sample = (prev ? [prev] : []).concat([{
+    id: 'tmp',
+    vehicleId: state.activeVehicleId,
+    date: document.getElementById('inDate').value || todayIso(),
+    odo, startPct, endPct: endPct === '' || Number.isNaN(endPct) ? '' : endPct
+  }]);
+  const fake = computeDerived(sample);
+  preview.textContent = formatCopyText(fake[fake.length - 1]);
+}
+
+function saveReading() {
+  const date = document.getElementById('inDate').value || todayIso();
+  const odo = parseFloat(document.getElementById('inOdo').value);
+  const startPct = parseFloat(document.getElementById('inStartPct').value);
+  const endRaw = document.getElementById('inEndPct').value;
+  const note = document.getElementById('inNote').value.trim();
+
+  if (Number.isNaN(odo) || Number.isNaN(startPct)) return toast('Enter both Odo and Battery %');
+  if (startPct < 0 || startPct > 100) return toast('Battery % must be 0–100');
+
+  state.readings.push({
+    id: 'r_' + Date.now(),
+    vehicleId: state.activeVehicleId,
+    date, odo, startPct,
+    endPct: endRaw === '' ? '' : Math.max(0, Math.min(100, parseFloat(endRaw))),
+    note,
+    updatedAt: new Date().toISOString()
+  });
+  saveState();
+
+  document.getElementById('inOdo').value = '';
+  document.getElementById('inStartPct').value = '';
+  document.getElementById('inEndPct').value = '100';
+  document.getElementById('inNote').value = '';
+  toast('Reading added!');
+  refreshLogFormBanner();
+  renderAll();
+  if (state.gsUrl) pushToSheets(true);
+}
+
+function openEdit(id) {
+  const r = state.readings.find(x => x.id === id);
+  if (!r) return;
+  document.getElementById('editId').value = r.id;
+  document.getElementById('editOdo').value = r.odo;
+  document.getElementById('editStartPct').value = r.startPct;
+  document.getElementById('editEndPct').value = hasValue(r.endPct) ? r.endPct : '';
+  document.getElementById('editNote').value = r.note || '';
+  document.getElementById('editModal').classList.add('open');
+}
+
+function closeModal() {
+  document.getElementById('editModal').classList.remove('open');
+}
+
+function saveEdit() {
+  const id = document.getElementById('editId').value;
+  const r = state.readings.find(x => x.id === id);
+  if (!r) return;
+
+  const odo = parseFloat(document.getElementById('editOdo').value);
+  const startPct = parseFloat(document.getElementById('editStartPct').value);
+  const endRaw = document.getElementById('editEndPct').value;
+
+  if (Number.isNaN(odo) || Number.isNaN(startPct)) return toast('Enter valid Odo and Battery %');
+  if (startPct < 0 || startPct > 100) return toast('Battery % must be 0–100');
+
+  r.odo = odo;
+  r.startPct = startPct;
+  r.endPct = endRaw === '' ? '' : Math.max(0, Math.min(100, parseFloat(endRaw)));
+  r.note = document.getElementById('editNote').value.trim();
+  r.updatedAt = new Date().toISOString();
+  saveState();
+  closeModal();
+  toast('Reading updated!');
+  refreshLogFormBanner();
+  renderAll();
+  if (state.gsUrl) pushToSheets(true);
+}
+
+function deleteReading(id) {
+  if (!confirm('Delete this reading?')) return;
+  state.readings = state.readings.filter(x => x.id !== id);
+  saveState();
+  refreshLogFormBanner();
+  renderAll();
+  toast('Deleted');
+  if (state.gsUrl) pushToSheets(true);
+}
+
+function addExpense() {
+  const date = document.getElementById('exDate').value || todayIso();
+  const category = document.getElementById('exCategory').value || 'Other';
+  const amount = parseFloat(document.getElementById('exAmount').value);
+  const odoRaw = document.getElementById('exOdo').value;
+  const note = document.getElementById('exNote').value.trim();
+
+  if (Number.isNaN(amount) || amount <= 0) return toast('Enter a valid amount');
+
+  state.expenses.push({
+    id: 'ex_' + Date.now(),
+    vehicleId: state.activeVehicleId,
+    date,
+    category,
+    amount,
+    odo: odoRaw === '' ? '' : parseFloat(odoRaw),
+    note,
+    updatedAt: new Date().toISOString()
+  });
+  saveState();
+
+  document.getElementById('exAmount').value = '';
+  document.getElementById('exOdo').value = '';
+  document.getElementById('exNote').value = '';
+  toast('Expense added!');
+  renderAll();
+  if (state.gsUrl) pushToSheets(true);
+}
+
+function openExpenseEdit(id) {
+  const ex = state.expenses.find(x => x.id === id);
+  if (!ex) return;
+  document.getElementById('eeId').value = ex.id;
+  document.getElementById('eeDate').value = normalizeDate(ex.date);
+  document.getElementById('eeCategory').value = ex.category || 'Other';
+  document.getElementById('eeAmount').value = ex.amount;
+  document.getElementById('eeOdo').value = hasValue(ex.odo) ? ex.odo : '';
+  document.getElementById('eeNote').value = ex.note || '';
+  document.getElementById('editExpenseModal').classList.add('open');
+}
+
+function closeExpenseModal() {
+  document.getElementById('editExpenseModal').classList.remove('open');
+}
+
+function saveExpenseEdit() {
+  const id = document.getElementById('eeId').value;
+  const ex = state.expenses.find(x => x.id === id);
+  if (!ex) return;
+
+  const amount = parseFloat(document.getElementById('eeAmount').value);
+  if (Number.isNaN(amount) || amount <= 0) return toast('Enter a valid amount');
+
+  const odoRaw = document.getElementById('eeOdo').value;
+  ex.date = document.getElementById('eeDate').value || todayIso();
+  ex.category = document.getElementById('eeCategory').value || 'Other';
+  ex.amount = amount;
+  ex.odo = odoRaw === '' ? '' : parseFloat(odoRaw);
+  ex.note = document.getElementById('eeNote').value.trim();
+  ex.updatedAt = new Date().toISOString();
+  saveState();
+  closeExpenseModal();
+  toast('Expense updated!');
+  renderAll();
+  if (state.gsUrl) pushToSheets(true);
+}
+
+function deleteExpense(id) {
+  if (!confirm('Delete this expense?')) return;
+  state.expenses = state.expenses.filter(x => x.id !== id);
+  saveState();
+  renderAll();
+  toast('Expense deleted');
+  if (state.gsUrl) pushToSheets(true);
+}
+
+function addVehicle() {
+  const name = document.getElementById('vName').value.trim();
+  const regNo = document.getElementById('vReg').value.trim().toUpperCase();
+  const batteryKwh = parseFloat(document.getElementById('vKwh').value);
+  if (!name || Number.isNaN(batteryKwh) || batteryKwh <= 0) return toast('Enter vehicle name and valid kWh');
+
+  const id = 'v_' + Date.now();
+  state.vehicles.push({ id, name, regNo, batteryKwh, createdAt: todayIso() });
+  state.tariffs.push({ id: 't_' + Date.now(), vehicleId: id, effectiveDate: todayIso(), ratePerUnit: 8.0, fullChargeUnits: batteryKwh });
+  state.activeVehicleId = id;
+  saveState();
+
+  document.getElementById('vName').value = '';
+  document.getElementById('vReg').value = '';
+  document.getElementById('vKwh').value = '';
+  toast('Vehicle added & selected!');
+  refreshLogFormBanner();
+  renderAll();
+  if (state.gsUrl) pushToSheets(true);
+}
+
+function openVehicleEdit(id) {
+  const v = state.vehicles.find(x => x.id === id);
+  if (!v) return;
+  document.getElementById('evId').value = v.id;
+  document.getElementById('evName').value = v.name;
+  document.getElementById('evReg').value = v.regNo || '';
+  document.getElementById('evKwh').value = v.batteryKwh;
+  document.getElementById('editVehicleModal').classList.add('open');
+}
+
+function closeVehicleModal() {
+  document.getElementById('editVehicleModal').classList.remove('open');
+}
+
+function saveVehicleEdit() {
+  const id = document.getElementById('evId').value;
+  const v = state.vehicles.find(x => x.id === id);
+  if (!v) return;
+  const kwh = parseFloat(document.getElementById('evKwh').value);
+  v.name = document.getElementById('evName').value.trim() || v.name;
+  v.regNo = document.getElementById('evReg').value.trim().toUpperCase();
+  if (!Number.isNaN(kwh) && kwh > 0) v.batteryKwh = kwh;
+  saveState();
+  closeVehicleModal();
+  toast('Vehicle updated!');
+  renderAll();
+  if (state.gsUrl) pushToSheets(true);
+}
+
+function deleteVehicle(id) {
+  if (!confirm('Delete this vehicle and all its readings, expenses & tariffs?')) return;
+  state.vehicles = state.vehicles.filter(v => v.id !== id);
+  state.readings = state.readings.filter(r => r.vehicleId !== id);
+  state.tariffs = state.tariffs.filter(t => t.vehicleId !== id);
+  state.expenses = state.expenses.filter(ex => ex.vehicleId !== id);
+  if (state.activeVehicleId === id) state.activeVehicleId = state.vehicles[0].id;
+  saveState();
+  refreshLogFormBanner();
+  renderAll();
+  toast('Vehicle deleted');
+  if (state.gsUrl) pushToSheets(true);
+}
+
+function addTariff() {
+  const effectiveDate = document.getElementById('tDate').value;
+  const ratePerUnit = parseFloat(document.getElementById('tRate').value);
+  const fullChargeUnits = parseFloat(document.getElementById('tUnits').value);
+  if (!effectiveDate || Number.isNaN(ratePerUnit) || Number.isNaN(fullChargeUnits)) return toast('Fill all tariff fields');
+  state.tariffs.push({ id: 't_' + Date.now(), vehicleId: state.activeVehicleId, effectiveDate, ratePerUnit, fullChargeUnits });
+  saveState();
+  document.getElementById('tRate').value = '';
+  document.getElementById('tUnits').value = '';
+  toast('Tariff rule added!');
+  renderAll();
+  if (state.gsUrl) pushToSheets(true);
+}
+
+function deleteTariff(id) {
+  state.tariffs = state.tariffs.filter(x => x.id !== id);
+  saveState();
+  renderAll();
+  if (state.gsUrl) pushToSheets(true);
+}
+
+function copyText(text) {
+  if (!text) return;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(() => toast('Copied to clipboard!')).catch(() => fallbackCopy(text));
+  } else {
+    fallbackCopy(text);
+  }
+}
+
+function fallbackCopy(text) {
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  document.body.appendChild(ta);
+  ta.select();
+  document.execCommand('copy');
+  ta.remove();
+  toast('Copied!');
+}
+
+function updateSyncPill(status) {
+  const dot = document.getElementById('syncDot');
+  const txt = document.getElementById('syncText');
+  dot.className = 'sync-dot';
+  if (!state.gsUrl) { txt.textContent = 'Local Only'; return; }
+  if (status === 'syncing') { txt.textContent = 'Syncing...'; return; }
+  if (status === 'err') { dot.classList.add('err'); txt.textContent = 'Sync Error'; return; }
+  dot.classList.add('ok');
+  txt.textContent = 'Sheets Linked';
+}
+
+async function pushToSheets(silent) {
+  if (!state.gsUrl) {
+    if (!silent) toast('Add Apps Script URL in Settings first');
+    return;
+  }
+  updateSyncPill('syncing');
+  try {
+    await fetch(state.gsUrl, {
+      method: 'POST',
+      mode: 'no-cors',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({
+        action: 'syncAll',
+        vehicles: state.vehicles,
+        readings: state.readings,
+        tariffs: state.tariffs,
+        expenses: state.expenses
+      })
+    });
+    updateSyncPill('ok');
+    if (!silent) toast('Pushed to Google Sheets!');
+  } catch (e) {
+    updateSyncPill('err');
+    if (!silent) toast('Push failed');
+  }
+}
+
+async function pullFromSheets() {
+  if (!state.gsUrl) return toast('Add Apps Script URL in Settings first');
+  updateSyncPill('syncing');
+  try {
+    const res = await fetch(state.gsUrl);
+    const data = await res.json();
+    if (data && data.ok) {
+      if (Array.isArray(data.vehicles) && data.vehicles.length) {
+        state.vehicles = data.vehicles.map(v => Object.assign({}, v, {
+          batteryKwh: Number(v.batteryKwh) || 2.9,
+          createdAt: normalizeDate(v.createdAt)
+        }));
+        if (!state.vehicles.some(v => v.id === state.activeVehicleId)) {
+          state.activeVehicleId = state.vehicles[0].id;
+        }
+      }
+      if (Array.isArray(data.readings) && data.readings.length) {
+        state.readings = data.readings.map(r => Object.assign({}, r, {
+          date: normalizeDate(r.date),
+          odo: Number(r.odo),
+          startPct: Number(r.startPct),
+          endPct: hasValue(r.endPct) ? Number(r.endPct) : ''
+        }));
+      }
+      if (Array.isArray(data.tariffs) && data.tariffs.length) {
+        state.tariffs = data.tariffs.map(t => Object.assign({}, t, {
+          effectiveDate: normalizeDate(t.effectiveDate),
+          ratePerUnit: Number(t.ratePerUnit),
+          fullChargeUnits: Number(t.fullChargeUnits)
+        }));
+      }
+      if (Array.isArray(data.expenses)) {
+        state.expenses = data.expenses.map(ex => Object.assign({}, ex, {
+          date: normalizeDate(ex.date),
+          category: ex.category || 'Other',
+          amount: Number(ex.amount) || 0,
+          odo: hasValue(ex.odo) ? Number(ex.odo) : '',
+          note: ex.note || ''
+        }));
+      }
+      saveState();
+      refreshLogFormBanner();
+      renderAll();
+      updateSyncPill('ok');
+      toast('Pulled from Google Sheets!');
+    }
+  } catch (e) {
+    updateSyncPill('err');
+    toast('Pull failed — check Web App access');
+  }
+}
+
+async function syncAll() {
+  if (!state.gsUrl) return goTab('settings');
+  await pushToSheets(false);
+}
+
+// Event Listeners
+document.getElementById('vehicleSwitcher').addEventListener('change', e => {
+  state.activeVehicleId = e.target.value;
+  saveState();
+  refreshLogFormBanner();
+  renderAll();
+});
+
+document.getElementById('btnSyncPill').addEventListener('click', syncAll);
+document.getElementById('btnManageVehicles').addEventListener('click', () => goTab('settings'));
+document.getElementById('btnGoLog').addEventListener('click', () => goTab('log'));
+document.getElementById('btnCopyLatest').addEventListener('click', () => copyText(document.getElementById('homeCopyPreview').textContent));
+document.getElementById('btnCopyPreview').addEventListener('click', () => copyText(document.getElementById('livePreview').textContent));
+document.getElementById('btnSaveReading').addEventListener('click', saveReading);
+document.getElementById('btnAddExpense').addEventListener('click', addExpense);
+document.getElementById('btnAddVehicle').addEventListener('click', addVehicle);
+document.getElementById('btnAddTariff').addEventListener('click', addTariff);
+document.getElementById('btnSaveUrl').addEventListener('click', () => {
+  state.gsUrl = document.getElementById('gsUrl').value.trim();
+  saveState();
+  updateSyncPill();
+  toast('Web App URL saved!');
+});
+document.getElementById('btnSyncNow').addEventListener('click', syncAll);
+document.getElementById('btnPullSheets').addEventListener('click', pullFromSheets);
+document.getElementById('btnPushSheets').addEventListener('click', () => pushToSheets(false));
+document.getElementById('btnCopyScript').addEventListener('click', () => copyText(document.getElementById('appsScriptCode').value));
+document.getElementById('btnExportJson').addEventListener('click', () => {
+  const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `voltlog-backup-${todayIso()}.json`;
+  a.click();
+});
+document.getElementById('btnResetAll').addEventListener('click', () => {
+  if (!confirm('Reset all local vehicles, readings, expenses, and tariffs?')) return;
+  localStorage.removeItem(STORAGE_KEY);
+  state = defaultState();
+  document.getElementById('gsUrl').value = state.gsUrl;
+  refreshLogFormBanner();
+  renderAll();
+  toast('Reset complete');
+});
+
+document.getElementById('inOdo').addEventListener('input', updateLiveCalc);
+document.getElementById('inStartPct').addEventListener('input', updateLiveCalc);
+document.getElementById('inEndPct').addEventListener('input', updateLiveCalc);
+
+document.getElementById('btnSaveEdit').addEventListener('click', saveEdit);
+document.getElementById('btnCloseEdit').addEventListener('click', closeModal);
+document.getElementById('editModal').addEventListener('click', e => { if (e.target.id === 'editModal') closeModal(); });
+
+document.getElementById('btnSaveVehicleEdit').addEventListener('click', saveVehicleEdit);
+document.getElementById('btnCloseVehicleEdit').addEventListener('click', closeVehicleModal);
+document.getElementById('editVehicleModal').addEventListener('click', e => { if (e.target.id === 'editVehicleModal') closeVehicleModal(); });
+
+document.getElementById('btnSaveExpenseEdit').addEventListener('click', saveExpenseEdit);
+document.getElementById('btnCloseExpenseEdit').addEventListener('click', closeExpenseModal);
+document.getElementById('editExpenseModal').addEventListener('click', e => { if (e.target.id === 'editExpenseModal') closeExpenseModal(); });
+
+document.querySelectorAll('.nav-btn').forEach(btn => {
+  btn.addEventListener('click', () => goTab(btn.dataset.tab));
+});
+
+// Delegated clicks for dynamic lists
+document.addEventListener('click', e => {
+  const btn = e.target.closest('button[data-action]');
+  if (!btn) return;
+  const action = btn.dataset.action;
+  const id = btn.dataset.id;
+  if (action === 'edit-reading') openEdit(id);
+  else if (action === 'copy-reading') {
+    const d = computeDerived(getSortedReadings()).find(x => x.id === id);
+    if (d) copyText(formatCopyText(d));
+  } else if (action === 'delete-reading') deleteReading(id);
+  else if (action === 'edit-expense') openExpenseEdit(id);
+  else if (action === 'delete-expense') deleteExpense(id);
+  else if (action === 'edit-vehicle') openVehicleEdit(id);
+  else if (action === 'delete-vehicle') deleteVehicle(id);
+  else if (action === 'delete-tariff') deleteTariff(id);
+});
+
+// Init
+document.getElementById('inDate').value = todayIso();
+document.getElementById('inEndPct').value = '100';
+document.getElementById('exDate').value = todayIso();
+document.getElementById('tDate').value = todayIso();
+document.getElementById('gsUrl').value = state.gsUrl;
+document.getElementById('appsScriptCode').value = document.getElementById('appsScriptTemplate').textContent.trim();
+refreshLogFormBanner();
+renderAll();
+</script>
+</body>
+</html>
