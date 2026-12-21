@@ -1724,10 +1724,11 @@ document.addEventListener('click', e => {
 });
 
 
-// --- Local OCR (Tesseract.js) & Dashboard Photo ---
+// --- Local OCR (Tesseract.js) & Dashboard / App Screenshot ---
 let ocrImage = null;
 let ocrRotation = 0; // degrees: 0, 90, 180, 270
 let ocrLastFilename = '';
+let ocrIsTallScreenshot = false;
 
 function handlePhotoFile(file, fromCamera) {
   if (!file) return;
@@ -1736,14 +1737,17 @@ function handlePhotoFile(file, fromCamera) {
     const img = new Image();
     img.onload = function () {
       ocrImage = img;
-      // If portrait photo of a landscape dashboard, default to 90deg CW if height > width
-      ocrRotation = img.height > img.width ? 90 : 0;
+      const ratio = img.height / Math.max(1, img.width);
+      // Tall phone / scrolling screenshot (e.g., Ather app): keep upright (0 deg)
+      // Standard portrait camera photo (4:3 or 16:9, ratio ~1.25 to 1.85) of landscape dash: rotate 90 deg
+      ocrIsTallScreenshot = ratio >= 1.85;
+      ocrRotation = (!ocrIsTallScreenshot && ratio > 1.1) ? 90 : 0;
       ocrLastFilename = `voltlog-dash-${todayIso()}-${Date.now().toString().slice(-4)}.jpg`;
       drawOcrCanvas();
       document.getElementById('ocrPreviewWrap').classList.add('show');
-      document.getElementById('ocrStatus').textContent = fromCamera
-        ? 'Photo captured. Running local OCR...'
-        : 'Photo loaded. Running local OCR...';
+      document.getElementById('ocrStatus').textContent = ocrIsTallScreenshot
+        ? 'App screenshot detected. Running local OCR on top & bottom...'
+        : (fromCamera ? 'Photo captured. Running local OCR...' : 'Photo loaded. Running local OCR...');
       runLocalOcr();
     };
     img.src = ev.target.result;
@@ -1755,7 +1759,7 @@ function drawOcrCanvas() {
   if (!ocrImage) return;
   const canvas = document.getElementById('ocrCanvas');
   const ctx = canvas.getContext('2d');
-  const maxDim = 1400;
+  const maxDim = ocrIsTallScreenshot ? 2200 : 1400;
   let w = ocrImage.width;
   let h = ocrImage.height;
   const scale = Math.min(1, maxDim / Math.max(w, h));
@@ -1778,52 +1782,84 @@ function drawOcrCanvas() {
   ctx.restore();
 }
 
-function buildPreprocessedCanvas() {
-  const src = document.getElementById('ocrCanvas');
+function preprocessCanvas(srcCanvas, invertDark) {
   const out = document.createElement('canvas');
-  out.width = src.width;
-  out.height = src.height;
+  out.width = srcCanvas.width;
+  out.height = srcCanvas.height;
   const ctx = out.getContext('2d');
-  ctx.drawImage(src, 0, 0);
+  ctx.drawImage(srcCanvas, 0, 0);
   const imgData = ctx.getImageData(0, 0, out.width, out.height);
   const d = imgData.data;
-  // Grayscale + mild contrast stretch for LCD screens
   for (let i = 0; i < d.length; i += 4) {
     let gray = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-    gray = Math.max(0, Math.min(255, (gray - 128) * 1.35 + 128));
+    if (invertDark) gray = 255 - gray;
+    gray = Math.max(0, Math.min(255, (gray - 128) * 1.4 + 128));
     d[i] = d[i + 1] = d[i + 2] = gray;
   }
   ctx.putImageData(imgData, 0, 0);
   return out;
 }
 
+function cropOriginalBand(yStartFrac, yEndFrac, invertDark) {
+  const img = ocrImage;
+  const sy = Math.floor(img.height * yStartFrac);
+  const sh = Math.max(1, Math.floor(img.height * (yEndFrac - yStartFrac)));
+  const targetW = Math.min(1000, img.width);
+  const scale = targetW / img.width;
+  const targetH = Math.max(1, Math.round(sh * scale));
+
+  const c = document.createElement('canvas');
+  c.width = targetW;
+  c.height = targetH;
+  const ctx = c.getContext('2d');
+  ctx.drawImage(img, 0, sy, img.width, sh, 0, 0, targetW, targetH);
+  return preprocessCanvas(c, invertDark);
+}
+
+function parseNumberWithSpaces(str) {
+  if (!str) return NaN;
+  // Remove spaces used as thousands separators (e.g. "2 823" -> "2823") and commas
+  const cleaned = String(str).replace(/[\s,]+/g, '');
+  return parseFloat(cleaned);
+}
+
 function parseDashboardText(text) {
-  const clean = String(text || '').replace(/,/g, '.');
+  const raw = String(text || '');
   let battery = null;
   let odo = null;
 
   // 1. Battery %: look for 1-3 digits followed by %
-  const pctMatches = [...clean.matchAll(/\b(\d{1,3})\s*%/g)]
+  const pctMatches = [...raw.matchAll(/\b(\d{1,3})\s*%/g)]
     .map(m => parseInt(m[1], 10))
     .filter(n => n >= 0 && n <= 100);
   if (pctMatches.length) {
     battery = pctMatches[0];
   }
 
-  // 2. Odometer: prefer number near "odo", else decimal number like 2822.5
-  const odoNear = clean.match(/(\d{2,6}(?:\.\d)?)\s*(?:km)?\s*odo/i) ||
-                  clean.match(/odo\s*[:\-]?\s*(\d{2,6}(?:\.\d)?)/i);
-  if (odoNear) {
-    odo = parseFloat(odoNear[1]);
-  } else {
-    const sorted = getSortedReadings();
-    const prevOdo = sorted.length ? Number(sorted[sorted.length - 1].odo) : 0;
-    const decMatches = [...clean.matchAll(/\b(\d{2,6}\.\d)\b/g)]
-      .map(m => parseFloat(m[1]))
-      .filter(n => !Number.isNaN(n));
-    if (decMatches.length) {
-      const abovePrev = decMatches.filter(n => n >= prevOdo);
-      odo = abovePrev.length ? Math.min.apply(null, abovePrev) : Math.max.apply(null, decMatches);
+  // 2. Ather App Screenshot: "You travelled" followed by number (possibly with space thousands like "2 823 km")
+  const travelledMatch = raw.match(/you\s+travel+ed[\s\S]{0,40}?(\d{1,3}(?:[\s,]\d{3})+|\d{2,6}(?:\.\d)?)\s*km/i);
+  if (travelledMatch) {
+    const val = parseNumberWithSpaces(travelledMatch[1]);
+    if (!Number.isNaN(val)) odo = val;
+  }
+
+  // 3. Dashboard Photo: number near "odo"
+  if (odo === null) {
+    const clean = raw.replace(/,/g, '.');
+    const odoNear = clean.match(/(\d{2,6}(?:\.\d)?)\s*(?:km)?\s*odo/i) ||
+                    clean.match(/odo\s*[:\-]?\s*(\d{2,6}(?:\.\d)?)/i);
+    if (odoNear) {
+      odo = parseFloat(odoNear[1]);
+    } else {
+      const sorted = getSortedReadings();
+      const prevOdo = sorted.length ? Number(sorted[sorted.length - 1].odo) : 0;
+      const decMatches = [...clean.matchAll(/\b(\d{2,6}\.\d)\b/g)]
+        .map(m => parseFloat(m[1]))
+        .filter(n => !Number.isNaN(n));
+      if (decMatches.length) {
+        const abovePrev = decMatches.filter(n => n >= prevOdo);
+        odo = abovePrev.length ? Math.min.apply(null, abovePrev) : Math.max.apply(null, decMatches);
+      }
     }
   }
   return { odo, battery };
@@ -1839,20 +1875,39 @@ async function runLocalOcr() {
   }
 
   try {
-    statusEl.textContent = 'Reading dashboard locally... (0%)';
-    const prep = buildPreprocessedCanvas();
-    const res = await Tesseract.recognize(prep, 'eng', {
-      logger: function (m) {
-        if (m.status === 'recognizing text' && typeof m.progress === 'number') {
-          statusEl.textContent = `Reading dashboard locally... (${Math.round(m.progress * 100)}%)`;
+    let combinedText = '';
+
+    if (ocrIsTallScreenshot && ocrRotation === 0) {
+      // Top band (light theme) for current charge %
+      statusEl.textContent = 'Reading top of screenshot (charge %)...';
+      const topCanvas = cropOriginalBand(0, 0.16, false);
+      const topRes = await Tesseract.recognize(topCanvas, 'eng');
+      const topText = (topRes && topRes.data && topRes.data.text) ? topRes.data.text.trim() : '';
+
+      // Bottom band (dark theme -> invert for crisp OCR) for "You travelled" odo
+      statusEl.textContent = 'Reading bottom of screenshot (You travelled)...';
+      const botCanvas = cropOriginalBand(0.72, 0.96, true);
+      const botRes = await Tesseract.recognize(botCanvas, 'eng');
+      const botText = (botRes && botRes.data && botRes.data.text) ? botRes.data.text.trim() : '';
+
+      combinedText = `[TOP]\n${topText}\n\n[BOTTOM]\n${botText}`;
+    } else {
+      statusEl.textContent = 'Reading dashboard locally... (0%)';
+      const prep = preprocessCanvas(document.getElementById('ocrCanvas'), false);
+      const res = await Tesseract.recognize(prep, 'eng', {
+        logger: function (m) {
+          if (m.status === 'recognizing text' && typeof m.progress === 'number') {
+            statusEl.textContent = `Reading dashboard locally... (${Math.round(m.progress * 100)}%)`;
+          }
         }
-      }
-    });
-    const text = (res && res.data && res.data.text) ? res.data.text.trim() : '';
-    rawEl.textContent = text || '(No text detected — try Rotate 90°)';
+      });
+      combinedText = (res && res.data && res.data.text) ? res.data.text.trim() : '';
+    }
+
+    rawEl.textContent = combinedText || '(No text detected — try Rotate 90°)';
     rawEl.classList.add('show');
 
-    const parsed = parseDashboardText(text);
+    const parsed = parseDashboardText(combinedText);
     const found = [];
     if (parsed.odo !== null && !Number.isNaN(parsed.odo)) {
       document.getElementById('inOdo').value = parsed.odo;
@@ -1897,6 +1952,7 @@ document.getElementById('inCamFile').addEventListener('change', e => handlePhoto
 document.getElementById('inGalFile').addEventListener('change', e => handlePhotoFile(e.target.files[0], false));
 document.getElementById('btnRotateImg').addEventListener('click', () => {
   if (!ocrImage) return;
+  ocrIsTallScreenshot = false;
   ocrRotation = (ocrRotation + 90) % 360;
   drawOcrCanvas();
   runLocalOcr();
