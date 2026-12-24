@@ -277,6 +277,15 @@
   .ai-status span { font-size: 12px; color: var(--text-muted); }
   .kbd { display: inline-block; padding: 2px 6px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-surface-2); font-family: ui-monospace, monospace; font-size: 12px; }
   .shortcut-row { display: flex; justify-content: space-between; padding: 5px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
+
+  /* Fix: pin grid rows so hiding .banner doesn't squish .sidebar and .main into the 64px row */
+  .banner { grid-row: 1; grid-column: 1 / -1; }
+  .topbar { grid-row: 2; grid-column: 1 / -1; }
+  .sidebar { grid-row: 3; grid-column: 1; min-height: 0; }
+  .main { grid-row: 3; grid-column: 2; min-height: 0; min-width: 0; }
+  .view-header, .filter-bar, .progress-strip { flex-shrink: 0; }
+  .viewport-wrap, .vscroll, .content-scroll { min-height: 0; }
+
 </style>
 </head>
 <body>
