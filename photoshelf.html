@@ -804,7 +804,7 @@ class ObjectURLCache {
   }
 }
 const thumbURLCache = new ObjectURLCache(360);
-const faceURLCache = new ObjectURLCache(400);
+const faceURLCache = new ObjectURLCache(Infinity);
 
 /* ============================================================================
    6. PURE-JS EXIF & DIMENSION PARSER (FAST 128KB SLICE)
@@ -2896,7 +2896,7 @@ async function renderPeopleView() {
       <button class="person-edit-btn" title="Rename person">
         <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.12 2.12 0 013 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
       </button>
-      <img class="person-avatar" alt="${escHtml(p.name)}" />
+      <img class="person-avatar" loading="lazy" decoding="async" alt="${escHtml(p.name)}" />
       <div class="person-name" title="${escHtml(p.name)}">${escHtml(p.name)}</div>
       <div class="person-count">${uniquePhotos} ${uniquePhotos === 1 ? 'photo' : 'photos'}</div>
     `;
@@ -3040,7 +3040,7 @@ function renderPersonManageFaces() {
     let url = faceURLCache.get(f.faceId);
     if (!url && f.thumbBlob) url = faceURLCache.set(f.faceId, f.thumbBlob);
     tile.innerHTML = `
-      <img src="${url || ''}" alt="" />
+      <img src="${url || ''}" loading="lazy" decoding="async" alt="" />
       <input type="checkbox" class="fc-check" ${isSel ? 'checked' : ''} />
       <button class="fc-open" title="View full photo">Photo</button>
     `;
@@ -3371,6 +3371,9 @@ function setView(viewName) {
   });
 
   refreshAllUI(true);
+  if (viewName !== 'people' && viewName !== 'personDetail') {
+    faceURLCache.clearAll();
+  }
 }
 
 function refreshTimeline() {
