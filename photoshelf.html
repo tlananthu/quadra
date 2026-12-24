@@ -302,16 +302,18 @@
 
   .suggest-panel { background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 12px 16px; margin-bottom: 16px; }
   .suggest-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; font-size: 13px; }
-  .suggest-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; }
-  .suggest-card { display: flex; align-items: center; justify-content: space-between; gap: 10px; background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 10px; }
-  .suggest-pair { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
-  .suggest-person { display: flex; align-items: center; gap: 6px; min-width: 0; }
-  .suggest-person img { width: 42px; height: 42px; border-radius: 50%; object-fit: cover; border: 1px solid var(--border); flex-shrink: 0; background: var(--bg-surface-2); }
-  .suggest-person .sp-meta { min-width: 0; }
-  .suggest-person .sp-name { font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 82px; }
-  .suggest-person .sp-sub { font-size: 11px; color: var(--text-muted); }
-  .suggest-arrow { color: var(--primary); font-weight: 700; flex-shrink: 0; font-size: 14px; }
-  .suggest-actions { display: flex; flex-direction: column; gap: 4px; flex-shrink: 0; }
+  .suggest-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 14px; }
+  .suggest-card { display: flex; flex-direction: column; align-items: stretch; gap: 12px; background: var(--bg); border: 1px solid var(--border); border-radius: 12px; padding: 14px; min-width: 0; }
+  .suggest-pair { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; min-width: 0; }
+  .suggest-person { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 6px; flex: 1; min-width: 0; }
+  .suggest-person img { width: 96px; height: 96px; border-radius: 50%; object-fit: cover; border: 2px solid var(--border); flex-shrink: 0; background: var(--bg-surface-2); }
+  .suggest-person .sp-meta { width: 100%; min-width: 0; }
+  .suggest-person .sp-name { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+  .suggest-person .sp-sub { font-size: 12px; color: var(--text-muted); }
+  .suggest-arrow { width: 30px; height: 30px; margin-top: 33px; border-radius: 50%; background: var(--bg-surface-2); color: var(--primary); font-weight: 700; flex-shrink: 0; font-size: 15px; display: inline-flex; align-items: center; justify-content: center; transition: background 0.12s; }
+  .suggest-arrow:hover { background: var(--bg-active); }
+  .suggest-actions { display: flex; flex-direction: row; gap: 8px; }
+  .suggest-actions .btn { flex: 1; justify-content: center; }
 
   .picker-list { display: flex; flex-direction: column; gap: 6px; max-height: 300px; overflow-y: auto; }
   .picker-row { display: flex; align-items: center; gap: 12px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg-surface); cursor: pointer; text-align: left; width: 100%; transition: border-color 0.12s, background 0.12s; }
