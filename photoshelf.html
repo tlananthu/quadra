@@ -1,0 +1,3933 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>PhotoShelf — Local Photo Organiser</title>
+<style>
+  :root {
+    --bg: #ffffff;
+    --bg-surface: #f8f9fa;
+    --bg-surface-2: #eef2f6;
+    --bg-hover: #e8edf3;
+    --bg-active: #d3e3fd;
+    --text: #1f1f1f;
+    --text-muted: #5f6368;
+    --border: #e0e3e7;
+    --primary: #1a73e8;
+    --primary-hover: #1557b0;
+    --primary-text: #ffffff;
+    --danger: #d93025;
+    --danger-bg: #fce8e6;
+    --success: #188038;
+    --warn: #b06000;
+    --warn-bg: #fef7e0;
+    --shadow-sm: 0 1px 2px rgba(0,0,0,0.08);
+    --shadow-md: 0 4px 16px rgba(0,0,0,0.14);
+    --shadow-lg: 0 12px 36px rgba(0,0,0,0.24);
+    --radius-sm: 8px;
+    --radius-md: 12px;
+    --radius-lg: 20px;
+    --sidebar-w: 248px;
+    --topbar-h: 64px;
+    --tile-bg: #e8eaed;
+    --scrim: rgba(0,0,0,0.55);
+  }
+  [data-theme="dark"] {
+    --bg: #131314;
+    --bg-surface: #1e1f20;
+    --bg-surface-2: #282a2c;
+    --bg-hover: #303235;
+    --bg-active: #004a77;
+    --text: #e3e3e3;
+    --text-muted: #9aa0a6;
+    --border: #333639;
+    --primary: #8ab4f8;
+    --primary-hover: #aecbfa;
+    --primary-text: #062e6f;
+    --danger: #f28b82;
+    --danger-bg: #410e0b;
+    --success: #81c995;
+    --warn: #fdd663;
+    --warn-bg: #3b2d06;
+    --tile-bg: #242628;
+    --shadow-sm: 0 1px 3px rgba(0,0,0,0.35);
+    --shadow-md: 0 4px 18px rgba(0,0,0,0.45);
+    --shadow-lg: 0 12px 40px rgba(0,0,0,0.65);
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; overflow: hidden; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; background: var(--bg); color: var(--text); font-size: 14px; }
+  button, input, select { font: inherit; color: inherit; }
+  button { cursor: pointer; border: none; background: none; }
+  a { color: var(--primary); }
+
+  /* Layout */
+  .app { display: grid; grid-template-rows: auto var(--topbar-h) 1fr; grid-template-columns: var(--sidebar-w) 1fr; height: 100vh; width: 100vw; }
+  .banner { grid-column: 1 / -1; background: var(--warn-bg); color: var(--warn); padding: 8px 16px; font-size: 13px; display: none; align-items: center; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--border); }
+  .banner.show { display: flex; }
+  .banner code { background: rgba(0,0,0,0.1); padding: 2px 6px; border-radius: 4px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+  /* Topbar */
+  .topbar { grid-column: 1 / -1; height: var(--topbar-h); display: flex; align-items: center; gap: 12px; padding: 0 16px; border-bottom: 1px solid var(--border); background: var(--bg); z-index: 20; }
+  .brand { display: flex; align-items: center; gap: 10px; width: calc(var(--sidebar-w) - 16px); flex-shrink: 0; font-weight: 600; font-size: 19px; letter-spacing: -0.3px; }
+  .brand svg { width: 28px; height: 28px; flex-shrink: 0; }
+
+  .search-wrap { flex: 1; max-width: 680px; position: relative; display: flex; align-items: center; background: var(--bg-surface-2); border-radius: 28px; padding: 0 14px; height: 44px; transition: box-shadow 0.15s, background 0.15s; }
+  .search-wrap:focus-within { background: var(--bg); box-shadow: 0 1px 6px rgba(0,0,0,0.18); outline: 1px solid var(--border); }
+  .search-wrap svg { width: 18px; height: 18px; color: var(--text-muted); flex-shrink: 0; }
+  .search-wrap input { flex: 1; background: transparent; border: none; outline: none; padding: 0 10px; font-size: 14px; }
+
+  .topbar-actions { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+  .icon-btn { width: 38px; height: 38px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; color: var(--text-muted); transition: background 0.15s, color 0.15s; }
+  .icon-btn:hover { background: var(--bg-hover); color: var(--text); }
+  .icon-btn.active { background: var(--bg-active); color: var(--primary); }
+  .icon-btn svg { width: 20px; height: 20px; }
+
+  .btn { display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: 20px; font-weight: 500; font-size: 13px; transition: background 0.15s, opacity 0.15s; white-space: nowrap; }
+  .btn-primary { background: var(--primary); color: var(--primary-text); }
+  .btn-primary:hover { background: var(--primary-hover); }
+  .btn-tonal { background: var(--bg-surface-2); color: var(--text); }
+  .btn-tonal:hover { background: var(--bg-hover); }
+  .btn-danger { background: var(--danger); color: #fff; }
+  .btn-danger:hover { opacity: 0.9; }
+  .btn-outline { border: 1px solid var(--border); background: transparent; }
+  .btn-outline:hover { background: var(--bg-hover); }
+  .btn-sm { padding: 5px 11px; font-size: 12px; }
+  .btn:disabled { opacity: 0.45; pointer-events: none; }
+  .btn svg { width: 16px; height: 16px; }
+
+  /* Sidebar */
+  .sidebar { border-right: 1px solid var(--border); background: var(--bg); padding: 12px 10px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+  .nav-item { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-radius: 24px; color: var(--text); font-weight: 500; font-size: 14px; text-align: left; width: 100%; transition: background 0.12s; }
+  .nav-item:hover { background: var(--bg-hover); }
+  .nav-item.active { background: var(--bg-active); color: var(--primary); }
+  .nav-item svg { width: 20px; height: 20px; flex-shrink: 0; }
+  .nav-item .badge { margin-left: auto; font-size: 12px; color: var(--text-muted); font-weight: 400; }
+  .nav-section { margin-top: 12px; padding: 6px 14px 4px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.6px; color: var(--text-muted); display: flex; align-items: center; justify-content: space-between; }
+  .sidebar-footer { margin-top: auto; padding-top: 12px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--text-muted); }
+  .storage-box { padding: 8px 12px; background: var(--bg-surface); border-radius: var(--radius-sm); }
+  .storage-bar { height: 5px; background: var(--bg-surface-2); border-radius: 4px; overflow: hidden; margin-top: 6px; }
+  .storage-bar > div { height: 100%; background: var(--primary); width: 0%; transition: width 0.3s; }
+
+  /* Main Area */
+  .main { display: flex; flex-direction: column; overflow: hidden; position: relative; background: var(--bg); }
+
+  /* Filter bar */
+  .filter-bar { display: none; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 20px; border-bottom: 1px solid var(--border); background: var(--bg-surface); font-size: 13px; }
+  .filter-bar.open { display: flex; }
+  .filter-field { display: flex; align-items: center; gap: 6px; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 4px 8px; }
+  .filter-field label { font-size: 11px; color: var(--text-muted); text-transform: uppercase; font-weight: 600; }
+  .filter-field select, .filter-field input { border: none; background: transparent; outline: none; font-size: 13px; max-width: 170px; }
+
+  /* Progress Bar Strip */
+  .progress-strip { display: none; align-items: center; gap: 12px; padding: 8px 20px; background: var(--bg-surface); border-bottom: 1px solid var(--border); font-size: 13px; }
+  .progress-strip.show { display: flex; }
+  .progress-track { flex: 1; max-width: 340px; height: 6px; background: var(--bg-surface-2); border-radius: 4px; overflow: hidden; }
+  .progress-fill { height: 100%; background: var(--primary); width: 0%; transition: width 0.15s; }
+
+  /* Subheader for views */
+  .view-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 24px 10px; flex-wrap: wrap; border-bottom: 1px solid var(--border); }
+  .view-title { font-size: 20px; font-weight: 600; display: flex; align-items: center; gap: 10px; }
+  .view-subtitle { font-size: 13px; color: var(--text-muted); font-weight: 400; }
+  .view-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .zoom-slider { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-muted); }
+  .zoom-slider input { width: 80px; accent-color: var(--primary); }
+
+  /* Bulk action bar */
+  .bulk-bar { display: none; position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 30; background: var(--bg); border: 1px solid var(--border); box-shadow: var(--shadow-md); border-radius: 28px; padding: 6px 14px; align-items: center; gap: 8px; max-width: calc(100% - 32px); flex-wrap: wrap; }
+  .bulk-bar.show { display: flex; }
+  .bulk-count { font-weight: 600; padding: 0 8px; color: var(--primary); }
+
+  /* Virtualized Timeline Viewport */
+  .viewport-wrap { flex: 1; position: relative; overflow: hidden; display: flex; }
+  .vscroll { flex: 1; overflow-y: auto; overflow-x: hidden; position: relative; padding: 0 42px 0 24px; scroll-behavior: auto; }
+  .vspacer { position: relative; width: 100%; }
+  .vrow { position: absolute; left: 0; right: 0; }
+
+  .row-month { display: flex; align-items: flex-end; padding-bottom: 6px; font-size: 19px; font-weight: 600; color: var(--text); letter-spacing: -0.2px; }
+  .row-day { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500; color: var(--text-muted); }
+  .row-day .day-check { width: 16px; height: 16px; accent-color: var(--primary); cursor: pointer; opacity: 0.65; }
+  .row-day:hover .day-check, .row-day .day-check:checked { opacity: 1; }
+  .row-grid { display: flex; gap: 6px; }
+
+  /* Photo Tile */
+  .tile { position: relative; background: var(--tile-bg); border-radius: 6px; overflow: hidden; cursor: pointer; flex-shrink: 0; user-select: none; transition: transform 0.12s, box-shadow 0.12s; }
+  .tile img { width: 100%; height: 100%; object-fit: cover; display: block; transition: opacity 0.18s; }
+  .tile.selected { outline: 3px solid var(--primary); outline-offset: -3px; }
+  .tile.selected img { transform: scale(0.92); border-radius: 6px; }
+  .tile-check { position: absolute; top: 8px; left: 8px; width: 22px; height: 22px; border-radius: 50%; border: 2px solid rgba(255,255,255,0.9); background: rgba(0,0,0,0.32); display: flex; align-items: center; justify-content: center; opacity: 0; transition: opacity 0.12s, background 0.12s; z-index: 3; }
+  .tile:hover .tile-check, .tile.selected .tile-check, .has-selection .tile-check { opacity: 1; }
+  .tile.selected .tile-check { background: var(--primary); border-color: var(--primary); color: #fff; }
+  .tile-fav { position: absolute; top: 8px; right: 8px; width: 26px; height: 26px; border-radius: 50%; background: rgba(0,0,0,0.38); color: #fff; display: flex; align-items: center; justify-content: center; opacity: 0; transition: opacity 0.12s; z-index: 3; }
+  .tile:hover .tile-fav, .tile-fav.is-fav { opacity: 1; }
+  .tile-fav.is-fav { color: #ff5252; background: rgba(0,0,0,0.55); }
+  .tile-badge { position: absolute; bottom: 6px; right: 6px; background: rgba(0,0,0,0.68); color: #fff; font-size: 11px; font-weight: 600; padding: 2px 6px; border-radius: 4px; display: flex; align-items: center; gap: 4px; pointer-events: none; }
+  .tile-placeholder { width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; color: var(--text-muted); padding: 10px; text-align: center; background: var(--bg-surface-2); }
+  .tile-placeholder .ext-pill { font-size: 11px; font-weight: 700; letter-spacing: 0.5px; padding: 3px 8px; border-radius: 10px; background: var(--bg-hover); color: var(--text); }
+  .tile-placeholder .fname { font-size: 11px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* Year Scrubber */
+  .scrubber { position: absolute; right: 4px; top: 12px; bottom: 12px; width: 34px; display: flex; flex-direction: column; justify-content: space-between; align-items: center; padding: 8px 0; user-select: none; z-index: 10; }
+  .scrubber-year { font-size: 11px; font-weight: 600; color: var(--text-muted); padding: 2px 4px; border-radius: 4px; cursor: pointer; transition: color 0.1s, background 0.1s; }
+  .scrubber-year:hover, .scrubber-year.active { color: var(--primary); background: var(--bg-active); }
+  .scrubber-tip { position: absolute; right: 44px; background: var(--text); color: var(--bg); padding: 4px 10px; border-radius: 14px; font-size: 12px; font-weight: 600; pointer-events: none; display: none; white-space: nowrap; box-shadow: var(--shadow-sm); }
+  .scrubber-tip.show { display: block; }
+
+  /* Non-timeline views (Albums, People, Duplicates, Trash, Empty) */
+  .content-scroll { flex: 1; overflow-y: auto; padding: 20px 24px; }
+  .card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(186px, 1fr)); gap: 18px; }
+  .album-card { background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius-md); overflow: hidden; cursor: pointer; transition: transform 0.15s, box-shadow 0.15s; display: flex; flex-direction: column; }
+  .album-card:hover { transform: translateY(-2px); box-shadow: var(--shadow-sm); }
+  .album-cover { aspect-ratio: 4/3; background: var(--bg-surface-2); display: flex; align-items: center; justify-content: center; overflow: hidden; color: var(--text-muted); position: relative; }
+  .album-cover img { width: 100%; height: 100%; object-fit: cover; }
+  .album-body { padding: 10px 12px; display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .album-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .album-meta { font-size: 12px; color: var(--text-muted); }
+
+  /* People Cards */
+  .people-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(152px, 1fr)); gap: 18px; }
+  .person-card { background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 14px 10px 12px; display: flex; flex-direction: column; align-items: center; gap: 8px; cursor: pointer; position: relative; transition: border-color 0.15s, box-shadow 0.15s; }
+  .person-card:hover { box-shadow: var(--shadow-sm); border-color: var(--primary); }
+  .person-card.selected { border: 2px solid var(--primary); background: var(--bg-active); }
+  .person-avatar { width: 96px; height: 96px; border-radius: 50%; object-fit: cover; background: var(--bg-surface-2); border: 2px solid var(--border); }
+  .person-name { font-weight: 600; font-size: 14px; text-align: center; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .person-count { font-size: 12px; color: var(--text-muted); }
+  .person-select-cb { position: absolute; top: 8px; left: 8px; width: 18px; height: 18px; accent-color: var(--primary); }
+  .person-edit-btn { position: absolute; top: 6px; right: 6px; width: 28px; height: 28px; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: var(--text-muted); }
+  .person-edit-btn:hover { background: var(--bg-hover); color: var(--text); }
+
+  /* Face crop grid (Split mode) */
+  .face-crop-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 12px; margin-top: 12px; }
+  .face-crop-tile { position: relative; border-radius: 10px; overflow: hidden; border: 2px solid transparent; cursor: pointer; background: var(--bg-surface-2); aspect-ratio: 1; }
+  .face-crop-tile.selected { border-color: var(--primary); box-shadow: 0 0 0 2px var(--primary); }
+  .face-crop-tile img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .face-crop-tile .fc-check { position: absolute; top: 6px; left: 6px; width: 18px; height: 18px; accent-color: var(--primary); }
+  .face-crop-tile .fc-open { position: absolute; bottom: 4px; right: 4px; background: rgba(0,0,0,0.65); color: #fff; border-radius: 4px; font-size: 10px; padding: 2px 5px; }
+
+  /* Duplicates view */
+  .dup-group { background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 14px; margin-bottom: 16px; }
+  .dup-group-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; font-size: 13px; color: var(--text-muted); }
+  .dup-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
+  .dup-card { background: var(--bg); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; display: flex; flex-direction: column; }
+  .dup-card.marked { border-color: var(--danger); background: var(--danger-bg); }
+  .dup-preview { aspect-ratio: 16/10; background: var(--tile-bg); overflow: hidden; cursor: pointer; display: flex; align-items: center; justify-content: center; }
+  .dup-preview img { width: 100%; height: 100%; object-fit: contain; }
+  .dup-meta { padding: 10px; font-size: 12px; display: flex; flex-direction: column; gap: 4px; }
+  .dup-path { word-break: break-all; font-weight: 500; color: var(--text); }
+
+  /* Tag pills */
+  .tag-list { display: flex; flex-wrap: wrap; gap: 6px; }
+  .tag-pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 16px; background: var(--bg-surface-2); font-size: 12px; cursor: pointer; }
+  .tag-pill:hover { background: var(--bg-hover); }
+  .tag-pill .x { font-weight: 700; opacity: 0.7; }
+  .tag-pill .x:hover { opacity: 1; color: var(--danger); }
+
+  /* Empty / Welcome State */
+  .empty-state { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 32px; gap: 14px; max-width: 520px; margin: 0 auto; }
+  .empty-state svg { width: 64px; height: 64px; color: var(--primary); opacity: 0.9; }
+  .empty-state h2 { font-size: 22px; font-weight: 600; }
+  .empty-state p { color: var(--text-muted); line-height: 1.5; }
+
+  /* Lightbox */
+  .lightbox { display: none; position: fixed; inset: 0; z-index: 100; background: #000; color: #fff; flex-direction: column; }
+  .lightbox.open { display: flex; }
+  .lb-top { height: 56px; display: flex; align-items: center; justify-content: space-between; padding: 0 14px; background: linear-gradient(to bottom, rgba(0,0,0,0.75), transparent); z-index: 5; }
+  .lb-top .icon-btn { color: #e8eaed; }
+  .lb-top .icon-btn:hover { background: rgba(255,255,255,0.14); color: #fff; }
+  .lb-title { font-size: 14px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 45vw; }
+  .lb-body { flex: 1; display: flex; overflow: hidden; position: relative; }
+  .lb-stage { flex: 1; position: relative; display: flex; align-items: center; justify-content: center; overflow: hidden; user-select: none; }
+  .lb-media-wrap { transform-origin: center center; transition: transform 0.12s ease-out; display: flex; align-items: center; justify-content: center; max-width: 100%; max-height: 100%; }
+  .lb-media-wrap.dragging { transition: none; cursor: grabbing; }
+  .lb-stage img { max-width: 96vw; max-height: calc(100vh - 76px); object-fit: contain; pointer-events: none; }
+  .lb-stage video { max-width: 94vw; max-height: calc(100vh - 84px); outline: none; }
+  .lb-nav { position: absolute; top: 50%; transform: translateY(-50%); width: 48px; height: 48px; border-radius: 50%; background: rgba(0,0,0,0.45); color: #fff; display: flex; align-items: center; justify-content: center; z-index: 4; transition: background 0.15s; }
+  .lb-nav:hover { background: rgba(0,0,0,0.8); }
+  .lb-prev { left: 16px; }
+  .lb-next { right: 16px; }
+
+  .lb-info { width: 340px; max-width: 90vw; background: var(--bg); color: var(--text); border-left: 1px solid var(--border); overflow-y: auto; padding: 18px; display: none; flex-direction: column; gap: 16px; z-index: 6; }
+  .lb-info.open { display: flex; }
+  .info-section h4 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px; color: var(--text-muted); margin-bottom: 8px; }
+  .info-row { display: flex; justify-content: space-between; gap: 10px; padding: 4px 0; font-size: 13px; border-bottom: 1px solid var(--border); }
+  .info-row span:first-child { color: var(--text-muted); flex-shrink: 0; }
+  .info-row span:last-child { text-align: right; word-break: break-word; }
+
+  /* Modals */
+  .modal-backdrop { display: none; position: fixed; inset: 0; background: var(--scrim); z-index: 200; align-items: center; justify-content: center; padding: 16px; }
+  .modal-backdrop.open { display: flex; }
+  .modal { background: var(--bg); color: var(--text); border-radius: var(--radius-md); box-shadow: var(--shadow-lg); width: 100%; max-width: 460px; max-height: 85vh; display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--border); }
+  .modal-head { padding: 16px 20px; font-size: 17px; font-weight: 600; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; }
+  .modal-body { padding: 16px 20px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+  .modal-foot { padding: 12px 20px; border-top: 1px solid var(--border); display: flex; justify-content: flex-end; gap: 8px; }
+  .text-input { width: 100%; padding: 9px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg-surface); outline: none; }
+  .text-input:focus { border-color: var(--primary); }
+
+  /* Toast */
+  .toast-wrap { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); z-index: 300; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
+  .toast { background: #202124; color: #fff; padding: 10px 18px; border-radius: 8px; box-shadow: var(--shadow-md); font-size: 13px; pointer-events: auto; animation: fadeUp 0.18s ease-out; }
+  [data-theme="dark"] .toast { background: #e8eaed; color: #202124; }
+  @keyframes fadeUp { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+
+  /* Face AI Banner */
+  .ai-panel { background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 14px 18px; margin-bottom: 18px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+  .ai-status { display: flex; flex-direction: column; gap: 3px; }
+  .ai-status strong { font-size: 14px; }
+  .ai-status span { font-size: 12px; color: var(--text-muted); }
+  .kbd { display: inline-block; padding: 2px 6px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-surface-2); font-family: ui-monospace, monospace; font-size: 12px; }
+  .shortcut-row { display: flex; justify-content: space-between; padding: 5px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- Secure context / file:// warning banner -->
+  <div id="contextBanner" class="banner">
+    <div>
+      <strong>Local server recommended:</strong> You opened this page via <code>file://</code>. Chrome/Edge restrict the File System Access API and offline model caching on <code>file://</code>. Run <code>python3 -m http.server 8080</code> (or <code>npx --yes serve .</code>) in this folder and open <code>http://localhost:8080/photoshelf.html</code>.
+    </div>
+    <button class="btn btn-sm btn-outline" id="btnDismissBanner">Dismiss</button>
+  </div>
+
+  <!-- Topbar -->
+  <header class="topbar">
+    <div class="brand">
+      <svg viewBox="0 0 28 28" fill="none">
+        <rect x="2" y="4" width="24" height="20" rx="4" fill="var(--primary)" opacity="0.16"/>
+        <rect x="3" y="5" width="22" height="18" rx="3" stroke="var(--primary)" stroke-width="2"/>
+        <circle cx="10" cy="11.5" r="2.2" fill="var(--primary)"/>
+        <path d="M4 20l6.2-6 4.5 4.2 3.3-3.2L24 20" stroke="var(--primary)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <span>PhotoShelf</span>
+    </div>
+
+    <div class="search-wrap">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/></svg>
+      <input id="searchInput" type="search" placeholder="Search filename, folder, tag, camera, or person…" autocomplete="off" />
+      <button class="icon-btn" id="btnToggleFilters" title="Search filters">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M7 12h10M10 18h4"/></svg>
+      </button>
+    </div>
+
+    <div class="topbar-actions">
+      <button class="btn btn-tonal" id="btnPickFolder" title="Choose or switch local root folder">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z"/></svg>
+        <span id="folderBtnLabel">Open Folder</span>
+      </button>
+      <button class="icon-btn" id="btnRescan" title="Rescan folder for new or changed files" disabled>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 11-2.64-6.36M21 3v6h-6"/></svg>
+      </button>
+      <button class="icon-btn" id="btnTheme" title="Toggle light / dark theme (T)">
+        <svg id="themeIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"/></svg>
+      </button>
+      <button class="icon-btn" id="btnShortcuts" title="Keyboard shortcuts (?)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M9.09 9a3 3 0 015.83 1c0 2-3 3-3 3"/><circle cx="12" cy="17" r="0.8" fill="currentColor"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- Sidebar -->
+  <aside class="sidebar">
+    <button class="nav-item active" data-view="photos">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
+      <span>Photos</span>
+      <span class="badge" id="navCountPhotos">0</span>
+    </button>
+    <button class="nav-item" data-view="favourites">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.84 4.61a5.5 5.5 0 00-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 00-7.78 7.78L12 21.23l8.84-8.84a5.5 5.5 0 000-7.78z"/></svg>
+      <span>Favourites</span>
+      <span class="badge" id="navCountFavs">0</span>
+    </button>
+    <button class="nav-item" data-view="people">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="7" r="4"/><path d="M2 21v-2a4 4 0 014-4h6a4 4 0 014 4v2"/><circle cx="17" cy="8" r="3"/><path d="M22 21v-2a3 3 0 00-2.5-2.96"/></svg>
+      <span>People</span>
+      <span class="badge" id="navCountPeople">0</span>
+    </button>
+
+    <div class="nav-section">
+      <span>Library</span>
+      <button class="icon-btn" style="width:24px;height:24px" id="btnNewAlbumSidebar" title="Create album">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+    </div>
+    <button class="nav-item" data-view="albums">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16"/></svg>
+      <span>Albums</span>
+      <span class="badge" id="navCountAlbums">0</span>
+    </button>
+    <button class="nav-item" data-view="tags">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.59 13.41l-7.17 7.17a2 2 0 01-2.83 0L2 12V2h10l8.59 8.59a2 2 0 010 2.82z"/><circle cx="7" cy="7" r="1.2" fill="currentColor"/></svg>
+      <span>Tags</span>
+      <span class="badge" id="navCountTags">0</span>
+    </button>
+
+    <div class="nav-section"><span>Tools</span></div>
+    <button class="nav-item" data-view="duplicates">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
+      <span>Duplicates</span>
+    </button>
+    <button class="nav-item" data-view="trash">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6m3 0V4a1 1 0 011-1h6a1 1 0 011 1v2"/></svg>
+      <span>Trash</span>
+      <span class="badge" id="navCountTrash">0</span>
+    </button>
+
+    <div class="sidebar-footer">
+      <div style="display:flex;gap:6px">
+        <button class="btn btn-sm btn-outline" style="flex:1;justify-content:center" id="btnExportJson" title="Backup metadata, albums, tags & people as JSON">Backup JSON</button>
+        <button class="btn btn-sm btn-outline" style="flex:1;justify-content:center" id="btnImportJson" title="Restore metadata from JSON">Import</button>
+        <input type="file" id="importJsonInput" accept="application/json" style="display:none" />
+      </div>
+      <div class="storage-box">
+        <div id="storageFolderName" style="font-weight:600;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">No folder connected</div>
+        <div id="storageStats">100% local · Never uploads</div>
+        <div class="storage-bar"><div id="storageFill"></div></div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Main content -->
+  <main class="main">
+    <!-- Filter bar -->
+    <div id="filterBar" class="filter-bar">
+      <div class="filter-field"><label>Folder</label><select id="filterFolder"><option value="">All folders</option></select></div>
+      <div class="filter-field"><label>Type</label>
+        <select id="filterType">
+          <option value="">All media</option>
+          <option value="image">Photos</option>
+          <option value="video">Videos</option>
+          <option value="unsupported">HEIC / RAW</option>
+        </select>
+      </div>
+      <div class="filter-field"><label>Tag</label><select id="filterTag"><option value="">Any tag</option></select></div>
+      <div class="filter-field"><label>Camera</label><select id="filterCamera"><option value="">Any camera</option></select></div>
+      <div class="filter-field"><label>From</label><input type="date" id="filterFrom" /></div>
+      <div class="filter-field"><label>To</label><input type="date" id="filterTo" /></div>
+      <div class="filter-field"><label>Sort</label>
+        <select id="filterSort">
+          <option value="date-desc">Newest first</option>
+          <option value="date-asc">Oldest first</option>
+          <option value="name-asc">Name A–Z</option>
+          <option value="size-desc">Largest first</option>
+        </select>
+      </div>
+      <button class="btn btn-sm btn-tonal" id="btnClearFilters">Clear</button>
+    </div>
+
+    <!-- Scan / Background Task Progress Strip -->
+    <div id="progressStrip" class="progress-strip">
+      <span id="progressLabel">Scanning…</span>
+      <div class="progress-track"><div id="progressFill" class="progress-fill"></div></div>
+      <span id="progressMeta" style="color:var(--text-muted);font-variant-numeric:tabular-nums;"></span>
+      <button class="btn btn-sm btn-tonal" id="btnProgressPause">Pause</button>
+      <button class="btn btn-sm btn-outline" id="btnProgressStop">Stop</button>
+    </div>
+
+    <!-- Floating Bulk Action Bar -->
+    <div id="bulkBar" class="bulk-bar">
+      <span class="bulk-count" id="bulkCount">0 selected</span>
+      <button class="btn btn-sm btn-tonal" id="bulkFav" title="Toggle Favourite">♥ Favourite</button>
+      <button class="btn btn-sm btn-tonal" id="bulkAlbum">+ Album</button>
+      <button class="btn btn-sm btn-tonal" id="bulkRemoveAlbum" style="display:none">Remove from Album</button>
+      <button class="btn btn-sm btn-tonal" id="bulkTag">+ Tag</button>
+      <button class="btn btn-sm btn-tonal" id="bulkExport">Export Files</button>
+      <button class="btn btn-sm btn-danger" id="bulkTrash">Move to _Trash</button>
+      <button class="btn btn-sm btn-outline" id="bulkClear">Clear</button>
+    </div>
+
+    <!-- Dynamic View Header -->
+    <div id="viewHeader" class="view-header" style="display:none">
+      <div class="view-title">
+        <button class="icon-btn" id="btnViewBack" style="display:none" title="Back">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+        </button>
+        <span id="viewTitleText">Photos</span>
+        <span class="view-subtitle" id="viewSubtitleText"></span>
+      </div>
+      <div class="view-controls" id="viewControls"></div>
+    </div>
+
+    <!-- Virtualized Timeline Viewport -->
+    <div id="timelineWrap" class="viewport-wrap" style="display:none">
+      <div id="vscroll" class="vscroll">
+        <div id="vspacer" class="vspacer"></div>
+      </div>
+      <div id="scrubber" class="scrubber"></div>
+      <div id="scrubberTip" class="scrubber-tip"></div>
+    </div>
+
+    <!-- Non-Timeline Content Container -->
+    <div id="contentScroll" class="content-scroll" style="display:none"></div>
+
+    <!-- Welcome / Reconnect Empty State -->
+    <div id="emptyState" class="empty-state">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+        <rect x="3" y="4" width="18" height="16" rx="2.5"/>
+        <circle cx="8.5" cy="9.5" r="1.5"/>
+        <path d="M21 15l-5-5L5 20"/>
+      </svg>
+      <h2 id="emptyTitle">Welcome to PhotoShelf</h2>
+      <p id="emptyDesc">Pick a photo folder on your computer to organise it like Google Photos. Everything stays 100% on your machine—originals are never modified, and metadata is cached locally in IndexedDB.</p>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center;">
+        <button class="btn btn-primary" id="btnEmptyPrimary">Choose Photo Folder</button>
+        <button class="btn btn-tonal" id="btnEmptySecondary" style="display:none">Pick Different Folder</button>
+      </div>
+    </div>
+  </main>
+</div>
+
+<!-- Full-Screen Lightbox -->
+<div id="lightbox" class="lightbox">
+  <div class="lb-top">
+    <div style="display:flex;align-items:center;gap:8px;">
+      <button class="icon-btn" id="lbClose" title="Close (Esc)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+      </button>
+      <span class="lb-title" id="lbTitle"></span>
+    </div>
+    <div style="display:flex;align-items:center;gap:4px;">
+      <button class="icon-btn" id="lbZoomOut" title="Zoom out (-)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35M8 11h6"/></svg>
+      </button>
+      <button class="icon-btn" id="lbZoomIn" title="Zoom in (+)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35M11 8v6M8 11h6"/></svg>
+      </button>
+      <button class="icon-btn" id="lbRotate" title="Rotate 90° view-only (R)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 11-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>
+      </button>
+      <button class="icon-btn" id="lbSlideshow" title="Slideshow (Space)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+      </button>
+      <button class="icon-btn" id="lbFav" title="Favourite (F)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.84 4.61a5.5 5.5 0 00-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 00-7.78 7.78L12 21.23l8.84-8.84a5.5 5.5 0 000-7.78z"/></svg>
+      </button>
+      <button class="icon-btn" id="lbTrash" title="Move to _Trash (Delete)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/></svg>
+      </button>
+      <button class="icon-btn" id="lbInfoBtn" title="EXIF & Info (I)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/></svg>
+      </button>
+    </div>
+  </div>
+  <div class="lb-body">
+    <div class="lb-stage" id="lbStage">
+      <button class="lb-nav lb-prev" id="lbPrev" title="Previous (←)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="26" height="26"><path d="M15 18l-6-6 6-6"/></svg>
+      </button>
+      <div class="lb-media-wrap" id="lbMediaWrap"></div>
+      <button class="lb-nav lb-next" id="lbNext" title="Next (→)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="26" height="26"><path d="M9 18l6-6-6-6"/></svg>
+      </button>
+    </div>
+    <aside class="lb-info" id="lbInfo"></aside>
+  </div>
+</div>
+
+<!-- Generic Modal -->
+<div id="modalBackdrop" class="modal-backdrop">
+  <div class="modal">
+    <div class="modal-head">
+      <span id="modalTitle">Modal</span>
+      <button class="icon-btn" id="modalClose">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="modal-body" id="modalBody"></div>
+    <div class="modal-foot" id="modalFoot"></div>
+  </div>
+</div>
+
+<div id="toastWrap" class="toast-wrap"></div>
+
+<script>
+(() => {
+'use strict';
+
+/* ============================================================================
+   1. CONSTANTS & SUPPORTED FORMATS
+   ============================================================================ */
+const DB_NAME = 'PhotoShelfDB';
+const DB_VERSION = 1;
+const TRASH_DIR = '_Trash';
+
+// Pinned @vladmandic/human version for optional People view (cached offline in IndexedDB)
+const HUMAN_VERSION = '3.3.6';
+const HUMAN_CDN_BASE = `https://cdn.jsdelivr.net/npm/@vladmandic/human@${HUMAN_VERSION}/`;
+const HUMAN_SCRIPT_URL = `${HUMAN_CDN_BASE}dist/human.js`;
+const HUMAN_MODELS_BASE = `${HUMAN_CDN_BASE}models/`;
+
+const IMAGE_EXTS = new Set(['jpg', 'jpeg', 'png', 'webp', 'gif']);
+const VIDEO_EXTS = new Set(['mp4', 'webm']);
+const UNSUPPORTED_EXTS = new Set(['heic', 'heif', 'raw', 'cr2', 'cr3', 'nef', 'arw', 'dng', 'orf', 'rw2', 'raf', 'pef', 'srw']);
+
+const MONTH_NAMES = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+const DAY_NAMES = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+
+/* ============================================================================
+   2. APPLICATION STATE
+   ============================================================================ */
+const state = {
+  db: null,
+  rootHandle: null,
+  hasPermission: false,
+  dirHandleCache: new Map(), // relative folder path -> FileSystemDirectoryHandle
+
+  filesById: new Map(),      // id -> file metadata record
+  albumsById: new Map(),     // id -> album record
+  peopleById: new Map(),     // personId -> person record
+  facesById: new Map(),      // faceId -> face record (excluding thumbBlob in RAM? keep lightweight ref)
+  facesByFile: new Map(),    // fileId -> Set<faceId>
+
+  view: 'photos',            // photos | favourites | people | personDetail | albums | albumDetail | tags | duplicates | trash
+  activeAlbumId: null,
+  activePersonId: null,
+  personManageFaces: false,
+
+  // Filtering & search
+  searchQuery: '',
+  filterFolder: '',
+  filterType: '',
+  filterTag: '',
+  filterCamera: '',
+  filterFrom: '',
+  filterTo: '',
+  sortBy: 'date-desc',
+
+  // Virtualized list
+  filteredItems: [],         // array of file records currently displayed
+  rows: [],                  // layout rows for virtual scroller
+  totalHeight: 0,
+  yearOffsets: [],           // [{ year, top }]
+  tileSize: 185,
+  colCount: 5,
+
+  // Selection
+  selectedIds: new Set(),
+  lastClickedId: null,
+  selectedPeopleIds: new Set(),
+  selectedFaceIds: new Set(),
+
+  // Scan / Background tasks
+  scanActive: false,
+  scanPaused: false,
+  scanAbort: false,
+
+  // Face AI
+  faceThreshold: 0.62,
+  faceScanActive: false,
+  faceScanPaused: false,
+  faceScanAbort: false,
+  faceWorker: null,
+  faceWorkerReady: false,
+
+  // Duplicates
+  dupGroups: [],
+  dupScanAbort: false,
+  dupSelectedTrash: new Set(),
+
+  // Lightbox
+  lbOpen: false,
+  lbIndex: -1,
+  lbZoom: 1,
+  lbPanX: 0,
+  lbPanY: 0,
+  lbRot: 0,
+  lbInfoOpen: false,
+  lbSlideshowTimer: null,
+  lbObjectUrl: null,
+};
+
+/* ============================================================================
+   3. DOM REFERENCES & UTILITIES
+   ============================================================================ */
+const $ = id => document.getElementById(id);
+const fmtBytes = b => {
+  if (!b) return '0 B';
+  const u = ['B','KB','MB','GB','TB'];
+  const i = Math.min(u.length - 1, Math.floor(Math.log(b) / Math.log(1024)));
+  return `${(b / Math.pow(1024, i)).toFixed(i ? 1 : 0)} ${u[i]}`;
+};
+const fmtDate = ms => {
+  const d = new Date(ms);
+  return d.toLocaleString(undefined, { year:'numeric', month:'short', day:'numeric', hour:'2-digit', minute:'2-digit' });
+};
+const extOf = name => {
+  const i = name.lastIndexOf('.');
+  return i > 0 ? name.slice(i + 1).toLowerCase() : '';
+};
+const classifyExt = ext => {
+  if (IMAGE_EXTS.has(ext)) return 'image';
+  if (VIDEO_EXTS.has(ext)) return 'video';
+  if (UNSUPPORTED_EXTS.has(ext)) return 'unsupported';
+  return null;
+};
+const uid = (prefix = 'id') => `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+const escHtml = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+function toast(msg, duration = 3200) {
+  const el = document.createElement('div');
+  el.className = 'toast';
+  el.textContent = msg;
+  $('toastWrap').appendChild(el);
+  setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity 0.2s'; setTimeout(() => el.remove(), 220); }, duration);
+}
+
+/* ============================================================================
+   4. INDEXEDDB LAYER
+   ============================================================================ */
+const DB = {
+  open() {
+    return new Promise((resolve, reject) => {
+      const req = indexedDB.open(DB_NAME, DB_VERSION);
+      req.onupgradeneeded = e => {
+        const db = e.target.result;
+        if (!db.objectStoreNames.contains('settings')) db.createObjectStore('settings', { keyPath: 'key' });
+        if (!db.objectStoreNames.contains('files')) {
+          const s = db.createObjectStore('files', { keyPath: 'id' });
+          s.createIndex('dateTaken', 'dateTaken');
+          s.createIndex('size', 'size');
+          s.createIndex('trashed', 'trashed');
+        }
+        if (!db.objectStoreNames.contains('thumbs')) db.createObjectStore('thumbs', { keyPath: 'id' });
+        if (!db.objectStoreNames.contains('albums')) db.createObjectStore('albums', { keyPath: 'id' });
+        if (!db.objectStoreNames.contains('faces')) {
+          const f = db.createObjectStore('faces', { keyPath: 'faceId' });
+          f.createIndex('fileId', 'fileId');
+          f.createIndex('personId', 'personId');
+        }
+        if (!db.objectStoreNames.contains('people')) db.createObjectStore('people', { keyPath: 'personId' });
+        if (!db.objectStoreNames.contains('assetCache')) db.createObjectStore('assetCache', { keyPath: 'url' });
+      };
+      req.onsuccess = () => { state.db = req.result; resolve(state.db); };
+      req.onerror = () => reject(req.error);
+    });
+  },
+  get(store, key) {
+    return new Promise((resolve, reject) => {
+      const tx = state.db.transaction(store, 'readonly');
+      const req = tx.objectStore(store).get(key);
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  },
+  getAll(store) {
+    return new Promise((resolve, reject) => {
+      const tx = state.db.transaction(store, 'readonly');
+      const req = tx.objectStore(store).getAll();
+      req.onsuccess = () => resolve(req.result || []);
+      req.onerror = () => reject(req.error);
+    });
+  },
+  put(store, val) {
+    return new Promise((resolve, reject) => {
+      const tx = state.db.transaction(store, 'readwrite');
+      tx.objectStore(store).put(val);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  },
+  putMany(store, items) {
+    if (!items.length) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      const tx = state.db.transaction(store, 'readwrite');
+      const os = tx.objectStore(store);
+      for (const it of items) os.put(it);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  },
+  del(store, key) {
+    return new Promise((resolve, reject) => {
+      const tx = state.db.transaction(store, 'readwrite');
+      tx.objectStore(store).delete(key);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  },
+  clear(store) {
+    return new Promise((resolve, reject) => {
+      const tx = state.db.transaction(store, 'readwrite');
+      tx.objectStore(store).clear();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+};
+
+/* ============================================================================
+   5. BOUNDED OBJECT URL LRU CACHE (REVOKES UNUSED URLS)
+   ============================================================================ */
+class ObjectURLCache {
+  constructor(maxSize = 320) {
+    this.maxSize = maxSize;
+    this.map = new Map(); // key -> url
+  }
+  get(key) {
+    if (!this.map.has(key)) return null;
+    const url = this.map.get(key);
+    this.map.delete(key);
+    this.map.set(key, url);
+    return url;
+  }
+  set(key, blob) {
+    if (this.map.has(key)) {
+      URL.revokeObjectURL(this.map.get(key));
+      this.map.delete(key);
+    }
+    const url = URL.createObjectURL(blob);
+    this.map.set(key, url);
+    while (this.map.size > this.maxSize) {
+      const oldestKey = this.map.keys().next().value;
+      URL.revokeObjectURL(this.map.get(oldestKey));
+      this.map.delete(oldestKey);
+    }
+    return url;
+  }
+  revoke(key) {
+    if (this.map.has(key)) {
+      URL.revokeObjectURL(this.map.get(key));
+      this.map.delete(key);
+    }
+  }
+  clearAll() {
+    for (const url of this.map.values()) URL.revokeObjectURL(url);
+    this.map.clear();
+  }
+}
+const thumbURLCache = new ObjectURLCache(360);
+const faceURLCache = new ObjectURLCache(400);
+
+/* ============================================================================
+   6. PURE-JS EXIF & DIMENSION PARSER (FAST 128KB SLICE)
+   ============================================================================ */
+function parseExifDate(str) {
+  if (!str || typeof str !== 'string') return null;
+  const m = str.trim().match(/^(\d{4})[:\-](\d{2})[:\-](\d{2})\s+(\d{2}):(\d{2}):(\d{2})/);
+  if (!m) return null;
+  const y = +m[1], mo = +m[2] - 1, d = +m[3], h = +m[4], mi = +m[5], s = +m[6];
+  if (y < 1971 || y > 2100) return null;
+  const t = new Date(y, mo, d, h, mi, s).getTime();
+  return Number.isFinite(t) ? t : null;
+}
+
+function readAscii(view, offset, length) {
+  let out = '';
+  const end = Math.min(view.byteLength, offset + length);
+  for (let i = offset; i < end; i++) {
+    const c = view.getUint8(i);
+    if (c === 0) break;
+    out += String.fromCharCode(c);
+  }
+  return out.trim();
+}
+
+function parseTiffExif(view, tiffStart) {
+  if (tiffStart + 8 > view.byteLength) return {};
+  const bom = view.getUint16(tiffStart, false);
+  const le = bom === 0x4949;
+  if (!le && bom !== 0x4D4D) return {};
+  if (view.getUint16(tiffStart + 2, le) !== 0x002A) return {};
+  const ifd0Off = view.getUint32(tiffStart + 4, le);
+
+  const readTagVal = (entryOff) => {
+    const type = view.getUint16(entryOff + 2, le);
+    const count = view.getUint32(entryOff + 4, le);
+    const sizes = { 1:1, 2:1, 3:2, 4:4, 5:8, 7:1, 9:4, 10:8 };
+    const totalBytes = (sizes[type] || 1) * count;
+    const valOff = totalBytes <= 4 ? entryOff + 8 : tiffStart + view.getUint32(entryOff + 8, le);
+    if (valOff < 0 || valOff + totalBytes > view.byteLength) return null;
+    if (type === 2) return readAscii(view, valOff, count);
+    if (type === 3) return count === 1 ? view.getUint16(valOff, le) : Array.from({length: Math.min(count, 4)}, (_, k) => view.getUint16(valOff + k*2, le));
+    if (type === 4) return view.getUint32(valOff, le);
+    if (type === 5) {
+      const readRat = off => {
+        const n = view.getUint32(off, le), d = view.getUint32(off + 4, le);
+        return d ? n / d : 0;
+      };
+      return count === 1 ? readRat(valOff) : Array.from({length: Math.min(count, 3)}, (_, k) => readRat(valOff + k*8));
+    }
+    if (type === 10) {
+      const n = view.getInt32(valOff, le), d = view.getInt32(valOff + 4, le);
+      return d ? n / d : 0;
+    }
+    return null;
+  };
+
+  const readIFD = (relOff) => {
+    const map = {};
+    const absOff = tiffStart + relOff;
+    if (absOff + 2 > view.byteLength) return map;
+    const count = view.getUint16(absOff, le);
+    for (let i = 0; i < count; i++) {
+      const eOff = absOff + 2 + i * 12;
+      if (eOff + 12 > view.byteLength) break;
+      const tag = view.getUint16(eOff, le);
+      map[tag] = readTagVal(eOff);
+    }
+    return map;
+  };
+
+  const ifd0 = readIFD(ifd0Off);
+  const exifIfd = ifd0[0x8769] ? readIFD(ifd0[0x8769]) : {};
+  const gpsIfd = ifd0[0x8825] ? readIFD(ifd0[0x8825]) : {};
+
+  const out = {};
+  const make = (ifd0[0x010F] || '').trim();
+  const model = (ifd0[0x0110] || '').trim();
+  if (make || model) {
+    out.camera = model.toLowerCase().startsWith(make.toLowerCase()) ? model : `${make} ${model}`.trim();
+  }
+  if (ifd0[0x0112]) out.orientation = ifd0[0x0112];
+  const dtStr = exifIfd[0x9003] || exifIfd[0x9004] || ifd0[0x0132];
+  const parsedDt = parseExifDate(dtStr);
+  if (parsedDt) out.dateTaken = parsedDt;
+
+  if (exifIfd[0x829D]) out.fNumber = +Number(exifIfd[0x829D]).toFixed(1);
+  if (exifIfd[0x829A]) {
+    const exp = exifIfd[0x829A];
+    out.exposure = exp >= 1 ? `${Number(exp.toFixed(1))}s` : `1/${Math.round(1 / exp)}s`;
+  }
+  if (exifIfd[0x8827]) out.iso = Array.isArray(exifIfd[0x8827]) ? exifIfd[0x8827][0] : exifIfd[0x8827];
+  if (exifIfd[0x920A]) out.focalLength = `${Math.round(exifIfd[0x920A])}mm`;
+  if (exifIfd[0xA434]) out.lens = exifIfd[0xA434];
+  if (exifIfd[0xA002]) out.width = exifIfd[0xA002];
+  if (exifIfd[0xA003]) out.height = exifIfd[0xA003];
+
+  if (Array.isArray(gpsIfd[0x0002]) && Array.isArray(gpsIfd[0x0004])) {
+    const toDeg = arr => arr[0] + arr[1] / 60 + arr[2] / 3600;
+    let lat = toDeg(gpsIfd[0x0002]);
+    let lon = toDeg(gpsIfd[0x0004]);
+    if (gpsIfd[0x0001] === 'S') lat = -lat;
+    if (gpsIfd[0x0003] === 'W') lon = -lon;
+    if (Number.isFinite(lat) && Number.isFinite(lon)) {
+      out.gps = `${lat.toFixed(5)}, ${lon.toFixed(5)}`;
+    }
+  }
+  return out;
+}
+
+async function parseMetadataFromFile(file, ext) {
+  const result = { dateTaken: file.lastModified, dateSource: 'mtime', camera: '', width: 0, height: 0, exif: {} };
+  try {
+    const sliceLen = Math.min(file.size, 131072);
+    const buf = await file.slice(0, sliceLen).arrayBuffer();
+    const view = new DataView(buf);
+    if (view.byteLength < 12) return result;
+
+    // JPEG
+    if (view.getUint16(0, false) === 0xFFD8) {
+      let off = 2;
+      while (off + 4 < view.byteLength) {
+        if (view.getUint8(off) !== 0xFF) break;
+        while (off < view.byteLength && view.getUint8(off) === 0xFF) off++;
+        if (off >= view.byteLength) break;
+        const marker = view.getUint8(off++);
+        if (marker === 0xD9 || marker === 0xDA) break;
+        if (marker === 0x01 || (marker >= 0xD0 && marker <= 0xD7)) continue;
+        if (off + 2 > view.byteLength) break;
+        const len = view.getUint16(off, false);
+        if (len < 2 || off + len > view.byteLength) break;
+
+        if (marker === 0xE1 && len > 8 && readAscii(view, off + 2, 4) === 'Exif') {
+          const exif = parseTiffExif(view, off + 8);
+          if (exif.dateTaken) { result.dateTaken = exif.dateTaken; result.dateSource = 'exif'; }
+          if (exif.camera) result.camera = exif.camera;
+          if (exif.width) result.width = exif.width;
+          if (exif.height) result.height = exif.height;
+          result.exif = exif;
+        } else if ((marker === 0xC0 || marker === 0xC2) && len >= 7) {
+          result.height = view.getUint16(off + 3, false);
+          result.width = view.getUint16(off + 5, false);
+        }
+        off += len;
+      }
+    }
+    // PNG
+    else if (view.getUint32(0, false) === 0x89504E47 && view.byteLength >= 24) {
+      result.width = view.getUint32(16, false);
+      result.height = view.getUint32(20, false);
+    }
+    // TIFF-based RAW (CR2, NEF, ARW, DNG, PEF, etc.)
+    else if (view.getUint16(0, false) === 0x4949 || view.getUint16(0, false) === 0x4D4D) {
+      const exif = parseTiffExif(view, 0);
+      if (exif.dateTaken) { result.dateTaken = exif.dateTaken; result.dateSource = 'exif'; }
+      if (exif.camera) result.camera = exif.camera;
+      if (exif.width) result.width = exif.width;
+      if (exif.height) result.height = exif.height;
+      result.exif = exif;
+    }
+  } catch (_) {}
+  return result;
+}
+
+/* ============================================================================
+   7. FILE SYSTEM ACCESS HELPERS (SAFE COPY-VERIFY TRASH, RESTORE, EXPORT)
+   ============================================================================ */
+const FSA = {
+  async ensurePermission(mode = 'readwrite') {
+    if (!state.rootHandle) return false;
+    try {
+      const q = await state.rootHandle.queryPermission({ mode });
+      if (q === 'granted') { state.hasPermission = true; return true; }
+      const r = await state.rootHandle.requestPermission({ mode });
+      state.hasPermission = (r === 'granted');
+      return state.hasPermission;
+    } catch (e) {
+      console.error('Permission error', e);
+      return false;
+    }
+  },
+
+  async getDirHandle(relFolder, create = false) {
+    if (!relFolder) return state.rootHandle;
+    if (!create && state.dirHandleCache.has(relFolder)) return state.dirHandleCache.get(relFolder);
+    let cur = state.rootHandle;
+    const parts = relFolder.split('/').filter(Boolean);
+    let built = '';
+    for (const p of parts) {
+      built = built ? `${built}/${p}` : p;
+      if (!create && state.dirHandleCache.has(built)) {
+        cur = state.dirHandleCache.get(built);
+      } else {
+        cur = await cur.getDirectoryHandle(p, { create });
+        state.dirHandleCache.set(built, cur);
+      }
+    }
+    return cur;
+  },
+
+  async getFileHandle(relPath) {
+    const parts = relPath.split('/');
+    const name = parts.pop();
+    const dir = await this.getDirHandle(parts.join('/'), false);
+    return dir.getFileHandle(name);
+  },
+
+  async getFile(relPath) {
+    const fh = await this.getFileHandle(relPath);
+    return fh.getFile();
+  },
+
+  async computeSha256(file) {
+    // For files up to 150MB, direct SubtleCrypto digest; for huge videos, hash head+mid+tail+size or stream chunks
+    if (file.size <= 150 * 1024 * 1024) {
+      const buf = await file.arrayBuffer();
+      const digest = await crypto.subtle.digest('SHA-256', buf);
+      return Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
+    }
+    // Chunked verification fallback for very large videos (>150MB)
+    const sampleSize = 4 * 1024 * 1024;
+    const parts = [
+      await file.slice(0, sampleSize).arrayBuffer(),
+      await file.slice(Math.floor(file.size / 2), Math.floor(file.size / 2) + sampleSize).arrayBuffer(),
+      await file.slice(Math.max(0, file.size - sampleSize), file.size).arrayBuffer()
+    ];
+    const combined = new Uint8Array(parts.reduce((s, p) => s + p.byteLength, 0) + 8);
+    new DataView(combined.buffer).setFloat64(0, file.size);
+    let off = 8;
+    for (const p of parts) { combined.set(new Uint8Array(p), off); off += p.byteLength; }
+    const digest = await crypto.subtle.digest('SHA-256', combined);
+    return 'large_' + Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
+  },
+
+  // Copy file to destination dir handle, then VERIFY size & hash match before returning
+  async copyAndVerify(srcFile, destDirHandle, destName) {
+    const destHandle = await destDirHandle.getFileHandle(destName, { create: true });
+    const writable = await destHandle.createWritable();
+    await srcFile.stream().pipeTo(writable);
+    const copiedFile = await destHandle.getFile();
+    if (copiedFile.size !== srcFile.size) {
+      try { await destDirHandle.removeEntry(destName); } catch (_) {}
+      throw new Error(`Copy verification failed (size mismatch: ${copiedFile.size} vs ${srcFile.size})`);
+    }
+    const [h1, h2] = await Promise.all([this.computeSha256(srcFile), this.computeSha256(copiedFile)]);
+    if (h1 !== h2) {
+      try { await destDirHandle.removeEntry(destName); } catch (_) {}
+      throw new Error('Copy verification failed (SHA-256 mismatch)');
+    }
+    return destHandle;
+  },
+
+  async moveToTrash(rec) {
+    if (!await this.ensurePermission('readwrite')) throw new Error('Write permission denied');
+    const parts = rec.id.split('/');
+    const fileName = parts.pop();
+    const folderPath = parts.join('/');
+    const parentDir = await this.getDirHandle(folderPath, false);
+    const srcHandle = await parentDir.getFileHandle(fileName);
+    const srcFile = await srcHandle.getFile();
+
+    const trashDir = await state.rootHandle.getDirectoryHandle(TRASH_DIR, { create: true });
+    const safeTrashName = `${Date.now()}_${rec.id.replace(/[\/\\:*?"<>|]/g, '__')}`;
+
+    await this.copyAndVerify(srcFile, trashDir, safeTrashName);
+    // Only remove original AFTER copy is verified
+    await parentDir.removeEntry(fileName);
+
+    rec.trashed = true;
+    rec.trashName = safeTrashName;
+    rec.trashedAt = Date.now();
+    await DB.put('files', rec);
+  },
+
+  async restoreFromTrash(rec) {
+    if (!await this.ensurePermission('readwrite')) throw new Error('Write permission denied');
+    const trashDir = await state.rootHandle.getDirectoryHandle(TRASH_DIR, { create: false });
+    const trashHandle = await trashDir.getFileHandle(rec.trashName);
+    const trashFile = await trashHandle.getFile();
+
+    const parts = rec.id.split('/');
+    let fileName = parts.pop();
+    const folderPath = parts.join('/');
+    const destDir = await this.getDirHandle(folderPath, true);
+
+    // Avoid clobbering if a new file took the original name
+    let targetName = fileName;
+    try {
+      await destDir.getFileHandle(targetName);
+      const dot = fileName.lastIndexOf('.');
+      const stem = dot > 0 ? fileName.slice(0, dot) : fileName;
+      const ext = dot > 0 ? fileName.slice(dot) : '';
+      targetName = `${stem}_restored_${Date.now()}${ext}`;
+    } catch (_) { /* does not exist — good */ }
+
+    await this.copyAndVerify(trashFile, destDir, targetName);
+    await trashDir.removeEntry(rec.trashName);
+
+    const oldId = rec.id;
+    const newId = folderPath ? `${folderPath}/${targetName}` : targetName;
+    rec.trashed = false;
+    delete rec.trashName;
+    delete rec.trashedAt;
+
+    if (newId !== oldId) {
+      rec.id = newId;
+      rec.name = targetName;
+      state.filesById.delete(oldId);
+      await DB.del('files', oldId);
+    }
+    state.filesById.set(rec.id, rec);
+    await DB.put('files', rec);
+  },
+
+  async permanentlyDeleteTrash(rec) {
+    if (!await this.ensurePermission('readwrite')) throw new Error('Write permission denied');
+    try {
+      const trashDir = await state.rootHandle.getDirectoryHandle(TRASH_DIR, { create: false });
+      await trashDir.removeEntry(rec.trashName);
+    } catch (_) { /* already missing on disk */ }
+    state.filesById.delete(rec.id);
+    thumbURLCache.revoke(rec.id);
+    await DB.del('files', rec.id);
+    await DB.del('thumbs', rec.id);
+  }
+};
+
+/* ============================================================================
+   8. INLINE THUMBNAIL WORKER POOL (OFF-MAIN-THREAD RESIZE)
+   ============================================================================ */
+function thumbWorkerMain() {
+  self.onmessage = async (e) => {
+    const { reqId, file, maxDim } = e.data;
+    try {
+      const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+      const scale = Math.min(1, maxDim / Math.max(bmp.width, bmp.height));
+      const w = Math.max(1, Math.round(bmp.width * scale));
+      const h = Math.max(1, Math.round(bmp.height * scale));
+      const canvas = new OffscreenCanvas(w, h);
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(bmp, 0, 0, w, h);
+      const origW = bmp.width, origH = bmp.height;
+      bmp.close();
+      let blob;
+      try {
+        blob = await canvas.convertToBlob({ type: 'image/webp', quality: 0.78 });
+      } catch (_) {
+        blob = await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.80 });
+      }
+      self.postMessage({ reqId, ok: true, blob, origW, origH });
+    } catch (err) {
+      self.postMessage({ reqId, ok: false, error: String(err) });
+    }
+  };
+}
+
+class ThumbPool {
+  constructor(size = 2) {
+    this.workers = [];
+    this.idle = [];
+    this.queue = [];
+    this.pending = new Map();
+    this.inFlightIds = new Set();
+    this.reqCounter = 0;
+
+    const blob = new Blob([`(${thumbWorkerMain.toString()})()`], { type: 'application/javascript' });
+    const url = URL.createObjectURL(blob);
+    for (let i = 0; i < size; i++) {
+      const w = new Worker(url);
+      w.onmessage = (e) => {
+        const { reqId } = e.data;
+        const p = this.pending.get(reqId);
+        this.pending.delete(reqId);
+        this.idle.push(w);
+        this._pump();
+        if (p) p.resolve(e.data);
+      };
+      w.onerror = () => { this.idle.push(w); this._pump(); };
+      this.workers.push(w);
+      this.idle.push(w);
+    }
+    URL.revokeObjectURL(url);
+  }
+
+  _pump() {
+    while (this.idle.length && this.queue.length) {
+      const w = this.idle.pop();
+      const job = this.queue.shift();
+      this.pending.set(job.reqId, job);
+      w.postMessage({ reqId: job.reqId, file: job.file, maxDim: job.maxDim });
+    }
+  }
+
+  generateImageThumb(file, maxDim = 280) {
+    return new Promise((resolve) => {
+      const reqId = ++this.reqCounter;
+      this.queue.push({ reqId, file, maxDim, resolve });
+      this._pump();
+    });
+  }
+
+  async generateVideoThumb(file, maxDim = 280) {
+    return new Promise((resolve) => {
+      const url = URL.createObjectURL(file);
+      const vid = document.createElement('video');
+      vid.muted = true;
+      vid.preload = 'metadata';
+      vid.playsInline = true;
+      let done = false;
+      const finish = (res) => {
+        if (done) return;
+        done = true;
+        URL.revokeObjectURL(url);
+        vid.src = '';
+        resolve(res);
+      };
+      const timer = setTimeout(() => finish({ ok: false }), 6000);
+      vid.onloadeddata = () => {
+        try { vid.currentTime = Math.min(1, (vid.duration || 0) * 0.15); } catch (_) { finish({ ok: false }); }
+      };
+      vid.onseeked = () => {
+        clearTimeout(timer);
+        try {
+          const vw = vid.videoWidth || 320, vh = vid.videoHeight || 180;
+          const scale = Math.min(1, maxDim / Math.max(vw, vh));
+          const c = document.createElement('canvas');
+          c.width = Math.max(1, Math.round(vw * scale));
+          c.height = Math.max(1, Math.round(vh * scale));
+          c.getContext('2d').drawImage(vid, 0, 0, c.width, c.height);
+          c.toBlob(blob => finish({ ok: !!blob, blob, origW: vw, origH: vh, duration: vid.duration || 0 }), 'image/jpeg', 0.78);
+        } catch (_) { finish({ ok: false }); }
+      };
+      vid.onerror = () => { clearTimeout(timer); finish({ ok: false }); };
+      vid.src = url;
+    });
+  }
+
+  async getThumbUrl(rec) {
+    const cachedUrl = thumbURLCache.get(rec.id);
+    if (cachedUrl) return cachedUrl;
+    if (rec.type === 'unsupported') return null;
+
+    // 1. Check IndexedDB thumbnail store
+    const stored = await DB.get('thumbs', rec.id);
+    if (stored && stored.blob && stored.mtime === rec.lastModified) {
+      return thumbURLCache.set(rec.id, stored.blob);
+    }
+
+    // 2. Generate lazily if we have disk permission
+    if (!state.hasPermission || this.inFlightIds.has(rec.id)) return null;
+    this.inFlightIds.add(rec.id);
+    try {
+      const file = rec.trashed
+        ? await (await (await state.rootHandle.getDirectoryHandle(TRASH_DIR)).getFileHandle(rec.trashName)).getFile()
+        : await FSA.getFile(rec.id);
+
+      const res = rec.type === 'video'
+        ? await this.generateVideoThumb(file, 280)
+        : await this.generateImageThumb(file, 280);
+
+      if (res.ok && res.blob) {
+        await DB.put('thumbs', { id: rec.id, blob: res.blob, mtime: rec.lastModified });
+        if ((!rec.width || !rec.height) && res.origW && res.origH) {
+          rec.width = res.origW;
+          rec.height = res.origH;
+          if (res.duration) rec.duration = res.duration;
+          DB.put('files', rec).catch(() => {});
+        }
+        return thumbURLCache.set(rec.id, res.blob);
+      }
+    } catch (_) {
+      return null;
+    } finally {
+      this.inFlightIds.delete(rec.id);
+    }
+    return null;
+  }
+}
+const thumbPool = new ThumbPool(Math.min(4, Math.max(2, (navigator.hardwareConcurrency || 4) >> 1)));
+
+/* ============================================================================
+   9. RESUMABLE LIBRARY SCANNER
+   ============================================================================ */
+function showProgress(label, done, total, showPause = true) {
+  const strip = $('progressStrip');
+  strip.classList.add('show');
+  $('progressLabel').textContent = label;
+  const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+  $('progressFill').style.width = `${pct}%`;
+  $('progressMeta').textContent = total > 0 ? `${done.toLocaleString()} / ${total.toLocaleString()} (${pct}%)` : `${done.toLocaleString()}`;
+  $('btnProgressPause').style.display = showPause ? '' : 'none';
+}
+function hideProgress() {
+  $('progressStrip').classList.remove('show');
+}
+
+async function scanLibrary() {
+  if (state.scanActive) return;
+  if (!await FSA.ensurePermission('readwrite')) {
+    toast('Folder permission is required to scan.');
+    return;
+  }
+
+  state.scanActive = true;
+  state.scanPaused = false;
+  state.scanAbort = false;
+  state.dirHandleCache.clear();
+  $('btnProgressPause').textContent = 'Pause';
+  showProgress('Discovering files…', 0, 0, true);
+
+  const seenIds = new Set();
+  const batchToSave = [];
+  let scanned = 0, added = 0, updated = 0, skipped = 0;
+
+  const flushBatch = async () => {
+    if (!batchToSave.length) return;
+    const copy = batchToSave.splice(0, batchToSave.length);
+    await DB.putMany('files', copy);
+  };
+
+  async function walk(dirHandle, relFolder) {
+    if (state.scanAbort) return;
+    if (relFolder) state.dirHandleCache.set(relFolder, dirHandle);
+    for await (const [name, handle] of dirHandle.entries()) {
+      if (state.scanAbort) return;
+      while (state.scanPaused && !state.scanAbort) {
+        await new Promise(r => setTimeout(r, 200));
+      }
+      if (state.scanAbort) return;
+
+      if (handle.kind === 'directory') {
+        if (relFolder === '' && name === TRASH_DIR) continue;
+        if (name.startsWith('.')) continue;
+        const sub = relFolder ? `${relFolder}/${name}` : name;
+        await walk(handle, sub);
+      } else if (handle.kind === 'file') {
+        const ext = extOf(name);
+        const type = classifyExt(ext);
+        if (!type) continue;
+
+        const id = relFolder ? `${relFolder}/${name}` : name;
+        seenIds.add(id);
+        scanned++;
+
+        try {
+          const file = await handle.getFile();
+          const existing = state.filesById.get(id);
+          if (existing && !existing.trashed && existing.size === file.size && existing.lastModified === file.lastModified) {
+            skipped++;
+          } else {
+            const meta = await parseMetadataFromFile(file, ext);
+            const rec = {
+              id,
+              name,
+              folder: relFolder || '/',
+              ext,
+              type,
+              size: file.size,
+              lastModified: file.lastModified,
+              dateTaken: meta.dateTaken,
+              dateSource: meta.dateSource,
+              camera: meta.camera,
+              width: meta.width,
+              height: meta.height,
+              exif: meta.exif,
+              fav: existing ? !!existing.fav : false,
+              tags: existing ? (existing.tags || []) : [],
+              albums: existing ? (existing.albums || []) : [],
+              sha256: null,
+              trashed: false,
+              faceScanned: false,
+              faceCount: 0
+            };
+            state.filesById.set(id, rec);
+            batchToSave.push(rec);
+            if (existing) updated++; else added++;
+          }
+        } catch (_) {}
+
+        if (batchToSave.length >= 100) {
+          await flushBatch();
+          if (scanned % 200 === 0) refreshAllUI(false);
+        }
+        if (scanned % 25 === 0) {
+          showProgress(`Scanning ${state.rootHandle.name}… (+${added} new, ${skipped} unchanged)`, scanned, 0, true);
+        }
+      }
+    }
+  }
+
+  try {
+    await walk(state.rootHandle, '');
+    await flushBatch();
+
+    // Remove non-trashed DB entries that no longer exist on disk (only if scan completed without abort)
+    let removed = 0;
+    if (!state.scanAbort) {
+      for (const [id, rec] of Array.from(state.filesById.entries())) {
+        if (!rec.trashed && !seenIds.has(id)) {
+          state.filesById.delete(id);
+          thumbURLCache.revoke(id);
+          await DB.del('files', id);
+          await DB.del('thumbs', id);
+          removed++;
+        }
+      }
+      toast(`Scan complete: ${added} new, ${updated} updated, ${removed} removed, ${skipped} unchanged.`);
+    } else {
+      toast(`Scan stopped (${added} new saved — resume anytime).`);
+    }
+  } catch (err) {
+    console.error(err);
+    toast(`Scan error: ${err.message}`);
+  } finally {
+    state.scanActive = false;
+    state.scanPaused = false;
+    hideProgress();
+    populateFilterDropdowns();
+    refreshAllUI(true);
+  }
+}
+
+/* ============================================================================
+   10. VIRTUALIZED TIMELINE GRID + YEAR SCRUBBER
+   ============================================================================ */
+function getActiveFilesForView() {
+  const q = state.searchQuery.trim().toLowerCase();
+  const fromMs = state.filterFrom ? new Date(state.filterFrom + 'T00:00:00').getTime() : null;
+  const toMs = state.filterTo ? new Date(state.filterTo + 'T23:59:59.999').getTime() : null;
+
+  // Build quick person-name match map if search query is active
+  let matchingPersonFileIds = null;
+  if (q) {
+    matchingPersonFileIds = new Set();
+    for (const p of state.peopleById.values()) {
+      if (p.name && p.name.toLowerCase().includes(q)) {
+        for (const f of state.facesById.values()) {
+          if (f.personId === p.personId) matchingPersonFileIds.add(f.fileId);
+        }
+      }
+    }
+  }
+
+  // If in personDetail view, restrict to files containing that person
+  let personFileSet = null;
+  if (state.view === 'personDetail' && state.activePersonId) {
+    personFileSet = new Set();
+    for (const f of state.facesById.values()) {
+      if (f.personId === state.activePersonId) personFileSet.add(f.fileId);
+    }
+  }
+
+  const out = [];
+  for (const rec of state.filesById.values()) {
+    if (state.view === 'trash') {
+      if (!rec.trashed) continue;
+    } else {
+      if (rec.trashed) continue;
+    }
+    if (state.view === 'favourites' && !rec.fav) continue;
+    if (state.view === 'albumDetail' && (!rec.albums || !rec.albums.includes(state.activeAlbumId))) continue;
+    if (personFileSet && !personFileSet.has(rec.id)) continue;
+
+    if (state.filterFolder && rec.folder !== state.filterFolder) continue;
+    if (state.filterType && rec.type !== state.filterType) continue;
+    if (state.filterTag && (!rec.tags || !rec.tags.includes(state.filterTag))) continue;
+    if (state.filterCamera && rec.camera !== state.filterCamera) continue;
+    if (fromMs !== null && rec.dateTaken < fromMs) continue;
+    if (toMs !== null && rec.dateTaken > toMs) continue;
+
+    if (q) {
+      const hit = rec.name.toLowerCase().includes(q)
+        || rec.folder.toLowerCase().includes(q)
+        || (rec.camera && rec.camera.toLowerCase().includes(q))
+        || (rec.tags && rec.tags.some(t => t.toLowerCase().includes(q)))
+        || (matchingPersonFileIds && matchingPersonFileIds.has(rec.id));
+      if (!hit) continue;
+    }
+    out.push(rec);
+  }
+
+  switch (state.sortBy) {
+    case 'date-asc': out.sort((a, b) => a.dateTaken - b.dateTaken || a.id.localeCompare(b.id)); break;
+    case 'name-asc': out.sort((a, b) => a.name.localeCompare(b.name)); break;
+    case 'size-desc': out.sort((a, b) => b.size - a.size); break;
+    default: out.sort((a, b) => b.dateTaken - a.dateTaken || a.id.localeCompare(b.id));
+  }
+  return out;
+}
+
+function buildTimelineLayout() {
+  const vscroll = $('vscroll');
+  const availW = Math.max(280, vscroll.clientWidth - 66);
+  const gap = 6;
+  const cols = Math.max(2, Math.floor((availW + gap) / (state.tileSize + gap)));
+  const exactTile = Math.floor((availW - gap * (cols - 1)) / cols);
+  state.colCount = cols;
+
+  const items = state.filteredItems;
+  const rows = [];
+  const yearMap = new Map();
+  let y = 8;
+
+  const isChrono = state.sortBy === 'date-desc' || state.sortBy === 'date-asc';
+
+  if (!isChrono) {
+    for (let i = 0; i < items.length; i += cols) {
+      rows.push({ type: 'grid', items: items.slice(i, i + cols), top: y, height: exactTile + gap, tileSize: exactTile });
+      y += exactTile + gap;
+    }
+  } else {
+    let curMonthKey = '';
+    let curDayKey = '';
+    let dayBucket = [];
+
+    const flushDay = () => {
+      if (!dayBucket.length) return;
+      for (let i = 0; i < dayBucket.length; i += cols) {
+        rows.push({ type: 'grid', items: dayBucket.slice(i, i + cols), top: y, height: exactTile + gap, tileSize: exactTile });
+        y += exactTile + gap;
+      }
+      dayBucket = [];
+    };
+
+    for (const rec of items) {
+      const d = new Date(rec.dateTaken);
+      const yr = d.getFullYear();
+      const mo = d.getMonth();
+      const dy = d.getDate();
+      const mKey = `${yr}-${mo}`;
+      const dKey = `${yr}-${mo}-${dy}`;
+
+      if (dKey !== curDayKey) {
+        flushDay();
+        if (mKey !== curMonthKey) {
+          curMonthKey = mKey;
+          if (!yearMap.has(yr)) yearMap.set(yr, y);
+          rows.push({ type: 'month', label: `${MONTH_NAMES[mo]} ${yr}`, year: yr, top: y, height: 48 });
+          y += 48;
+        }
+        curDayKey = dKey;
+        const dayRow = {
+          type: 'day',
+          label: `${DAY_NAMES[d.getDay()]}, ${MONTH_NAMES[mo].slice(0,3)} ${dy}, ${yr}`,
+          dayKey: dKey,
+          itemIds: [],
+          top: y,
+          height: 34
+        };
+        rows.push(dayRow);
+        y += 34;
+      }
+      // Track ids on last day row
+      dayBucket.push(rec);
+      // Find the current day row (last non-grid row)
+      for (let k = rows.length - 1; k >= 0; k--) {
+        if (rows[k].type === 'day') { rows[k].itemIds.push(rec.id); break; }
+      }
+    }
+    flushDay();
+  }
+
+  state.rows = rows;
+  state.totalHeight = y + 40;
+  state.yearOffsets = Array.from(yearMap.entries()).map(([year, top]) => ({ year, top }));
+  $('vspacer').style.height = `${state.totalHeight}px`;
+  renderScrubber();
+  renderVisibleRows(true);
+}
+
+function renderScrubber() {
+  const sc = $('scrubber');
+  sc.innerHTML = '';
+  if (state.yearOffsets.length < 2) return;
+  const maxLabels = Math.min(state.yearOffsets.length, 16);
+  const step = Math.max(1, Math.floor(state.yearOffsets.length / maxLabels));
+  state.yearOffsets.forEach((entry, idx) => {
+    if (idx % step !== 0 && idx !== state.yearOffsets.length - 1) return;
+    const el = document.createElement('div');
+    el.className = 'scrubber-year';
+    el.textContent = entry.year;
+    el.dataset.top = entry.top;
+    el.onclick = () => { $('vscroll').scrollTop = entry.top; };
+    sc.appendChild(el);
+  });
+}
+
+let renderedRowEls = new Map(); // rowIndex -> DOM element
+
+function binarySearchRow(scrollTop) {
+  const rows = state.rows;
+  let lo = 0, hi = rows.length - 1, ans = 0;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (rows[mid].top + rows[mid].height >= scrollTop) {
+      ans = mid;
+      hi = mid - 1;
+    } else {
+      lo = mid + 1;
+    }
+  }
+  return ans;
+}
+
+function createRowElement(row) {
+  const div = document.createElement('div');
+  div.className = `vrow row-${row.type}`;
+  div.style.top = `${row.top}px`;
+  div.style.height = `${row.height}px`;
+
+  if (row.type === 'month') {
+    div.textContent = row.label;
+  } else if (row.type === 'day') {
+    const allSel = row.itemIds.length > 0 && row.itemIds.every(id => state.selectedIds.has(id));
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.className = 'day-check';
+    cb.checked = allSel;
+    cb.title = 'Select all photos from this day';
+    cb.onchange = () => {
+      if (cb.checked) row.itemIds.forEach(id => state.selectedIds.add(id));
+      else row.itemIds.forEach(id => state.selectedIds.delete(id));
+      updateSelectionUI();
+    };
+    const span = document.createElement('span');
+    span.textContent = `${row.label} · ${row.itemIds.length}`;
+    div.append(cb, span);
+  } else if (row.type === 'grid') {
+    for (const rec of row.items) {
+      const tile = document.createElement('div');
+      tile.className = 'tile' + (state.selectedIds.has(rec.id) ? ' selected' : '');
+      tile.style.width = `${row.tileSize}px`;
+      tile.style.height = `${row.tileSize}px`;
+      tile.dataset.id = rec.id;
+
+      // Selection checkbox
+      const chk = document.createElement('div');
+      chk.className = 'tile-check';
+      chk.innerHTML = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg>`;
+      chk.onclick = (e) => { e.stopPropagation(); toggleSelect(rec.id, e.shiftKey, true); };
+
+      // Favourite heart
+      const fav = document.createElement('button');
+      fav.className = 'tile-fav' + (rec.fav ? ' is-fav' : '');
+      fav.title = 'Favourite';
+      fav.innerHTML = `<svg viewBox="0 0 24 24" width="15" height="15" fill="${rec.fav ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2"><path d="M20.84 4.61a5.5 5.5 0 00-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 00-7.78 7.78L12 21.23l8.84-8.84a5.5 5.5 0 000-7.78z"/></svg>`;
+      fav.onclick = async (e) => {
+        e.stopPropagation();
+        rec.fav = !rec.fav;
+        await DB.put('files', rec);
+        fav.classList.toggle('is-fav', rec.fav);
+        fav.querySelector('svg').setAttribute('fill', rec.fav ? 'currentColor' : 'none');
+        updateNavCounts();
+        if (state.view === 'favourites') refreshTimeline();
+      };
+
+      if (rec.type === 'unsupported') {
+        const ph = document.createElement('div');
+        ph.className = 'tile-placeholder';
+        ph.innerHTML = `<span class="ext-pill">${escHtml(rec.ext.toUpperCase())}</span><span class="fname" title="${escHtml(rec.name)}">${escHtml(rec.name)}</span>`;
+        tile.append(ph, chk, fav);
+      } else {
+        const img = document.createElement('img');
+        img.alt = rec.name;
+        img.decoding = 'async';
+        img.style.opacity = '0';
+        const cached = thumbURLCache.get(rec.id);
+        if (cached) {
+          img.src = cached;
+          img.style.opacity = '1';
+        } else {
+          thumbPool.getThumbUrl(rec).then(url => {
+            if (url && tile.isConnected) {
+              img.src = url;
+              img.style.opacity = '1';
+            }
+          });
+        }
+        tile.append(img, chk, fav);
+        if (rec.type === 'video') {
+          const badge = document.createElement('div');
+          badge.className = 'tile-badge';
+          badge.innerHTML = `▶ ${escHtml(rec.ext.toUpperCase())}`;
+          tile.appendChild(badge);
+        }
+      }
+
+      tile.onclick = (e) => {
+        if (e.ctrlKey || e.metaKey || e.shiftKey || state.selectedIds.size > 0) {
+          toggleSelect(rec.id, e.shiftKey, true);
+        } else {
+          openLightboxById(rec.id);
+        }
+      };
+
+      div.appendChild(tile);
+    }
+  }
+  return div;
+}
+
+function renderVisibleRows(forceClear = false) {
+  const spacer = $('vspacer');
+  if (forceClear) {
+    spacer.innerHTML = '';
+    renderedRowEls.clear();
+  }
+  if (!state.rows.length) return;
+
+  const vscroll = $('vscroll');
+  const st = vscroll.scrollTop;
+  const vh = vscroll.clientHeight || 800;
+  const overscan = 500;
+  const minY = Math.max(0, st - overscan);
+  const maxY = st + vh + overscan;
+
+  const startIdx = binarySearchRow(minY);
+  let endIdx = startIdx;
+  while (endIdx < state.rows.length && state.rows[endIdx].top <= maxY) endIdx++;
+
+  const keep = new Set();
+  for (let i = startIdx; i < endIdx; i++) keep.add(i);
+
+  for (const [idx, el] of renderedRowEls.entries()) {
+    if (!keep.has(idx)) {
+      el.remove();
+      renderedRowEls.delete(idx);
+    }
+  }
+
+  const frag = document.createDocumentFragment();
+  for (let i = startIdx; i < endIdx; i++) {
+    if (!renderedRowEls.has(i)) {
+      const el = createRowElement(state.rows[i]);
+      renderedRowEls.set(i, el);
+      frag.appendChild(el);
+    }
+  }
+  if (frag.childNodes.length) spacer.appendChild(frag);
+  $('vscroll').classList.toggle('has-selection', state.selectedIds.size > 0);
+}
+
+/* ============================================================================
+   11. MULTI-SELECT (SHIFT / CTRL) & BULK ACTIONS
+   ============================================================================ */
+function toggleSelect(id, isShift, toggleSingle) {
+  if (isShift && state.lastClickedId) {
+    const idxA = state.filteredItems.findIndex(f => f.id === state.lastClickedId);
+    const idxB = state.filteredItems.findIndex(f => f.id === id);
+    if (idxA !== -1 && idxB !== -1) {
+      const [lo, hi] = idxA < idxB ? [idxA, idxB] : [idxB, idxA];
+      for (let i = lo; i <= hi; i++) state.selectedIds.add(state.filteredItems[i].id);
+    }
+  } else if (toggleSingle) {
+    if (state.selectedIds.has(id)) state.selectedIds.delete(id);
+    else state.selectedIds.add(id);
+  }
+  state.lastClickedId = id;
+  updateSelectionUI();
+}
+
+function updateSelectionUI() {
+  const n = state.selectedIds.size;
+  const bar = $('bulkBar');
+  bar.classList.toggle('show', n > 0 && state.view !== 'trash');
+  $('bulkCount').textContent = `${n} selected`;
+  $('bulkRemoveAlbum').style.display = state.view === 'albumDetail' ? '' : 'none';
+  $('vscroll').classList.toggle('has-selection', n > 0);
+
+  // Sync visible tiles
+  document.querySelectorAll('.tile').forEach(t => {
+    t.classList.toggle('selected', state.selectedIds.has(t.dataset.id));
+  });
+}
+
+/* ============================================================================
+   12. FULL-SCREEN LIGHTBOX VIEWER
+   ============================================================================ */
+function resetLbTransform() {
+  state.lbZoom = 1;
+  state.lbPanX = 0;
+  state.lbPanY = 0;
+  state.lbRot = 0;
+  applyLbTransform();
+}
+function applyLbTransform() {
+  const wrap = $('lbMediaWrap');
+  wrap.style.transform = `translate(${state.lbPanX}px, ${state.lbPanY}px) scale(${state.lbZoom}) rotate(${state.lbRot}deg)`;
+  wrap.style.cursor = state.lbZoom > 1 ? 'grab' : 'default';
+}
+
+function openLightboxById(id) {
+  const idx = state.filteredItems.findIndex(f => f.id === id);
+  if (idx === -1) return;
+  state.lbOpen = true;
+  state.lbIndex = idx;
+  $('lightbox').classList.add('open');
+  renderLightbox();
+}
+
+function closeLightbox() {
+  stopSlideshow();
+  state.lbOpen = false;
+  $('lightbox').classList.remove('open');
+  $('lbMediaWrap').innerHTML = '';
+  if (state.lbObjectUrl) { URL.revokeObjectURL(state.lbObjectUrl); state.lbObjectUrl = null; }
+}
+
+function stopSlideshow() {
+  if (state.lbSlideshowTimer) { clearInterval(state.lbSlideshowTimer); state.lbSlideshowTimer = null; }
+  $('lbSlideshow').classList.remove('active');
+}
+
+function toggleSlideshow() {
+  if (state.lbSlideshowTimer) {
+    stopSlideshow();
+    toast('Slideshow paused');
+  } else {
+    $('lbSlideshow').classList.add('active');
+    toast('Slideshow started (3.5s)');
+    state.lbSlideshowTimer = setInterval(() => {
+      if (!state.lbOpen) return stopSlideshow();
+      if (state.lbIndex < state.filteredItems.length - 1) {
+        state.lbIndex++;
+        renderLightbox();
+      } else {
+        state.lbIndex = 0;
+        renderLightbox();
+      }
+    }, 3500);
+  }
+}
+
+async function renderLightbox() {
+  const rec = state.filteredItems[state.lbIndex];
+  if (!rec) return closeLightbox();
+  resetLbTransform();
+
+  $('lbTitle').textContent = `${rec.name}  (${state.lbIndex + 1} / ${state.filteredItems.length})`;
+  $('lbFav').style.color = rec.fav ? '#ff5252' : '#e8eaed';
+  $('lbFav').querySelector('svg').setAttribute('fill', rec.fav ? 'currentColor' : 'none');
+
+  if (state.lbObjectUrl) { URL.revokeObjectURL(state.lbObjectUrl); state.lbObjectUrl = null; }
+  const wrap = $('lbMediaWrap');
+  wrap.innerHTML = `<div style="color:#aaa;font-size:13px">Loading…</div>`;
+
+  try {
+    if (rec.type === 'unsupported') {
+      wrap.innerHTML = `<div style="text-align:center;padding:32px;background:#1e1f20;border-radius:16px;max-width:420px;">
+        <div style="font-size:28px;font-weight:700;margin-bottom:8px;">${escHtml(rec.ext.toUpperCase())}</div>
+        <div style="color:#9aa0a6;margin-bottom:10px;">${escHtml(rec.name)}</div>
+        <div style="font-size:13px;color:#9aa0a6;">Browser cannot natively decode ${escHtml(rec.ext.toUpperCase())} images. Metadata, EXIF, albums, tags & search are still fully tracked.</div>
+      </div>`;
+    } else if (!state.hasPermission) {
+      const thumb = thumbURLCache.get(rec.id);
+      wrap.innerHTML = thumb
+        ? `<img src="${thumb}" alt="${escHtml(rec.name)}" />`
+        : `<div style="color:#aaa">Reconnect folder permission to view full resolution.</div>`;
+    } else {
+      const file = rec.trashed
+        ? await (await (await state.rootHandle.getDirectoryHandle(TRASH_DIR)).getFileHandle(rec.trashName)).getFile()
+        : await FSA.getFile(rec.id);
+      const url = URL.createObjectURL(file);
+      state.lbObjectUrl = url;
+      if (rec.type === 'video') {
+        wrap.innerHTML = `<video src="${url}" controls autoplay playsinline></video>`;
+      } else {
+        wrap.innerHTML = `<img src="${url}" alt="${escHtml(rec.name)}" />`;
+      }
+    }
+  } catch (e) {
+    wrap.innerHTML = `<div style="color:#f28b82">Could not load file: ${escHtml(e.message)}</div>`;
+  }
+
+  renderLightboxInfo(rec);
+}
+
+function renderLightboxInfo(rec) {
+  const panel = $('lbInfo');
+  panel.classList.toggle('open', state.lbInfoOpen);
+  if (!state.lbInfoOpen) return;
+
+  const ex = rec.exif || {};
+  const faces = Array.from(state.facesByFile.get(rec.id) || []).map(fid => state.facesById.get(fid)).filter(Boolean);
+  const peopleChips = [];
+  const seenP = new Set();
+  for (const f of faces) {
+    if (f.personId && !seenP.has(f.personId)) {
+      seenP.add(f.personId);
+      const p = state.peopleById.get(f.personId);
+      if (p) peopleChips.push(p);
+    }
+  }
+
+  const albumNames = (rec.albums || []).map(aid => state.albumsById.get(aid)).filter(Boolean);
+
+  panel.innerHTML = `
+    <div class="info-section">
+      <h4>File Details</h4>
+      <div class="info-row"><span>Name</span><span>${escHtml(rec.name)}</span></div>
+      <div class="info-row"><span>Folder</span><span>${escHtml(rec.folder)}</span></div>
+      <div class="info-row"><span>Date</span><span>${escHtml(fmtDate(rec.dateTaken))} (${rec.dateSource === 'exif' ? 'EXIF' : 'Modified'})</span></div>
+      <div class="info-row"><span>Size</span><span>${fmtBytes(rec.size)}</span></div>
+      <div class="info-row"><span>Dimensions</span><span>${rec.width && rec.height ? `${rec.width} × ${rec.height}` : '—'}</span></div>
+      <div class="info-row"><span>Type</span><span>${escHtml(rec.ext.toUpperCase())}</span></div>
+    </div>
+    <div class="info-section">
+      <h4>Camera & EXIF</h4>
+      <div class="info-row"><span>Camera</span><span>${escHtml(rec.camera || '—')}</span></div>
+      <div class="info-row"><span>Lens</span><span>${escHtml(ex.lens || '—')}</span></div>
+      <div class="info-row"><span>Exposure</span><span>${escHtml([ex.fNumber ? 'f/' + ex.fNumber : '', ex.exposure || '', ex.iso ? 'ISO ' + ex.iso : '', ex.focalLength || ''].filter(Boolean).join(' · ') || '—')}</span></div>
+      ${ex.gps ? `<div class="info-row"><span>GPS</span><span>${escHtml(ex.gps)}</span></div>` : ''}
+    </div>
+    <div class="info-section">
+      <h4>Tags</h4>
+      <div class="tag-list" id="lbTagList">
+        ${(rec.tags || []).map(t => `<span class="tag-pill">${escHtml(t)} <span class="x" data-rm-tag="${escHtml(t)}">×</span></span>`).join('')}
+      </div>
+      <div style="display:flex;gap:6px;margin-top:8px;">
+        <input class="text-input" id="lbAddTagInput" placeholder="Add tag…" style="padding:6px 10px;font-size:12px;" />
+        <button class="btn btn-sm btn-tonal" id="lbAddTagBtn">Add</button>
+      </div>
+    </div>
+    <div class="info-section">
+      <h4>Albums</h4>
+      <div class="tag-list">
+        ${albumNames.length ? albumNames.map(a => `<span class="tag-pill" data-open-album="${escHtml(a.id)}">${escHtml(a.name)}</span>`).join('') : '<span style="font-size:12px;color:var(--text-muted)">Not in any album</span>'}
+      </div>
+      <button class="btn btn-sm btn-outline" style="margin-top:8px" id="lbManageAlbums">Manage Albums</button>
+    </div>
+    ${peopleChips.length ? `
+    <div class="info-section">
+      <h4>People in this photo</h4>
+      <div class="tag-list">
+        ${peopleChips.map(p => `<span class="tag-pill" data-open-person="${escHtml(p.personId)}">${escHtml(p.name)}</span>`).join('')}
+      </div>
+    </div>` : ''}
+  `;
+
+  panel.querySelectorAll('[data-rm-tag]').forEach(el => {
+    el.onclick = async () => {
+      const t = el.dataset.rmTag;
+      rec.tags = (rec.tags || []).filter(x => x !== t);
+      await DB.put('files', rec);
+      renderLightboxInfo(rec);
+      populateFilterDropdowns();
+      updateNavCounts();
+    };
+  });
+  const addTag = async () => {
+    const val = $('lbAddTagInput').value.trim();
+    if (!val) return;
+    rec.tags = Array.from(new Set([...(rec.tags || []), val]));
+    await DB.put('files', rec);
+    renderLightboxInfo(rec);
+    populateFilterDropdowns();
+    updateNavCounts();
+  };
+  $('lbAddTagBtn').onclick = addTag;
+  $('lbAddTagInput').onkeydown = e => { if (e.key === 'Enter') addTag(); };
+  $('lbManageAlbums').onclick = () => openAddToAlbumModal([rec.id], () => renderLightboxInfo(rec));
+  panel.querySelectorAll('[data-open-album]').forEach(el => {
+    el.onclick = () => { closeLightbox(); openAlbumDetail(el.dataset.openAlbum); };
+  });
+  panel.querySelectorAll('[data-open-person]').forEach(el => {
+    el.onclick = () => { closeLightbox(); openPersonDetail(el.dataset.openPerson); };
+  });
+}
+
+/* ============================================================================
+   13. ALBUMS, TAGS, EXPORT ALBUM
+   ============================================================================ */
+async function exportFilesToFolder(fileRecords, suggestedSubfolder = '') {
+  if (!fileRecords.length) return toast('No files to export.');
+  if (!await FSA.ensurePermission('read')) return toast('Source folder permission required.');
+  let destRoot;
+  try {
+    destRoot = await window.showDirectoryPicker({ mode: 'readwrite' });
+  } catch (e) {
+    if (e.name !== 'AbortError') toast('Could not pick destination folder.');
+    return;
+  }
+  const targetDir = suggestedSubfolder
+    ? await destRoot.getDirectoryHandle(suggestedSubfolder.replace(/[\/\\:*?"<>|]/g, '_'), { create: true })
+    : destRoot;
+
+  let done = 0, failed = 0;
+  const usedNames = new Set();
+  showProgress(`Exporting ${fileRecords.length} files…`, 0, fileRecords.length, false);
+  for (const rec of fileRecords) {
+    try {
+      const srcFile = await FSA.getFile(rec.id);
+      let name = rec.name;
+      if (usedNames.has(name.toLowerCase())) {
+        const dot = name.lastIndexOf('.');
+        const stem = dot > 0 ? name.slice(0, dot) : name;
+        const ext = dot > 0 ? name.slice(dot) : '';
+        name = `${stem}_${done + 1}${ext}`;
+      }
+      usedNames.add(name.toLowerCase());
+      const fh = await targetDir.getFileHandle(name, { create: true });
+      const w = await fh.createWritable();
+      await srcFile.stream().pipeTo(w);
+    } catch (_) { failed++; }
+    done++;
+    showProgress(`Exporting…`, done, fileRecords.length, false);
+  }
+  hideProgress();
+  toast(failed ? `Exported ${done - failed} files (${failed} failed).` : `Exported ${done} files to "${targetDir.name}".`);
+}
+
+function renderAlbumsView() {
+  const cs = $('contentScroll');
+  const albums = Array.from(state.albumsById.values()).sort((a, b) => b.createdAt - a.createdAt);
+  if (!albums.length) {
+    cs.innerHTML = `<div class="empty-state"><h2>No albums yet</h2><p>Albums are virtual collections stored in IndexedDB—your files stay untouched on disk.</p><button class="btn btn-primary" id="btnCreateAlbumEmpty">Create Album</button></div>`;
+    $('btnCreateAlbumEmpty').onclick = () => openCreateAlbumModal();
+    return;
+  }
+
+  // Count photos per album
+  const counts = new Map();
+  const firstItem = new Map();
+  for (const rec of state.filesById.values()) {
+    if (rec.trashed || !rec.albums) continue;
+    for (const aid of rec.albums) {
+      counts.set(aid, (counts.get(aid) || 0) + 1);
+      if (!firstItem.has(aid)) firstItem.set(aid, rec);
+    }
+  }
+
+  cs.innerHTML = `<div class="card-grid" id="albumGrid"></div>`;
+  const grid = $('albumGrid');
+  for (const alb of albums) {
+    const count = counts.get(alb.id) || 0;
+    const coverRec = (alb.coverId && state.filesById.get(alb.coverId)) || firstItem.get(alb.id);
+    const card = document.createElement('div');
+    card.className = 'album-card';
+    card.innerHTML = `
+      <div class="album-cover">${coverRec ? '' : '<svg viewBox="0 0 24 24" width="36" height="36" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 15l-5-5L5 20"/></svg>'}</div>
+      <div class="album-body">
+        <div style="min-width:0">
+          <div class="album-name">${escHtml(alb.name)}</div>
+          <div class="album-meta">${count} ${count === 1 ? 'item' : 'items'}</div>
+        </div>
+        <button class="icon-btn" title="Delete album (keeps photos)" data-del-alb="${escHtml(alb.id)}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/></svg>
+        </button>
+      </div>
+    `;
+    if (coverRec && coverRec.type !== 'unsupported') {
+      const cov = card.querySelector('.album-cover');
+      thumbPool.getThumbUrl(coverRec).then(url => {
+        if (url && cov.isConnected) cov.innerHTML = `<img src="${url}" alt="" />`;
+      });
+    }
+    card.onclick = (e) => {
+      if (e.target.closest('[data-del-alb]')) return;
+      openAlbumDetail(alb.id);
+    };
+    card.querySelector('[data-del-alb]').onclick = async (e) => {
+      e.stopPropagation();
+      if (!await confirmModal('Delete Album?', `Delete virtual album "${alb.name}"? Your photos on disk will NOT be affected.`, 'Delete Album', true)) return;
+      state.albumsById.delete(alb.id);
+      await DB.del('albums', alb.id);
+      const changed = [];
+      for (const rec of state.filesById.values()) {
+        if (rec.albums && rec.albums.includes(alb.id)) {
+          rec.albums = rec.albums.filter(x => x !== alb.id);
+          changed.push(rec);
+        }
+      }
+      await DB.putMany('files', changed);
+      updateNavCounts();
+      renderAlbumsView();
+      toast(`Deleted album "${alb.name}".`);
+    };
+    grid.appendChild(card);
+  }
+}
+
+function openAlbumDetail(albumId) {
+  state.activeAlbumId = albumId;
+  setView('albumDetail');
+}
+
+function renderTagsView() {
+  const cs = $('contentScroll');
+  const tagCounts = new Map();
+  for (const rec of state.filesById.values()) {
+    if (rec.trashed || !rec.tags) continue;
+    for (const t of rec.tags) tagCounts.set(t, (tagCounts.get(t) || 0) + 1);
+  }
+  const sorted = Array.from(tagCounts.entries()).sort((a, b) => b[1] - a[1]);
+  if (!sorted.length) {
+    cs.innerHTML = `<div class="empty-state"><h2>No tags yet</h2><p>Select photos and click "+ Tag", or add tags inside the viewer's EXIF panel.</p></div>`;
+    return;
+  }
+  cs.innerHTML = `<div class="tag-list" style="gap:10px;">${sorted.map(([t, c]) =>
+    `<button class="btn btn-tonal" data-pick-tag="${escHtml(t)}">#${escHtml(t)} <span style="color:var(--text-muted)">(${c})</span></button>`
+  ).join('')}</div>`;
+  cs.querySelectorAll('[data-pick-tag]').forEach(btn => {
+    btn.onclick = () => {
+      state.filterTag = btn.dataset.pickTag;
+      $('filterTag').value = state.filterTag;
+      $('filterBar').classList.add('open');
+      setView('photos');
+    };
+  });
+}
+
+/* ============================================================================
+   14. DUPLICATE FINDER (SIZE PRE-FILTER -> SHA-256 -> SIDE-BY-SIDE)
+   ============================================================================ */
+async function runDuplicateScan() {
+  if (!await FSA.ensurePermission('read')) return toast('Folder permission required to hash files.');
+  state.dupScanAbort = false;
+  state.dupGroups = [];
+  state.dupSelectedTrash.clear();
+
+  // Step 1: Group active files by exact file size
+  const bySize = new Map();
+  for (const rec of state.filesById.values()) {
+    if (rec.trashed || !rec.size) continue;
+    if (!bySize.has(rec.size)) bySize.set(rec.size, []);
+    bySize.get(rec.size).push(rec);
+  }
+  const candidates = [];
+  for (const group of bySize.values()) {
+    if (group.length > 1) candidates.push(...group);
+  }
+
+  if (!candidates.length) {
+    renderDuplicatesView();
+    toast('No duplicates found (all file sizes are unique!).');
+    return;
+  }
+
+  // Step 2: SHA-256 hash candidates (reusing cached hashes when available)
+  const byHash = new Map();
+  let done = 0;
+  const toSave = [];
+  showProgress(`Hashing ${candidates.length} same-size candidates (SHA-256)…`, 0, candidates.length, false);
+  $('btnProgressStop').onclick = () => { state.dupScanAbort = true; };
+
+  for (const rec of candidates) {
+    if (state.dupScanAbort) break;
+    try {
+      if (!rec.sha256) {
+        const file = await FSA.getFile(rec.id);
+        rec.sha256 = await FSA.computeSha256(file);
+        toSave.push(rec);
+        if (toSave.length >= 25) await DB.putMany('files', toSave.splice(0, toSave.length));
+      }
+      const key = `${rec.size}:${rec.sha256}`;
+      if (!byHash.has(key)) byHash.set(key, []);
+      byHash.get(key).push(rec);
+    } catch (_) {}
+    done++;
+    if (done % 3 === 0 || done === candidates.length) {
+      showProgress(`Hashing candidates (SHA-256)…`, done, candidates.length, false);
+    }
+  }
+  if (toSave.length) await DB.putMany('files', toSave);
+  hideProgress();
+
+  state.dupGroups = Array.from(byHash.values())
+    .filter(g => g.length > 1)
+    .sort((a, b) => (b[0].size * (b.length - 1)) - (a[0].size * (a.length - 1)));
+
+  renderDuplicatesView();
+  toast(state.dupGroups.length
+    ? `Found ${state.dupGroups.length} duplicate groups.`
+    : 'No exact SHA-256 duplicates found.');
+}
+
+function renderDuplicatesView() {
+  const cs = $('contentScroll');
+  if (!state.dupGroups.length) {
+    cs.innerHTML = `<div class="empty-state">
+      <h2>Duplicate Finder</h2>
+      <p>Groups files by exact byte size first, then computes SHA-256 hashes only for matching sizes. Copies are displayed side-by-side—nothing is ever auto-deleted.</p>
+      <button class="btn btn-primary" id="btnStartDup">Scan for Duplicates</button>
+    </div>`;
+    $('btnStartDup').onclick = runDuplicateScan;
+    return;
+  }
+
+  const reclaimable = state.dupGroups.reduce((s, g) => s + g[0].size * (g.length - 1), 0);
+  cs.innerHTML = `
+    <div class="ai-panel">
+      <div class="ai-status">
+        <strong>${state.dupGroups.length} exact duplicate groups (${fmtBytes(reclaimable)} potential savings)</strong>
+        <span>Review copies side-by-side and tick any copy you want to move to _Trash. Nothing is auto-deleted.</span>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button class="btn btn-tonal" id="btnRescanDup">Re-scan</button>
+        <button class="btn btn-danger" id="btnTrashDupSelected" ${state.dupSelectedTrash.size ? '' : 'disabled'}>Move Selected to _Trash (${state.dupSelectedTrash.size})</button>
+      </div>
+    </div>
+    <div id="dupGroupsWrap"></div>
+  `;
+  $('btnRescanDup').onclick = runDuplicateScan;
+  $('btnTrashDupSelected').onclick = async () => {
+    const ids = Array.from(state.dupSelectedTrash);
+    if (!ids.length) return;
+    if (!await confirmModal('Move Duplicates to _Trash?', `Move ${ids.length} selected duplicate file(s) to _Trash? Each copy will be verified before removing the original.`, 'Move to _Trash', true)) return;
+    let moved = 0;
+    for (const id of ids) {
+      const rec = state.filesById.get(id);
+      if (!rec || rec.trashed) continue;
+      try { await FSA.moveToTrash(rec); moved++; } catch (e) { toast(`Failed: ${rec.name} (${e.message})`); }
+    }
+    state.dupSelectedTrash.clear();
+    // Filter out trashed items from dupGroups
+    state.dupGroups = state.dupGroups.map(g => g.filter(r => !r.trashed)).filter(g => g.length > 1);
+    updateNavCounts();
+    renderDuplicatesView();
+    toast(`Moved ${moved} duplicate(s) to _Trash.`);
+  };
+
+  const wrap = $('dupGroupsWrap');
+  for (const group of state.dupGroups) {
+    const gEl = document.createElement('div');
+    gEl.className = 'dup-group';
+    gEl.innerHTML = `
+      <div class="dup-group-head">
+        <span><strong>${group.length} identical copies</strong> · ${fmtBytes(group[0].size)} each</span>
+        <span style="font-family:monospace;font-size:11px;">SHA-256: ${escHtml((group[0].sha256 || '').slice(0, 16))}…</span>
+      </div>
+      <div class="dup-cards"></div>
+    `;
+    const cards = gEl.querySelector('.dup-cards');
+    for (const rec of group) {
+      const marked = state.dupSelectedTrash.has(rec.id);
+      const card = document.createElement('div');
+      card.className = 'dup-card' + (marked ? ' marked' : '');
+      card.innerHTML = `
+        <div class="dup-preview"><span style="color:var(--text-muted);font-size:12px;">${escHtml(rec.ext.toUpperCase())}</span></div>
+        <div class="dup-meta">
+          <div class="dup-path">${escHtml(rec.id)}</div>
+          <div style="color:var(--text-muted)">${escHtml(fmtDate(rec.dateTaken))} · ${rec.width ? `${rec.width}×${rec.height}` : fmtBytes(rec.size)}</div>
+          <label style="display:flex;align-items:center;gap:6px;margin-top:6px;cursor:pointer;font-weight:500;">
+            <input type="checkbox" ${marked ? 'checked' : ''} style="accent-color:var(--danger)" />
+            <span>Select to move to _Trash</span>
+          </label>
+        </div>
+      `;
+      const prev = card.querySelector('.dup-preview');
+      if (rec.type !== 'unsupported') {
+        thumbPool.getThumbUrl(rec).then(url => {
+          if (url && prev.isConnected) prev.innerHTML = `<img src="${url}" alt="" />`;
+        });
+      }
+      prev.onclick = () => {
+        state.filteredItems = group;
+        openLightboxById(rec.id);
+      };
+      card.querySelector('input').onchange = (e) => {
+        if (e.target.checked) state.dupSelectedTrash.add(rec.id);
+        else state.dupSelectedTrash.delete(rec.id);
+        card.classList.toggle('marked', e.target.checked);
+        const btn = $('btnTrashDupSelected');
+        btn.disabled = state.dupSelectedTrash.size === 0;
+        btn.textContent = `Move Selected to _Trash (${state.dupSelectedTrash.size})`;
+      };
+      cards.appendChild(card);
+    }
+    wrap.appendChild(gEl);
+  }
+}
+
+/* ============================================================================
+   15. TRASH VIEW (RESTORE OR PERMANENTLY DELETE)
+   ============================================================================ */
+function renderTrashView() {
+  const cs = $('contentScroll');
+  const trashed = Array.from(state.filesById.values()).filter(r => r.trashed).sort((a, b) => (b.trashedAt || 0) - (a.trashedAt || 0));
+  if (!trashed.length) {
+    cs.innerHTML = `<div class="empty-state"><h2>_Trash is empty</h2><p>Deleted items are safely moved to a <code>_Trash</code> folder inside your root directory with copy verification before removal.</p></div>`;
+    return;
+  }
+
+  cs.innerHTML = `<div class="card-grid" id="trashGrid"></div>`;
+  const grid = $('trashGrid');
+  for (const rec of trashed) {
+    const card = document.createElement('div');
+    card.className = 'dup-card';
+    card.innerHTML = `
+      <div class="dup-preview"><span style="color:var(--text-muted);font-size:12px;">${escHtml(rec.ext.toUpperCase())}</span></div>
+      <div class="dup-meta">
+        <div class="dup-path" title="${escHtml(rec.id)}">${escHtml(rec.name)}</div>
+        <div style="color:var(--text-muted)">From: ${escHtml(rec.folder)} · ${fmtBytes(rec.size)}</div>
+        <div style="display:flex;gap:6px;margin-top:8px;">
+          <button class="btn btn-sm btn-primary" style="flex:1;justify-content:center" data-restore>Restore</button>
+          <button class="btn btn-sm btn-outline" style="color:var(--danger)" data-purge>Delete</button>
+        </div>
+      </div>
+    `;
+    const prev = card.querySelector('.dup-preview');
+    if (rec.type !== 'unsupported') {
+      thumbPool.getThumbUrl(rec).then(url => {
+        if (url && prev.isConnected) prev.innerHTML = `<img src="${url}" alt="" />`;
+      });
+    }
+    card.querySelector('[data-restore]').onclick = async () => {
+      try {
+        await FSA.restoreFromTrash(rec);
+        updateNavCounts();
+        renderTrashView();
+        toast(`Restored "${rec.name}" to ${rec.folder}.`);
+      } catch (e) { toast(`Restore failed: ${e.message}`); }
+    };
+    card.querySelector('[data-purge]').onclick = async () => {
+      if (!await confirmModal('Delete Permanently?', `Permanently delete "${rec.name}" from _Trash? This cannot be undone.`, 'Delete Forever', true)) return;
+      try {
+        await FSA.permanentlyDeleteTrash(rec);
+        updateNavCounts();
+        renderTrashView();
+        toast(`Permanently deleted "${rec.name}".`);
+      } catch (e) { toast(`Delete failed: ${e.message}`); }
+    };
+    grid.appendChild(card);
+  }
+}
+
+/* ============================================================================
+   16. PEOPLE VIEW & FACE AI WORKER (@vladmandic/human@3.3.6 + OFFLINE IDB CACHE)
+   ============================================================================ */
+function faceWorkerMain() {
+  let db = null;
+  let human = null;
+  let cdnBase = '';
+  let scriptUrl = '';
+  let modelsBase = '';
+  const origFetch = self.fetch.bind(self);
+
+  function openDB(name, version) {
+    return new Promise((resolve, reject) => {
+      const req = indexedDB.open(name, version);
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+  function idbGet(url) {
+    return new Promise((resolve) => {
+      const tx = db.transaction('assetCache', 'readonly');
+      const req = tx.objectStore('assetCache').get(url);
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => resolve(null);
+    });
+  }
+  function idbPut(url, data, contentType) {
+    return new Promise((resolve) => {
+      const tx = db.transaction('assetCache', 'readwrite');
+      tx.objectStore('assetCache').put({ url, data, contentType, size: data.byteLength, cachedAt: Date.now() });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
+  }
+
+  // Intercept fetches to pinned @vladmandic/human CDN so every script & model is cached offline in IndexedDB
+  self.fetch = async (input, init) => {
+    const urlStr = typeof input === 'string' ? input : (input && input.url ? input.url : '');
+    if (cdnBase && urlStr.startsWith(cdnBase)) {
+      const cached = await idbGet(urlStr);
+      if (cached && cached.data) {
+        return new Response(cached.data, {
+          status: 200,
+          headers: { 'Content-Type': cached.contentType || 'application/octet-stream' }
+        });
+      }
+      self.postMessage({ type: 'status', text: `Downloading ${urlStr.split('/').pop()}…` });
+      const res = await origFetch(input, init);
+      if (!res.ok) return res;
+      const contentType = res.headers.get('Content-Type') || 'application/octet-stream';
+      const buf = await res.arrayBuffer();
+      await idbPut(urlStr, buf, contentType);
+      return new Response(buf, { status: 200, headers: { 'Content-Type': contentType } });
+    }
+    return origFetch(input, init);
+  };
+
+  async function initHuman(cfg) {
+    cdnBase = cfg.cdnBase;
+    scriptUrl = cfg.scriptUrl;
+    modelsBase = cfg.modelsBase;
+    db = await openDB(cfg.dbName, cfg.dbVersion);
+
+    if (!self.Human) {
+      self.postMessage({ type: 'status', text: 'Loading @vladmandic/human (checking offline cache)…' });
+      const res = await self.fetch(scriptUrl);
+      if (!res.ok) throw new Error(`Failed to fetch Human library (HTTP ${res.status})`);
+      const buf = await res.arrayBuffer();
+      const blobUrl = URL.createObjectURL(new Blob([buf], { type: 'application/javascript' }));
+      importScripts(blobUrl);
+      URL.revokeObjectURL(blobUrl);
+    }
+
+    const HumanCtor = (self.Human && (self.Human.Human || self.Human.default)) || self.Human;
+    if (typeof HumanCtor !== 'function') throw new Error('Could not resolve Human constructor');
+
+    const makeConfig = (backend) => ({
+      backend,
+      modelBasePath: modelsBase,
+      cacheModels: true,
+      async: true,
+      warmup: 'none',
+      filter: { enabled: false },
+      face: {
+        enabled: true,
+        detector: { enabled: true, maxDetected: 15, minConfidence: 0.45, rotation: true },
+        mesh: { enabled: true },
+        iris: { enabled: false },
+        description: { enabled: true },
+        emotion: { enabled: false },
+        antispoof: { enabled: false },
+        liveness: { enabled: false }
+      },
+      body: { enabled: false },
+      hand: { enabled: false },
+      object: { enabled: false },
+      gesture: { enabled: false },
+      segmentation: { enabled: false }
+    });
+
+    self.postMessage({ type: 'status', text: 'Loading face detection & recognition models…' });
+    try {
+      human = new HumanCtor(makeConfig('webgl'));
+      await human.load();
+      await human.init();
+    } catch (e) {
+      self.postMessage({ type: 'status', text: 'WebGL unavailable in worker — falling back to CPU backend…' });
+      human = new HumanCtor(makeConfig('cpu'));
+      await human.load();
+      await human.init();
+    }
+    self.postMessage({ type: 'ready', backend: human.tf ? human.tf.getBackend() : 'unknown' });
+  }
+
+  async function detectFile(reqId, file) {
+    let bmp = null;
+    try {
+      bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+      const maxDim = 960;
+      const scale = Math.min(1, maxDim / Math.max(bmp.width, bmp.height));
+      const w = Math.max(1, Math.round(bmp.width * scale));
+      const h = Math.max(1, Math.round(bmp.height * scale));
+      const canvas = new OffscreenCanvas(w, h);
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(bmp, 0, 0, w, h);
+
+      const res = await human.detect(canvas);
+      const outFaces = [];
+      for (const f of (res.face || [])) {
+        if (!f.embedding || !f.embedding.length || !f.box) continue;
+        const score = f.faceScore || f.boxScore || f.score || 0;
+        if (score < 0.45) continue;
+
+        const [bx, by, bw, bh] = f.box;
+        if (bw < 20 || bh < 20) continue;
+
+        // Crop padded square avatar thumbnail
+        const pad = Math.max(bw, bh) * 0.28;
+        const cx = bx + bw / 2, cy = by + bh / 2;
+        const side = Math.max(bw, bh) + pad * 2;
+        const sx = Math.max(0, cx - side / 2);
+        const sy = Math.max(0, cy - side / 2);
+        const sw = Math.min(w - sx, side);
+        const sh = Math.min(h - sy, side);
+
+        const cropCanvas = new OffscreenCanvas(128, 128);
+        const cctx = cropCanvas.getContext('2d');
+        cctx.drawImage(canvas, sx, sy, sw, sh, 0, 0, 128, 128);
+        let thumbBlob;
+        try { thumbBlob = await cropCanvas.convertToBlob({ type: 'image/webp', quality: 0.82 }); }
+        catch (_) { thumbBlob = await cropCanvas.convertToBlob({ type: 'image/jpeg', quality: 0.82 }); }
+
+        // L2-normalize embedding for fast cosine similarity
+        const emb = new Float32Array(f.embedding.length);
+        let norm = 0;
+        for (let i = 0; i < f.embedding.length; i++) { const v = f.embedding[i]; emb[i] = v; norm += v * v; }
+        norm = Math.sqrt(norm) || 1;
+        for (let i = 0; i < emb.length; i++) emb[i] /= norm;
+
+        outFaces.push({
+          boxNorm: [bx / w, by / h, bw / w, bh / h],
+          score: Number(score.toFixed(3)),
+          embedding: emb,
+          thumbBlob
+        });
+      }
+      self.postMessage({ type: 'result', reqId, ok: true, faces: outFaces });
+    } catch (err) {
+      self.postMessage({ type: 'result', reqId, ok: false, error: String(err), faces: [] });
+    } finally {
+      if (bmp) bmp.close();
+    }
+  }
+
+  self.onmessage = async (e) => {
+    const msg = e.data;
+    if (msg.type === 'init') {
+      try { await initHuman(msg); }
+      catch (err) { self.postMessage({ type: 'error', error: String(err) }); }
+    } else if (msg.type === 'detect') {
+      await detectFile(msg.reqId, msg.file);
+    }
+  };
+}
+
+function cosineSim(a, b) {
+  if (!a || !b || a.length !== b.length) return 0;
+  let dot = 0;
+  for (let i = 0; i < a.length; i++) dot += a[i] * b[i];
+  return dot;
+}
+
+function computeCentroid(faceList) {
+  if (!faceList.length) return null;
+  const len = faceList[0].embedding.length;
+  const c = new Float32Array(len);
+  for (const f of faceList) {
+    for (let i = 0; i < len; i++) c[i] += f.embedding[i];
+  }
+  let norm = 0;
+  for (let i = 0; i < len; i++) norm += c[i] * c[i];
+  norm = Math.sqrt(norm) || 1;
+  for (let i = 0; i < len; i++) c[i] /= norm;
+  return c;
+}
+
+async function ensureFaceWorker() {
+  if (state.faceWorkerReady && state.faceWorker) return state.faceWorker;
+  return new Promise((resolve, reject) => {
+    const blob = new Blob([`(${faceWorkerMain.toString()})()`], { type: 'application/javascript' });
+    const url = URL.createObjectURL(blob);
+    const w = new Worker(url);
+    URL.revokeObjectURL(url);
+    state.faceWorker = w;
+
+    const onInitMsg = (e) => {
+      const m = e.data;
+      if (m.type === 'status') {
+        showProgress(m.text, 0, 0, false);
+      } else if (m.type === 'ready') {
+        w.removeEventListener('message', onInitMsg);
+        state.faceWorkerReady = true;
+        toast(`Face AI ready (${m.backend} backend, cached offline).`);
+        resolve(w);
+      } else if (m.type === 'error') {
+        w.removeEventListener('message', onInitMsg);
+        w.terminate();
+        state.faceWorker = null;
+        state.faceWorkerReady = false;
+        reject(new Error(m.error));
+      }
+    };
+    w.addEventListener('message', onInitMsg);
+    w.postMessage({
+      type: 'init',
+      dbName: DB_NAME,
+      dbVersion: DB_VERSION,
+      cdnBase: HUMAN_CDN_BASE,
+      scriptUrl: HUMAN_SCRIPT_URL,
+      modelsBase: HUMAN_MODELS_BASE
+    });
+  });
+}
+
+function detectFileInWorker(worker, file) {
+  return new Promise((resolve) => {
+    const reqId = uid('f');
+    const handler = (e) => {
+      if (e.data.type === 'result' && e.data.reqId === reqId) {
+        worker.removeEventListener('message', handler);
+        resolve(e.data);
+      }
+    };
+    worker.addEventListener('message', handler);
+    worker.postMessage({ type: 'detect', reqId, file });
+  });
+}
+
+async function assignFaceToCluster(faceRec, centroidsMap) {
+  let bestPersonId = null;
+  let bestSim = state.faceThreshold;
+  for (const [pid, centroid] of centroidsMap.entries()) {
+    const sim = cosineSim(faceRec.embedding, centroid);
+    if (sim > bestSim) {
+      bestSim = sim;
+      bestPersonId = pid;
+    }
+  }
+  if (bestPersonId) {
+    faceRec.personId = bestPersonId;
+    // Incrementally update centroid
+    const groupFaces = Array.from(state.facesById.values()).filter(f => f.personId === bestPersonId);
+    groupFaces.push(faceRec);
+    centroidsMap.set(bestPersonId, computeCentroid(groupFaces));
+  } else {
+    const personId = uid('person');
+    const nextNum = state.peopleById.size + 1;
+    const person = { personId, name: `Person ${nextNum}`, coverFaceId: faceRec.faceId, createdAt: Date.now() };
+    state.peopleById.set(personId, person);
+    await DB.put('people', person);
+    faceRec.personId = personId;
+    centroidsMap.set(personId, faceRec.embedding);
+  }
+}
+
+async function reclusterAllFaces(preserveNamed = true) {
+  const allFaces = Array.from(state.facesById.values());
+  if (!allFaces.length) return toast('No detected faces to cluster yet.');
+
+  const centroids = new Map();
+  const keptPeople = new Map();
+  const facesToCluster = [];
+
+  if (preserveNamed) {
+    for (const p of state.peopleById.values()) {
+      if (!/^Person \d+$/.test(p.name)) keptPeople.set(p.personId, p);
+    }
+    for (const pid of keptPeople.keys()) {
+      const pf = allFaces.filter(f => f.personId === pid);
+      if (pf.length) centroids.set(pid, computeCentroid(pf));
+    }
+    for (const f of allFaces) {
+      if (!keptPeople.has(f.personId)) { f.personId = null; facesToCluster.push(f); }
+    }
+  } else {
+    for (const f of allFaces) { f.personId = null; facesToCluster.push(f); }
+  }
+
+  // Clear unpreserved people
+  for (const pid of Array.from(state.peopleById.keys())) {
+    if (!keptPeople.has(pid)) {
+      state.peopleById.delete(pid);
+      await DB.del('people', pid);
+    }
+  }
+
+  // Sort by detection confidence descending so clearest faces seed clusters
+  facesToCluster.sort((a, b) => (b.score || 0) - (a.score || 0));
+  let idxNum = 1;
+  const newPeople = [];
+
+  for (const face of facesToCluster) {
+    let bestPid = null;
+    let bestSim = state.faceThreshold;
+    for (const [pid, cen] of centroids.entries()) {
+      const sim = cosineSim(face.embedding, cen);
+      if (sim > bestSim) { bestSim = sim; bestPid = pid; }
+    }
+    if (bestPid) {
+      face.personId = bestPid;
+      const gf = allFaces.filter(f => f.personId === bestPid);
+      centroids.set(bestPid, computeCentroid(gf));
+    } else {
+      const pid = uid('person');
+      const person = { personId: pid, name: `Person ${idxNum++}`, coverFaceId: face.faceId, createdAt: Date.now() };
+      state.peopleById.set(pid, person);
+      newPeople.push(person);
+      face.personId = pid;
+      centroids.set(pid, face.embedding);
+    }
+  }
+
+  await DB.putMany('people', newPeople);
+  await DB.putMany('faces', allFaces);
+  updateNavCounts();
+  renderPeopleView();
+  toast(`Clustered ${allFaces.length} faces into ${state.peopleById.size} people (threshold ${state.faceThreshold.toFixed(2)}).`);
+}
+
+async function startFaceScan(rescanAll = false) {
+  if (state.faceScanActive) return;
+  if (!await FSA.ensurePermission('read')) return toast('Folder permission required to scan faces.');
+
+  const queue = Array.from(state.filesById.values()).filter(r =>
+    !r.trashed && r.type === 'image' && (rescanAll || !r.faceScanned)
+  );
+  if (!queue.length) return toast('All photos have already been scanned for faces!');
+
+  state.faceScanActive = true;
+  state.faceScanPaused = false;
+  state.faceScanAbort = false;
+  $('btnProgressPause').textContent = 'Pause';
+
+  let worker;
+  try {
+    worker = await ensureFaceWorker();
+  } catch (err) {
+    state.faceScanActive = false;
+    hideProgress();
+    toast(`Face AI init failed: ${err.message}. Check internet connection for first-time model download.`);
+    return;
+  }
+
+  // Build existing person centroids
+  const centroids = new Map();
+  for (const pid of state.peopleById.keys()) {
+    const gf = Array.from(state.facesById.values()).filter(f => f.personId === pid);
+    if (gf.length) centroids.set(pid, computeCentroid(gf));
+  }
+
+  let done = 0, totalFound = 0;
+  showProgress(`Scanning faces: 0 / ${queue.length}`, 0, queue.length, true);
+
+  for (const rec of queue) {
+    if (state.faceScanAbort) break;
+    while (state.faceScanPaused && !state.faceScanAbort) {
+      await new Promise(r => setTimeout(r, 200));
+    }
+    if (state.faceScanAbort) break;
+
+    try {
+      // If rescanning, remove prior face records for this file
+      if (rescanAll && state.facesByFile.has(rec.id)) {
+        for (const fid of state.facesByFile.get(rec.id)) {
+          state.facesById.delete(fid);
+          faceURLCache.revoke(fid);
+          await DB.del('faces', fid);
+        }
+        state.facesByFile.delete(rec.id);
+      }
+
+      const file = await FSA.getFile(rec.id);
+      const res = await detectFileInWorker(worker, file);
+      const savedFaces = [];
+      for (const f of (res.faces || [])) {
+        const faceRec = {
+          faceId: uid('face'),
+          fileId: rec.id,
+          boxNorm: f.boxNorm,
+          score: f.score,
+          embedding: f.embedding,
+          thumbBlob: f.thumbBlob,
+          personId: null
+        };
+        await assignFaceToCluster(faceRec, centroids);
+        state.facesById.set(faceRec.faceId, faceRec);
+        if (!state.facesByFile.has(rec.id)) state.facesByFile.set(rec.id, new Set());
+        state.facesByFile.get(rec.id).add(faceRec.faceId);
+        savedFaces.push(faceRec);
+        totalFound++;
+      }
+      if (savedFaces.length) await DB.putMany('faces', savedFaces);
+      rec.faceScanned = true;
+      rec.faceCount = savedFaces.length;
+      await DB.put('files', rec);
+    } catch (_) {}
+
+    done++;
+    showProgress(`Scanning faces (${totalFound} found)…`, done, queue.length, true);
+    if (done % 10 === 0) {
+      updateNavCounts();
+      if (state.view === 'people') renderPeopleView();
+    }
+  }
+
+  state.faceScanActive = false;
+  state.faceScanPaused = false;
+  hideProgress();
+  updateNavCounts();
+  if (state.view === 'people') renderPeopleView();
+  toast(state.faceScanAbort
+    ? `Face scan paused/stopped after ${done} photos (${totalFound} faces saved).`
+    : `Face scan complete: scanned ${done} photos, found ${totalFound} faces.`);
+}
+
+async function getOfflineModelCacheStats() {
+  const assets = await DB.getAll('assetCache');
+  const bytes = assets.reduce((s, a) => s + (a.size || 0), 0);
+  return { count: assets.length, bytes };
+}
+
+async function mergePeople(sourceIds, targetId) {
+  const target = state.peopleById.get(targetId);
+  if (!target) return;
+  const updatedFaces = [];
+  for (const f of state.facesById.values()) {
+    if (sourceIds.includes(f.personId) && f.personId !== targetId) {
+      f.personId = targetId;
+      updatedFaces.push(f);
+    }
+  }
+  await DB.putMany('faces', updatedFaces);
+  for (const sid of sourceIds) {
+    if (sid !== targetId) {
+      state.peopleById.delete(sid);
+      await DB.del('people', sid);
+    }
+  }
+  state.selectedPeopleIds.clear();
+  updateNavCounts();
+  toast(`Merged ${sourceIds.length} groups into "${target.name}".`);
+}
+
+async function renderPeopleView() {
+  const cs = $('contentScroll');
+  const cacheStats = await getOfflineModelCacheStats();
+  const totalImages = Array.from(state.filesById.values()).filter(r => !r.trashed && r.type === 'image').length;
+  const scannedImages = Array.from(state.filesById.values()).filter(r => !r.trashed && r.type === 'image' && r.faceScanned).length;
+
+  // Group counts per person
+  const personFaces = new Map();
+  for (const f of state.facesById.values()) {
+    const fileRec = state.filesById.get(f.fileId);
+    if (!fileRec || fileRec.trashed) continue;
+    if (!personFaces.has(f.personId)) personFaces.set(f.personId, []);
+    personFaces.get(f.personId).push(f);
+  }
+
+  const people = Array.from(state.peopleById.values())
+    .map(p => ({ ...p, faces: personFaces.get(p.personId) || [] }))
+    .filter(p => p.faces.length > 0)
+    .sort((a, b) => b.faces.length - a.faces.length);
+
+  cs.innerHTML = `
+    <div class="ai-panel">
+      <div class="ai-status">
+        <strong>Local Face Recognition (@vladmandic/human v${HUMAN_VERSION})</strong>
+        <span>
+          ${scannedImages.toLocaleString()} / ${totalImages.toLocaleString()} photos scanned · ${state.facesById.size.toLocaleString()} faces ·
+          Model cache: ${cacheStats.count ? `Offline ready (${fmtBytes(cacheStats.bytes)})` : 'Not downloaded yet (1-time download, ~7 MB)'}
+        </span>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--text-muted);" title="Higher = stricter face matching">
+          Match: <strong id="threshVal">${state.faceThreshold.toFixed(2)}</strong>
+          <input type="range" id="faceThreshSlider" min="0.45" max="0.82" step="0.01" value="${state.faceThreshold}" style="width:84px;accent-color:var(--primary)" />
+        </label>
+        <button class="btn btn-sm btn-outline" id="btnRecluster" ${state.facesById.size ? '' : 'disabled'}>Re-cluster</button>
+        <button class="btn btn-sm btn-primary" id="btnScanFaces" ${state.faceScanActive ? 'disabled' : ''}>${scannedImages < totalImages ? 'Scan Faces' : 'Rescan All'}</button>
+        ${cacheStats.count ? `<button class="btn btn-sm btn-outline" id="btnClearModelCache" title="Remove cached AI model weights from IndexedDB">Clear Cache</button>` : ''}
+      </div>
+    </div>
+    ${state.selectedPeopleIds.size >= 2 ? `
+    <div class="ai-panel" style="background:var(--bg-active);border-color:var(--primary);">
+      <strong>${state.selectedPeopleIds.size} people selected</strong>
+      <div style="display:flex;gap:8px;">
+        <button class="btn btn-sm btn-primary" id="btnMergeSelectedPeople">Merge Selected People</button>
+        <button class="btn btn-sm btn-outline" id="btnClearPeopleSel">Cancel</button>
+      </div>
+    </div>` : ''}
+    <div id="peopleGridContainer"></div>
+  `;
+
+  $('faceThreshSlider').oninput = e => {
+    state.faceThreshold = parseFloat(e.target.value);
+    $('threshVal').textContent = state.faceThreshold.toFixed(2);
+    DB.put('settings', { key: 'faceThreshold', value: state.faceThreshold });
+  };
+  $('btnRecluster').onclick = () => reclusterAllFaces(true);
+  $('btnScanFaces').onclick = () => startFaceScan(scannedImages >= totalImages);
+  if ($('btnClearModelCache')) {
+    $('btnClearModelCache').onclick = async () => {
+      await DB.clear('assetCache');
+      if (state.faceWorker) { state.faceWorker.terminate(); state.faceWorker = null; state.faceWorkerReady = false; }
+      renderPeopleView();
+      toast('Cleared offline model cache.');
+    };
+  }
+  if ($('btnMergeSelectedPeople')) {
+    $('btnMergeSelectedPeople').onclick = () => openMergePeopleModal(Array.from(state.selectedPeopleIds));
+    $('btnClearPeopleSel').onclick = () => { state.selectedPeopleIds.clear(); renderPeopleView(); };
+  }
+
+  const container = $('peopleGridContainer');
+  if (!people.length) {
+    container.innerHTML = `<div class="empty-state" style="height:auto;padding:40px 16px;">
+      <h2>No people detected yet</h2>
+      <p>Click <strong>Scan Faces</strong> above to detect faces in a background Web Worker. Models download once from jsDelivr (v${HUMAN_VERSION}) and cache permanently in IndexedDB for offline use. Photos and embeddings never leave your computer.</p>
+    </div>`;
+    return;
+  }
+
+  const grid = document.createElement('div');
+  grid.className = 'people-grid';
+  for (const p of people) {
+    const coverFace = state.facesById.get(p.coverFaceId) || p.faces[0];
+    const uniquePhotos = new Set(p.faces.map(f => f.fileId)).size;
+    const isSel = state.selectedPeopleIds.has(p.personId);
+    const card = document.createElement('div');
+    card.className = 'person-card' + (isSel ? ' selected' : '');
+    card.innerHTML = `
+      <input type="checkbox" class="person-select-cb" ${isSel ? 'checked' : ''} title="Select to merge" />
+      <button class="person-edit-btn" title="Rename person">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.12 2.12 0 013 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+      </button>
+      <img class="person-avatar" alt="${escHtml(p.name)}" />
+      <div class="person-name" title="${escHtml(p.name)}">${escHtml(p.name)}</div>
+      <div class="person-count">${uniquePhotos} ${uniquePhotos === 1 ? 'photo' : 'photos'}</div>
+    `;
+    const img = card.querySelector('img');
+    if (coverFace && coverFace.thumbBlob) {
+      let url = faceURLCache.get(coverFace.faceId);
+      if (!url) url = faceURLCache.set(coverFace.faceId, coverFace.thumbBlob);
+      img.src = url;
+    }
+    card.querySelector('.person-select-cb').onclick = e => {
+      e.stopPropagation();
+      if (e.target.checked) state.selectedPeopleIds.add(p.personId);
+      else state.selectedPeopleIds.delete(p.personId);
+      renderPeopleView();
+    };
+    card.querySelector('.person-edit-btn').onclick = e => {
+      e.stopPropagation();
+      openRenamePersonModal(p.personId, () => renderPeopleView());
+    };
+    card.onclick = () => openPersonDetail(p.personId);
+    grid.appendChild(card);
+  }
+  container.appendChild(grid);
+}
+
+function openPersonDetail(personId) {
+  state.activePersonId = personId;
+  state.personManageFaces = false;
+  state.selectedFaceIds.clear();
+  setView('personDetail');
+}
+
+function renderPersonManageFaces() {
+  const cs = $('contentScroll');
+  const person = state.peopleById.get(state.activePersonId);
+  if (!person) return setView('people');
+  const faces = Array.from(state.facesById.values()).filter(f => {
+    const rec = state.filesById.get(f.fileId);
+    return f.personId === person.personId && rec && !rec.trashed;
+  });
+
+  cs.innerHTML = `
+    <div class="ai-panel">
+      <div class="ai-status">
+        <strong>Manage Faces in "${escHtml(person.name)}" (${faces.length} detected faces)</strong>
+        <span>Select misclassified faces to split them into a new person, move them to another person, or remove false detections.</span>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button class="btn btn-sm btn-primary" id="btnSplitNew" ${state.selectedFaceIds.size ? '' : 'disabled'}>Split to New Person (${state.selectedFaceIds.size})</button>
+        <button class="btn btn-sm btn-tonal" id="btnMoveToPerson" ${state.selectedFaceIds.size ? '' : 'disabled'}>Move to Person…</button>
+        <button class="btn btn-sm btn-outline" style="color:var(--danger)" id="btnRemoveFaces" ${state.selectedFaceIds.size ? '' : 'disabled'}>Remove False Face</button>
+      </div>
+    </div>
+    <div class="face-crop-grid" id="faceCropGrid"></div>
+  `;
+
+  $('btnSplitNew').onclick = async () => {
+    const fids = Array.from(state.selectedFaceIds);
+    if (!fids.length) return;
+    const newName = await promptModal('Split to New Person', 'Enter name for the new person group:', `Person ${state.peopleById.size + 1}`);
+    if (!newName) return;
+    const newPid = uid('person');
+    const newPerson = { personId: newPid, name: newName.trim(), coverFaceId: fids[0], createdAt: Date.now() };
+    state.peopleById.set(newPid, newPerson);
+    await DB.put('people', newPerson);
+    const updated = [];
+    for (const fid of fids) {
+      const f = state.facesById.get(fid);
+      if (f) { f.personId = newPid; updated.push(f); }
+    }
+    await DB.putMany('faces', updated);
+    // Update cover of old person if needed
+    const remaining = Array.from(state.facesById.values()).filter(f => f.personId === person.personId);
+    if (!remaining.length) {
+      state.peopleById.delete(person.personId);
+      await DB.del('people', person.personId);
+      state.selectedFaceIds.clear();
+      updateNavCounts();
+      setView('people');
+      return toast(`Split ${fids.length} face(s) into "${newPerson.name}".`);
+    } else if (fids.includes(person.coverFaceId)) {
+      person.coverFaceId = remaining[0].faceId;
+      await DB.put('people', person);
+    }
+    state.selectedFaceIds.clear();
+    updateNavCounts();
+    renderPersonManageFaces();
+    toast(`Split ${fids.length} face(s) into "${newPerson.name}".`);
+  };
+
+  $('btnMoveToPerson').onclick = () => {
+    const fids = Array.from(state.selectedFaceIds);
+    if (!fids.length) return;
+    const others = Array.from(state.peopleById.values()).filter(p => p.personId !== person.personId);
+    if (!others.length) return toast('No other people to move faces to.');
+    openModal('Move Faces to Person', `
+      <select id="moveTargetPerson" class="text-input">${others.map(o => `<option value="${escHtml(o.personId)}">${escHtml(o.name)}</option>`).join('')}</select>
+    `, [
+      { label: 'Cancel', cls: 'btn-outline', onClick: closeModal },
+      { label: 'Move', cls: 'btn-primary', onClick: async () => {
+        const tid = $('moveTargetPerson').value;
+        const updated = [];
+        for (const fid of fids) {
+          const f = state.facesById.get(fid);
+          if (f) { f.personId = tid; updated.push(f); }
+        }
+        await DB.putMany('faces', updated);
+        state.selectedFaceIds.clear();
+        closeModal();
+        updateNavCounts();
+        renderPersonManageFaces();
+        toast(`Moved ${fids.length} face(s).`);
+      }}
+    ]);
+  };
+
+  $('btnRemoveFaces').onclick = async () => {
+    const fids = Array.from(state.selectedFaceIds);
+    if (!fids.length) return;
+    for (const fid of fids) {
+      const f = state.facesById.get(fid);
+      if (f) {
+        state.facesById.delete(fid);
+        faceURLCache.revoke(fid);
+        const set = state.facesByFile.get(f.fileId);
+        if (set) set.delete(fid);
+        await DB.del('faces', fid);
+      }
+    }
+    state.selectedFaceIds.clear();
+    updateNavCounts();
+    renderPersonManageFaces();
+    toast(`Removed ${fids.length} face detection(s).`);
+  };
+
+  const grid = $('faceCropGrid');
+  for (const f of faces) {
+    const isSel = state.selectedFaceIds.has(f.faceId);
+    const tile = document.createElement('div');
+    tile.className = 'face-crop-tile' + (isSel ? ' selected' : '');
+    let url = faceURLCache.get(f.faceId);
+    if (!url && f.thumbBlob) url = faceURLCache.set(f.faceId, f.thumbBlob);
+    tile.innerHTML = `
+      <img src="${url || ''}" alt="" />
+      <input type="checkbox" class="fc-check" ${isSel ? 'checked' : ''} />
+      <button class="fc-open" title="View full photo">Photo</button>
+    `;
+    tile.onclick = (e) => {
+      if (e.target.closest('.fc-open')) return;
+      if (state.selectedFaceIds.has(f.faceId)) state.selectedFaceIds.delete(f.faceId);
+      else state.selectedFaceIds.add(f.faceId);
+      renderPersonManageFaces();
+    };
+    tile.querySelector('.fc-open').onclick = (e) => {
+      e.stopPropagation();
+      const rec = state.filesById.get(f.fileId);
+      if (rec) { state.filteredItems = [rec]; openLightboxById(rec.id); }
+    };
+    grid.appendChild(tile);
+  }
+}
+
+/* ============================================================================
+   17. MODALS (CONFIRM, PROMPT, ALBUMS, TAGS, RENAME/MERGE PEOPLE, SHORTCUTS)
+   ============================================================================ */
+function openModal(title, bodyHtml, buttons = []) {
+  $('modalTitle').textContent = title;
+  $('modalBody').innerHTML = bodyHtml;
+  const foot = $('modalFoot');
+  foot.innerHTML = '';
+  for (const b of buttons) {
+    const btn = document.createElement('button');
+    btn.className = `btn ${b.cls || 'btn-tonal'}`;
+    btn.textContent = b.label;
+    btn.onclick = b.onClick;
+    foot.appendChild(btn);
+  }
+  $('modalBackdrop').classList.add('open');
+}
+function closeModal() { $('modalBackdrop').classList.remove('open'); }
+
+function confirmModal(title, message, okLabel = 'Confirm', danger = false) {
+  return new Promise(resolve => {
+    openModal(title, `<p style="line-height:1.5;color:var(--text-muted)">${escHtml(message)}</p>`, [
+      { label: 'Cancel', cls: 'btn-outline', onClick: () => { closeModal(); resolve(false); } },
+      { label: okLabel, cls: danger ? 'btn-danger' : 'btn-primary', onClick: () => { closeModal(); resolve(true); } }
+    ]);
+  });
+}
+
+function promptModal(title, label, initial = '') {
+  return new Promise(resolve => {
+    openModal(title, `
+      <label style="font-size:13px;color:var(--text-muted)">${escHtml(label)}</label>
+      <input id="promptModalInput" class="text-input" value="${escHtml(initial)}" />
+    `, [
+      { label: 'Cancel', cls: 'btn-outline', onClick: () => { closeModal(); resolve(null); } },
+      { label: 'Save', cls: 'btn-primary', onClick: () => { const v = $('promptModalInput').value.trim(); closeModal(); resolve(v || null); } }
+    ]);
+    setTimeout(() => {
+      const inp = $('promptModalInput');
+      if (inp) { inp.focus(); inp.select(); inp.onkeydown = e => { if (e.key === 'Enter') { const v = inp.value.trim(); closeModal(); resolve(v || null); } }; }
+    }, 30);
+  });
+}
+
+async function openCreateAlbumModal(initialFileIds = []) {
+  const name = await promptModal('New Album', 'Album name:', '');
+  if (!name) return;
+  const alb = { id: uid('alb'), name, createdAt: Date.now(), coverId: initialFileIds[0] || null };
+  state.albumsById.set(alb.id, alb);
+  await DB.put('albums', alb);
+  if (initialFileIds.length) {
+    const changed = [];
+    for (const fid of initialFileIds) {
+      const rec = state.filesById.get(fid);
+      if (rec) { rec.albums = Array.from(new Set([...(rec.albums || []), alb.id])); changed.push(rec); }
+    }
+    await DB.putMany('files', changed);
+  }
+  updateNavCounts();
+  if (state.view === 'albums') renderAlbumsView();
+  toast(`Created album "${name}".`);
+}
+
+function openAddToAlbumModal(fileIds, onDone) {
+  const albums = Array.from(state.albumsById.values()).sort((a, b) => b.createdAt - a.createdAt);
+  const sampleRec = state.filesById.get(fileIds[0]);
+  openModal(`Add ${fileIds.length} item(s) to Album`, `
+    <div style="display:flex;flex-direction:column;gap:8px;max-height:240px;overflow-y:auto;">
+      ${albums.length ? albums.map(a => {
+        const checked = fileIds.length === 1 && sampleRec && (sampleRec.albums || []).includes(a.id);
+        return `<label style="display:flex;align-items:center;gap:10px;padding:6px 8px;border-radius:8px;background:var(--bg-surface);cursor:pointer;">
+          <input type="checkbox" value="${escHtml(a.id)}" ${checked ? 'checked' : ''} style="accent-color:var(--primary)" />
+          <span>${escHtml(a.name)}</span>
+        </label>`;
+      }).join('') : '<div style="color:var(--text-muted);font-size:13px;">No albums yet. Create one below!</div>'}
+    </div>
+    <div style="display:flex;gap:8px;margin-top:8px;">
+      <input id="quickNewAlbumName" class="text-input" placeholder="Or type a new album name…" />
+    </div>
+  `, [
+    { label: 'Cancel', cls: 'btn-outline', onClick: closeModal },
+    { label: 'Apply', cls: 'btn-primary', onClick: async () => {
+      const checkedIds = Array.from($('modalBody').querySelectorAll('input[type=checkbox]:checked')).map(i => i.value);
+      const newName = $('quickNewAlbumName').value.trim();
+      if (newName) {
+        const alb = { id: uid('alb'), name: newName, createdAt: Date.now(), coverId: fileIds[0] };
+        state.albumsById.set(alb.id, alb);
+        await DB.put('albums', alb);
+        checkedIds.push(alb.id);
+      }
+      const changed = [];
+      for (const fid of fileIds) {
+        const rec = state.filesById.get(fid);
+        if (!rec) continue;
+        if (fileIds.length === 1) {
+          rec.albums = Array.from(new Set(checkedIds));
+        } else {
+          rec.albums = Array.from(new Set([...(rec.albums || []), ...checkedIds]));
+        }
+        changed.push(rec);
+      }
+      await DB.putMany('files', changed);
+      closeModal();
+      updateNavCounts();
+      if (onDone) onDone();
+      toast('Updated album membership.');
+    }}
+  ]);
+}
+
+async function openBulkTagModal(fileIds) {
+  const raw = await promptModal(`Tag ${fileIds.length} item(s)`, 'Enter tags separated by commas (e.g. vacation, beach):', '');
+  if (!raw) return;
+  const tags = raw.split(',').map(s => s.trim()).filter(Boolean);
+  if (!tags.length) return;
+  const changed = [];
+  for (const fid of fileIds) {
+    const rec = state.filesById.get(fid);
+    if (rec) {
+      rec.tags = Array.from(new Set([...(rec.tags || []), ...tags]));
+      changed.push(rec);
+    }
+  }
+  await DB.putMany('files', changed);
+  populateFilterDropdowns();
+  updateNavCounts();
+  toast(`Added ${tags.length} tag(s) to ${changed.length} item(s).`);
+}
+
+async function openRenamePersonModal(personId, onDone) {
+  const p = state.peopleById.get(personId);
+  if (!p) return;
+  const name = await promptModal('Rename Person', 'Person name:', p.name);
+  if (!name) return;
+  p.name = name;
+  await DB.put('people', p);
+  if (onDone) onDone();
+  toast(`Renamed to "${name}".`);
+}
+
+function openMergePeopleModal(personIds) {
+  const people = personIds.map(id => state.peopleById.get(id)).filter(Boolean);
+  if (people.length < 2) return;
+  openModal('Merge People', `
+    <p style="font-size:13px;color:var(--text-muted)">Choose which person name to keep. All faces from the other selected group(s) will be combined into it.</p>
+    <select id="mergeTargetSel" class="text-input">
+      ${people.map(p => `<option value="${escHtml(p.personId)}">${escHtml(p.name)}</option>`).join('')}
+    </select>
+  `, [
+    { label: 'Cancel', cls: 'btn-outline', onClick: closeModal },
+    { label: 'Merge', cls: 'btn-primary', onClick: async () => {
+      const targetId = $('mergeTargetSel').value;
+      closeModal();
+      await mergePeople(personIds, targetId);
+      renderPeopleView();
+    }}
+  ]);
+}
+
+function openShortcutsModal() {
+  openModal('Keyboard Shortcuts', `
+    <div class="shortcut-row"><span>Focus search</span><span class="kbd">/</span></div>
+    <div class="shortcut-row"><span>Toggle Light / Dark theme</span><span class="kbd">T</span></div>
+    <div class="shortcut-row"><span>Select all visible</span><span><span class="kbd">Ctrl</span> + <span class="kbd">A</span></span></div>
+    <div class="shortcut-row"><span>Range select / Toggle select</span><span><span class="kbd">Shift</span> / <span class="kbd">Ctrl</span> + Click</span></div>
+    <div class="shortcut-row"><span>Clear selection / Close viewer</span><span class="kbd">Esc</span></div>
+    <div class="shortcut-row"><span>Viewer: Previous / Next</span><span><span class="kbd">←</span> <span class="kbd">→</span></span></div>
+    <div class="shortcut-row"><span>Viewer: Zoom In / Out / Reset</span><span><span class="kbd">+</span> <span class="kbd">-</span> <span class="kbd">0</span></span></div>
+    <div class="shortcut-row"><span>Viewer: Rotate 90° (view-only)</span><span class="kbd">R</span></div>
+    <div class="shortcut-row"><span>Viewer: Slideshow Play/Pause</span><span class="kbd">Space</span></div>
+    <div class="shortcut-row"><span>Viewer: Toggle Favourite</span><span class="kbd">F</span></div>
+    <div class="shortcut-row"><span>Viewer: Toggle EXIF Panel</span><span class="kbd">I</span></div>
+    <div class="shortcut-row"><span>Viewer: Move to _Trash</span><span class="kbd">Delete</span></div>
+  `, [{ label: 'Close', cls: 'btn-primary', onClick: closeModal }]);
+}
+
+/* ============================================================================
+   18. JSON METADATA EXPORT / IMPORT (BACKUP)
+   ============================================================================ */
+async function exportMetadataJson() {
+  const payload = {
+    app: 'PhotoShelf',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    albums: Array.from(state.albumsById.values()),
+    people: Array.from(state.peopleById.values()),
+    files: Array.from(state.filesById.values()).map(r => ({
+      id: r.id, fav: !!r.fav, tags: r.tags || [], albums: r.albums || [], sha256: r.sha256 || null
+    })),
+    faceAssignments: Array.from(state.facesById.values()).map(f => ({
+      faceId: f.faceId, fileId: f.fileId, personId: f.personId, boxNorm: f.boxNorm, score: f.score
+    }))
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `photoshelf-backup-${new Date().toISOString().slice(0, 10)}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+  toast('Metadata backup downloaded.');
+}
+
+async function importMetadataJson(file) {
+  try {
+    const data = JSON.parse(await file.text());
+    if (data.app !== 'PhotoShelf') throw new Error('Not a valid PhotoShelf backup JSON.');
+
+    if (Array.isArray(data.albums)) {
+      for (const a of data.albums) state.albumsById.set(a.id, a);
+      await DB.putMany('albums', data.albums);
+    }
+    if (Array.isArray(data.people)) {
+      for (const p of data.people) state.peopleById.set(p.personId, p);
+      await DB.putMany('people', data.people);
+    }
+    if (Array.isArray(data.files)) {
+      const updatedFiles = [];
+      for (const f of data.files) {
+        const rec = state.filesById.get(f.id);
+        if (rec) {
+          rec.fav = !!f.fav;
+          rec.tags = Array.from(new Set(f.tags || []));
+          rec.albums = Array.from(new Set(f.albums || []));
+          if (f.sha256 && !rec.sha256) rec.sha256 = f.sha256;
+          updatedFiles.push(rec);
+        }
+      }
+      await DB.putMany('files', updatedFiles);
+    }
+    if (Array.isArray(data.faceAssignments)) {
+      const updatedFaces = [];
+      for (const fa of data.faceAssignments) {
+        const existing = state.facesById.get(fa.faceId);
+        if (existing) {
+          existing.personId = fa.personId;
+          updatedFaces.push(existing);
+        }
+      }
+      await DB.putMany('faces', updatedFaces);
+    }
+    populateFilterDropdowns();
+    refreshAllUI(true);
+    toast('Metadata restored successfully.');
+  } catch (err) {
+    toast(`Import failed: ${err.message}`);
+  }
+}
+
+/* ============================================================================
+   19. VIEW ROUTING & UI UPDATES
+   ============================================================================ */
+function updateNavCounts() {
+  let photos = 0, favs = 0, trash = 0;
+  const tagSet = new Set();
+  for (const r of state.filesById.values()) {
+    if (r.trashed) { trash++; continue; }
+    photos++;
+    if (r.fav) favs++;
+    if (r.tags) r.tags.forEach(t => tagSet.add(t));
+  }
+  const activePeople = new Set();
+  for (const f of state.facesById.values()) {
+    const r = state.filesById.get(f.fileId);
+    if (r && !r.trashed && f.personId) activePeople.add(f.personId);
+  }
+  $('navCountPhotos').textContent = photos.toLocaleString();
+  $('navCountFavs').textContent = favs.toLocaleString();
+  $('navCountPeople').textContent = activePeople.size.toLocaleString();
+  $('navCountAlbums').textContent = state.albumsById.size.toLocaleString();
+  $('navCountTags').textContent = tagSet.size.toLocaleString();
+  $('navCountTrash').textContent = trash.toLocaleString();
+
+  // Storage estimate
+  if (navigator.storage && navigator.storage.estimate) {
+    navigator.storage.estimate().then(est => {
+      const pct = est.quota ? Math.min(100, (est.usage / est.quota) * 100) : 0;
+      $('storageStats').textContent = `Cache: ${fmtBytes(est.usage || 0)} · Local only`;
+      $('storageFill').style.width = `${pct}%`;
+    }).catch(() => {});
+  }
+}
+
+function populateFilterDropdowns() {
+  const folders = new Set(), tags = new Set(), cameras = new Set();
+  for (const r of state.filesById.values()) {
+    if (r.trashed) continue;
+    if (r.folder) folders.add(r.folder);
+    if (r.camera) cameras.add(r.camera);
+    if (r.tags) r.tags.forEach(t => tags.add(t));
+  }
+  const fillSelect = (id, allLabel, items, curVal) => {
+    const sel = $(id);
+    sel.innerHTML = `<option value="">${allLabel}</option>` + Array.from(items).sort().map(v => `<option value="${escHtml(v)}">${escHtml(v)}</option>`).join('');
+    sel.value = curVal;
+  };
+  fillSelect('filterFolder', 'All folders', folders, state.filterFolder);
+  fillSelect('filterTag', 'Any tag', tags, state.filterTag);
+  fillSelect('filterCamera', 'Any camera', cameras, state.filterCamera);
+}
+
+function setView(viewName) {
+  state.view = viewName;
+  state.selectedIds.clear();
+  updateSelectionUI();
+
+  document.querySelectorAll('.nav-item').forEach(btn => {
+    const v = btn.dataset.view;
+    const active = v === viewName || (v === 'albums' && viewName === 'albumDetail') || (v === 'people' && viewName === 'personDetail');
+    btn.classList.toggle('active', active);
+  });
+
+  refreshAllUI(true);
+}
+
+function refreshTimeline() {
+  state.filteredItems = getActiveFilesForView();
+  $('viewSubtitleText').textContent = `${state.filteredItems.length.toLocaleString()} items`;
+  if (!state.filteredItems.length) {
+    $('timelineWrap').style.display = 'none';
+    $('contentScroll').style.display = 'block';
+    $('contentScroll').innerHTML = `<div class="empty-state"><h2>No matching items</h2><p>Try clearing search or filter criteria.</p></div>`;
+    return;
+  }
+  $('contentScroll').style.display = 'none';
+  $('timelineWrap').style.display = 'flex';
+  buildTimelineLayout();
+}
+
+function refreshAllUI(resetScroll = false) {
+  updateNavCounts();
+
+  // Check if we have any root folder or cached data
+  const hasAnyFiles = state.filesById.size > 0;
+  if (!state.rootHandle && !hasAnyFiles) {
+    $('viewHeader').style.display = 'none';
+    $('timelineWrap').style.display = 'none';
+    $('contentScroll').style.display = 'none';
+    $('emptyState').style.display = 'flex';
+    return;
+  }
+
+  $('emptyState').style.display = 'none';
+  $('viewHeader').style.display = 'flex';
+  $('storageFolderName').textContent = state.rootHandle ? state.rootHandle.name : 'Cached library';
+  $('folderBtnLabel').textContent = state.rootHandle ? (state.hasPermission ? state.rootHandle.name : 'Reconnect Folder') : 'Open Folder';
+  $('btnRescan').disabled = !state.rootHandle;
+
+  const controls = $('viewControls');
+  controls.innerHTML = '';
+  $('btnViewBack').style.display = 'none';
+
+  const addTileZoom = () => {
+    const z = document.createElement('div');
+    z.className = 'zoom-slider';
+    z.innerHTML = `<span>Size</span><input type="range" min="110" max="280" step="15" value="${state.tileSize}" />`;
+    z.querySelector('input').oninput = e => {
+      state.tileSize = +e.target.value;
+      buildTimelineLayout();
+    };
+    controls.appendChild(z);
+  };
+
+  if (state.view === 'photos' || state.view === 'favourites') {
+    $('viewTitleText').textContent = state.view === 'photos' ? 'Photos' : 'Favourites';
+    if (state.rootHandle && !state.hasPermission) {
+      const b = document.createElement('button');
+      b.className = 'btn btn-sm btn-primary';
+      b.textContent = `Reconnect "${state.rootHandle.name}"`;
+      b.onclick = reconnectSavedFolder;
+      controls.appendChild(b);
+    }
+    addTileZoom();
+    if (resetScroll) $('vscroll').scrollTop = 0;
+    refreshTimeline();
+  }
+  else if (state.view === 'albumDetail') {
+    const alb = state.albumsById.get(state.activeAlbumId);
+    if (!alb) return setView('albums');
+    $('btnViewBack').style.display = '';
+    $('btnViewBack').onclick = () => setView('albums');
+    $('viewTitleText').textContent = alb.name;
+    const bRename = document.createElement('button');
+    bRename.className = 'btn btn-sm btn-tonal';
+    bRename.textContent = 'Rename';
+    bRename.onclick = async () => {
+      const n = await promptModal('Rename Album', 'Album name:', alb.name);
+      if (!n) return;
+      alb.name = n;
+      await DB.put('albums', alb);
+      refreshAllUI(false);
+    };
+    const bExp = document.createElement('button');
+    bExp.className = 'btn btn-sm btn-primary';
+    bExp.textContent = 'Export Album';
+    bExp.onclick = () => exportFilesToFolder(state.filteredItems, alb.name);
+    controls.append(bRename, bExp);
+    addTileZoom();
+    if (resetScroll) $('vscroll').scrollTop = 0;
+    refreshTimeline();
+  }
+  else if (state.view === 'personDetail') {
+    const p = state.peopleById.get(state.activePersonId);
+    if (!p) return setView('people');
+    $('btnViewBack').style.display = '';
+    $('btnViewBack').onclick = () => setView('people');
+    $('viewTitleText').textContent = p.name;
+
+    const bRen = document.createElement('button');
+    bRen.className = 'btn btn-sm btn-tonal';
+    bRen.textContent = 'Rename';
+    bRen.onclick = () => openRenamePersonModal(p.personId, () => refreshAllUI(false));
+
+    const bMerge = document.createElement('button');
+    bMerge.className = 'btn btn-sm btn-tonal';
+    bMerge.textContent = 'Merge Into…';
+    bMerge.onclick = () => {
+      const others = Array.from(state.peopleById.values()).filter(o => o.personId !== p.personId);
+      if (!others.length) return toast('No other people to merge with.');
+      openModal(`Merge "${p.name}" Into…`, `
+        <select id="mergeSingleTarget" class="text-input">${others.map(o => `<option value="${escHtml(o.personId)}">${escHtml(o.name)}</option>`).join('')}</select>
+      `, [
+        { label: 'Cancel', cls: 'btn-outline', onClick: closeModal },
+        { label: 'Merge', cls: 'btn-primary', onClick: async () => {
+          const tid = $('mergeSingleTarget').value;
+          closeModal();
+          await mergePeople([p.personId, tid], tid);
+          openPersonDetail(tid);
+        }}
+      ]);
+    };
+
+    const bSplit = document.createElement('button');
+    bSplit.className = 'btn btn-sm ' + (state.personManageFaces ? 'btn-primary' : 'btn-outline');
+    bSplit.textContent = state.personManageFaces ? 'Back to Photos' : 'Manage / Split Faces';
+    bSplit.onclick = () => {
+      state.personManageFaces = !state.personManageFaces;
+      state.selectedFaceIds.clear();
+      refreshAllUI(false);
+    };
+
+    controls.append(bRen, bMerge, bSplit);
+
+    if (state.personManageFaces) {
+      $('timelineWrap').style.display = 'none';
+      $('contentScroll').style.display = 'block';
+      $('viewSubtitleText').textContent = 'Face split & cleanup';
+      renderPersonManageFaces();
+    } else {
+      addTileZoom();
+      if (resetScroll) $('vscroll').scrollTop = 0;
+      refreshTimeline();
+    }
+  }
+  else {
+    $('timelineWrap').style.display = 'none';
+    $('contentScroll').style.display = 'block';
+    $('viewSubtitleText').textContent = '';
+
+    if (state.view === 'albums') {
+      $('viewTitleText').textContent = 'Albums';
+      const b = document.createElement('button');
+      b.className = 'btn btn-sm btn-primary';
+      b.textContent = '+ New Album';
+      b.onclick = () => openCreateAlbumModal();
+      controls.appendChild(b);
+      renderAlbumsView();
+    } else if (state.view === 'tags') {
+      $('viewTitleText').textContent = 'Tags';
+      renderTagsView();
+    } else if (state.view === 'people') {
+      $('viewTitleText').textContent = 'People';
+      renderPeopleView();
+    } else if (state.view === 'duplicates') {
+      $('viewTitleText').textContent = 'Duplicates';
+      renderDuplicatesView();
+    } else if (state.view === 'trash') {
+      $('viewTitleText').textContent = '_Trash';
+      const trashedCount = Array.from(state.filesById.values()).filter(r => r.trashed).length;
+      $('viewSubtitleText').textContent = `${trashedCount} items`;
+      if (trashedCount > 0) {
+        const bEmpty = document.createElement('button');
+        bEmpty.className = 'btn btn-sm btn-danger';
+        bEmpty.textContent = 'Empty _Trash';
+        bEmpty.onclick = async () => {
+          if (!await confirmModal('Empty _Trash?', `Permanently delete all ${trashedCount} file(s) from _Trash? This cannot be undone.`, 'Empty _Trash', true)) return;
+          const items = Array.from(state.filesById.values()).filter(r => r.trashed);
+          for (const rec of items) await FSA.permanentlyDeleteTrash(rec);
+          updateNavCounts();
+          renderTrashView();
+          toast('Emptied _Trash.');
+        };
+        controls.appendChild(bEmpty);
+      }
+      renderTrashView();
+    }
+  }
+}
+
+/* ============================================================================
+   20. FOLDER PICKING & RECONNECT FLOW
+   ============================================================================ */
+async function pickNewFolder() {
+  if (!window.showDirectoryPicker) {
+    toast('File System Access API is unavailable. Open PhotoShelf via http://localhost in Chrome or Edge.');
+    return;
+  }
+  try {
+    const handle = await window.showDirectoryPicker({ mode: 'readwrite' });
+    const switching = state.rootHandle && (await state.rootHandle.isSameEntry(handle)) === false;
+    if (switching && state.filesById.size > 0) {
+      const ok = await confirmModal('Switch Root Folder?', `Switch library to "${handle.name}"? Cached index for the previous folder will be replaced (your files on disk are untouched).`, 'Switch Folder');
+      if (!ok) return;
+      state.filesById.clear();
+      state.facesById.clear();
+      state.facesByFile.clear();
+      state.peopleById.clear();
+      thumbURLCache.clearAll();
+      faceURLCache.clearAll();
+      await Promise.all([DB.clear('files'), DB.clear('thumbs'), DB.clear('faces'), DB.clear('people')]);
+    }
+    state.rootHandle = handle;
+    state.hasPermission = true;
+    await DB.put('settings', { key: 'rootHandle', value: handle });
+    refreshAllUI(true);
+    await scanLibrary();
+  } catch (e) {
+    if (e.name !== 'AbortError') toast(`Could not open folder: ${e.message}`);
+  }
+}
+
+async function reconnectSavedFolder() {
+  if (!state.rootHandle) return pickNewFolder();
+  const granted = await FSA.ensurePermission('readwrite');
+  if (granted) {
+    toast(`Reconnected "${state.rootHandle.name}".`);
+    refreshAllUI(false);
+    scanLibrary();
+  } else {
+    toast('Permission was not granted.');
+  }
+}
+
+/* ============================================================================
+   21. EVENT BINDING & BOOTSTRAP
+   ============================================================================ */
+function applyTheme(theme) {
+  document.documentElement.setAttribute('data-theme', theme);
+  localStorage.setItem('photoshelf-theme', theme);
+  $('themeIcon').innerHTML = theme === 'dark'
+    ? '<circle cx="12" cy="12" r="5"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/>'
+    : '<path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"/>';
+}
+
+function bindEvents() {
+  // Secure context banner check
+  if (location.protocol === 'file:' || !window.showDirectoryPicker) {
+    $('contextBanner').classList.add('show');
+  }
+  $('btnDismissBanner').onclick = () => $('contextBanner').classList.remove('show');
+
+  // Theme
+  const savedTheme = localStorage.getItem('photoshelf-theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+  applyTheme(savedTheme);
+  $('btnTheme').onclick = () => applyTheme(document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark');
+
+  // Navigation
+  document.querySelectorAll('.nav-item').forEach(btn => {
+    btn.onclick = () => setView(btn.dataset.view);
+  });
+  $('btnNewAlbumSidebar').onclick = () => openCreateAlbumModal();
+  $('btnShortcuts').onclick = openShortcutsModal;
+
+  // Folder buttons
+  $('btnPickFolder').onclick = () => (state.rootHandle && !state.hasPermission) ? reconnectSavedFolder() : pickNewFolder();
+  $('btnEmptyPrimary').onclick = () => state.rootHandle ? reconnectSavedFolder() : pickNewFolder();
+  $('btnEmptySecondary').onclick = pickNewFolder;
+  $('btnRescan').onclick = () => scanLibrary();
+
+  // Progress Pause / Stop
+  $('btnProgressPause').onclick = () => {
+    if (state.scanActive) {
+      state.scanPaused = !state.scanPaused;
+      $('btnProgressPause').textContent = state.scanPaused ? 'Resume' : 'Pause';
+    } else if (state.faceScanActive) {
+      state.faceScanPaused = !state.faceScanPaused;
+      $('btnProgressPause').textContent = state.faceScanPaused ? 'Resume' : 'Pause';
+    }
+  };
+  $('btnProgressStop').onclick = () => {
+    if (state.scanActive) state.scanAbort = true;
+    if (state.faceScanActive) state.faceScanAbort = true;
+    state.dupScanAbort = true;
+  };
+
+  // Search & Filters
+  let searchTimer = null;
+  $('searchInput').oninput = e => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => {
+      state.searchQuery = e.target.value;
+      if (state.view === 'photos' || state.view === 'favourites' || state.view === 'albumDetail' || state.view === 'personDetail') {
+        refreshTimeline();
+      } else if (state.searchQuery.trim()) {
+        setView('photos');
+      }
+    }, 120);
+  };
+  $('btnToggleFilters').onclick = () => {
+    $('filterBar').classList.toggle('open');
+    $('btnToggleFilters').classList.toggle('active', $('filterBar').classList.contains('open'));
+  };
+  const onFilterChange = () => {
+    state.filterFolder = $('filterFolder').value;
+    state.filterType = $('filterType').value;
+    state.filterTag = $('filterTag').value;
+    state.filterCamera = $('filterCamera').value;
+    state.filterFrom = $('filterFrom').value;
+    state.filterTo = $('filterTo').value;
+    state.sortBy = $('filterSort').value;
+    refreshTimeline();
+  };
+  ['filterFolder','filterType','filterTag','filterCamera','filterFrom','filterTo','filterSort'].forEach(id => $(id).onchange = onFilterChange);
+  $('btnClearFilters').onclick = () => {
+    state.searchQuery = state.filterFolder = state.filterType = state.filterTag = state.filterCamera = state.filterFrom = state.filterTo = '';
+    state.sortBy = 'date-desc';
+    ['searchInput','filterFolder','filterType','filterTag','filterCamera','filterFrom','filterTo'].forEach(id => $(id).value = '');
+    $('filterSort').value = 'date-desc';
+    refreshTimeline();
+  };
+
+  // Virtual scroll + scrubber drag
+  let scrollRaf = false;
+  $('vscroll').addEventListener('scroll', () => {
+    if (!scrollRaf) {
+      scrollRaf = true;
+      requestAnimationFrame(() => { scrollRaf = false; renderVisibleRows(false); });
+    }
+  }, { passive: true });
+
+  new ResizeObserver(() => {
+    if ($('timelineWrap').style.display !== 'none' && state.filteredItems.length) buildTimelineLayout();
+  }).observe($('vscroll'));
+
+  // Interactive drag on year scrubber
+  let scrubbing = false;
+  const scrubAt = (clientY) => {
+    const sc = $('scrubber');
+    const rect = sc.getBoundingClientRect();
+    const ratio = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
+    const targetScroll = ratio * Math.max(0, state.totalHeight - $('vscroll').clientHeight);
+    $('vscroll').scrollTop = targetScroll;
+    // Show nearest date tooltip
+    const rIdx = binarySearchRow(targetScroll);
+    let label = '';
+    for (let i = rIdx; i >= 0; i--) {
+      if (state.rows[i].type === 'month') { label = state.rows[i].label; break; }
+    }
+    const tip = $('scrubberTip');
+    if (label) {
+      tip.textContent = label;
+      tip.style.top = `${Math.max(12, Math.min(rect.height - 16, clientY - rect.top))}px`;
+      tip.classList.add('show');
+    }
+  };
+  $('scrubber').onpointerdown = e => { scrubbing = true; $('scrubber').setPointerCapture(e.pointerId); scrubAt(e.clientY); };
+  $('scrubber').onpointermove = e => { if (scrubbing) scrubAt(e.clientY); };
+  $('scrubber').onpointerup = () => { scrubbing = false; $('scrubberTip').classList.remove('show'); };
+
+  // Bulk Actions
+  $('bulkClear').onclick = () => { state.selectedIds.clear(); updateSelectionUI(); };
+  $('bulkFav').onclick = async () => {
+    const recs = Array.from(state.selectedIds).map(id => state.filesById.get(id)).filter(Boolean);
+    const allFav = recs.every(r => r.fav);
+    recs.forEach(r => r.fav = !allFav);
+    await DB.putMany('files', recs);
+    renderVisibleRows(true);
+    updateNavCounts();
+    toast(allFav ? 'Removed from Favourites.' : 'Added to Favourites.');
+  };
+  $('bulkAlbum').onclick = () => openAddToAlbumModal(Array.from(state.selectedIds));
+  $('bulkRemoveAlbum').onclick = async () => {
+    const recs = Array.from(state.selectedIds).map(id => state.filesById.get(id)).filter(Boolean);
+    recs.forEach(r => r.albums = (r.albums || []).filter(a => a !== state.activeAlbumId));
+    await DB.putMany('files', recs);
+    state.selectedIds.clear();
+    updateSelectionUI();
+    refreshTimeline();
+    toast('Removed selected items from album.');
+  };
+  $('bulkTag').onclick = () => openBulkTagModal(Array.from(state.selectedIds));
+  $('bulkExport').onclick = () => {
+    const recs = Array.from(state.selectedIds).map(id => state.filesById.get(id)).filter(Boolean);
+    exportFilesToFolder(recs, 'PhotoShelf_Export');
+  };
+  $('bulkTrash').onclick = async () => {
+    const recs = Array.from(state.selectedIds).map(id => state.filesById.get(id)).filter(Boolean);
+    if (!recs.length) return;
+    if (!await confirmModal('Move to _Trash?', `Move ${recs.length} file(s) to _Trash inside your root folder? Each file is copied and verified before the original is removed.`, 'Move to _Trash', true)) return;
+    let moved = 0;
+    showProgress('Moving to _Trash…', 0, recs.length, false);
+    for (const r of recs) {
+      try { await FSA.moveToTrash(r); moved++; } catch (e) { toast(`Failed: ${r.name} (${e.message})`); }
+      showProgress('Moving to _Trash…', moved, recs.length, false);
+    }
+    hideProgress();
+    state.selectedIds.clear();
+    updateSelectionUI();
+    updateNavCounts();
+    refreshTimeline();
+    toast(`Moved ${moved} file(s) to _Trash.`);
+  };
+
+  // JSON Backup / Import
+  $('btnExportJson').onclick = exportMetadataJson;
+  $('btnImportJson').onclick = () => $('importJsonInput').click();
+  $('importJsonInput').onchange = e => {
+    const f = e.target.files[0];
+    if (f) importMetadataJson(f);
+    e.target.value = '';
+  };
+
+  // Modal close
+  $('modalClose').onclick = closeModal;
+  $('modalBackdrop').onclick = e => { if (e.target === $('modalBackdrop')) closeModal(); };
+
+  // Lightbox controls
+  $('lbClose').onclick = closeLightbox;
+  $('lbPrev').onclick = () => { if (state.lbIndex > 0) { state.lbIndex--; renderLightbox(); } };
+  $('lbNext').onclick = () => { if (state.lbIndex < state.filteredItems.length - 1) { state.lbIndex++; renderLightbox(); } };
+  $('lbZoomIn').onclick = () => { state.lbZoom = Math.min(6, +(state.lbZoom * 1.35).toFixed(2)); applyLbTransform(); };
+  $('lbZoomOut').onclick = () => { state.lbZoom = Math.max(1, +(state.lbZoom / 1.35).toFixed(2)); if (state.lbZoom === 1) { state.lbPanX = state.lbPanY = 0; } applyLbTransform(); };
+  $('lbRotate').onclick = () => { state.lbRot = (state.lbRot + 90) % 360; applyLbTransform(); };
+  $('lbSlideshow').onclick = toggleSlideshow;
+  $('lbInfoBtn').onclick = () => {
+    state.lbInfoOpen = !state.lbInfoOpen;
+    $('lbInfoBtn').classList.toggle('active', state.lbInfoOpen);
+    const rec = state.filteredItems[state.lbIndex];
+    if (rec) renderLightboxInfo(rec);
+  };
+  $('lbFav').onclick = async () => {
+    const rec = state.filteredItems[state.lbIndex];
+    if (!rec) return;
+    rec.fav = !rec.fav;
+    await DB.put('files', rec);
+    $('lbFav').style.color = rec.fav ? '#ff5252' : '#e8eaed';
+    $('lbFav').querySelector('svg').setAttribute('fill', rec.fav ? 'currentColor' : 'none');
+    updateNavCounts();
+    renderVisibleRows(true);
+  };
+  $('lbTrash').onclick = async () => {
+    const rec = state.filteredItems[state.lbIndex];
+    if (!rec || rec.trashed) return;
+    if (!await confirmModal('Move to _Trash?', `Move "${rec.name}" to _Trash? Copy is verified before removal.`, 'Move to _Trash', true)) return;
+    try {
+      await FSA.moveToTrash(rec);
+      state.filteredItems.splice(state.lbIndex, 1);
+      updateNavCounts();
+      if (!state.filteredItems.length) { closeLightbox(); refreshTimeline(); }
+      else { state.lbIndex = Math.min(state.lbIndex, state.filteredItems.length - 1); renderLightbox(); buildTimelineLayout(); }
+      toast(`Moved "${rec.name}" to _Trash.`);
+    } catch (e) { toast(`Failed: ${e.message}`); }
+  };
+
+  // Lightbox wheel zoom & drag pan
+  $('lbStage').addEventListener('wheel', e => {
+    if (!state.lbOpen) return;
+    e.preventDefault();
+    const factor = e.deltaY < 0 ? 1.2 : 1 / 1.2;
+    state.lbZoom = Math.max(1, Math.min(6, +(state.lbZoom * factor).toFixed(2)));
+    if (state.lbZoom === 1) { state.lbPanX = state.lbPanY = 0; }
+    applyLbTransform();
+  }, { passive: false });
+
+  let lbDrag = null;
+  $('lbStage').onpointerdown = e => {
+    if (state.lbZoom <= 1 || e.target.closest('button, video')) return;
+    lbDrag = { sx: e.clientX, sy: e.clientY, px: state.lbPanX, py: state.lbPanY };
+    $('lbMediaWrap').classList.add('dragging');
+  };
+  window.addEventListener('pointermove', e => {
+    if (!lbDrag) return;
+    state.lbPanX = lbDrag.px + (e.clientX - lbDrag.sx);
+    state.lbPanY = lbDrag.py + (e.clientY - lbDrag.sy);
+    applyLbTransform();
+  });
+  window.addEventListener('pointerup', () => {
+    if (lbDrag) { lbDrag = null; $('lbMediaWrap').classList.remove('dragging'); }
+  });
+
+  // Global Keyboard Shortcuts
+  window.addEventListener('keydown', e => {
+    const inInput = ['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName);
+    if (inInput) {
+      if (e.key === 'Escape') document.activeElement.blur();
+      return;
+    }
+    if ($('modalBackdrop').classList.contains('open')) {
+      if (e.key === 'Escape') closeModal();
+      return;
+    }
+
+    if (state.lbOpen) {
+      if (e.key === 'Escape') closeLightbox();
+      else if (e.key === 'ArrowLeft') $('lbPrev').click();
+      else if (e.key === 'ArrowRight') $('lbNext').click();
+      else if (e.key === '+' || e.key === '=') $('lbZoomIn').click();
+      else if (e.key === '-') $('lbZoomOut').click();
+      else if (e.key === '0') resetLbTransform();
+      else if (e.key === 'r' || e.key === 'R') $('lbRotate').click();
+      else if (e.key === ' ') { e.preventDefault(); toggleSlideshow(); }
+      else if (e.key === 'f' || e.key === 'F') $('lbFav').click();
+      else if (e.key === 'i' || e.key === 'I') $('lbInfoBtn').click();
+      else if (e.key === 'Delete') $('lbTrash').click();
+      return;
+    }
+
+    if (e.key === '/') { e.preventDefault(); $('searchInput').focus(); }
+    else if (e.key === '?') openShortcutsModal();
+    else if (e.key === 't' || e.key === 'T') $('btnTheme').click();
+    else if (e.key === 'Escape' && state.selectedIds.size) { state.selectedIds.clear(); updateSelectionUI(); }
+    else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+      if (state.filteredItems.length && $('timelineWrap').style.display !== 'none') {
+        e.preventDefault();
+        state.filteredItems.forEach(f => state.selectedIds.add(f.id));
+        updateSelectionUI();
+      }
+    }
+  });
+}
+
+async function boot() {
+  bindEvents();
+  await DB.open();
+
+  // Load persisted metadata from IndexedDB
+  const [savedHandle, savedThresh, files, albums, people, faces] = await Promise.all([
+    DB.get('settings', 'rootHandle'),
+    DB.get('settings', 'faceThreshold'),
+    DB.getAll('files'),
+    DB.getAll('albums'),
+    DB.getAll('people'),
+    DB.getAll('faces')
+  ]);
+
+  if (savedThresh && typeof savedThresh.value === 'number') state.faceThreshold = savedThresh.value;
+  for (const r of files) state.filesById.set(r.id, r);
+  for (const a of albums) state.albumsById.set(a.id, a);
+  for (const p of people) state.peopleById.set(p.personId, p);
+  for (const f of faces) {
+    state.facesById.set(f.faceId, f);
+    if (!state.facesByFile.has(f.fileId)) state.facesByFile.set(f.fileId, new Set());
+    state.facesByFile.get(f.fileId).add(f.faceId);
+  }
+
+  if (savedHandle && savedHandle.value) {
+    state.rootHandle = savedHandle.value;
+    try {
+      const q = await state.rootHandle.queryPermission({ mode: 'readwrite' });
+      state.hasPermission = (q === 'granted');
+    } catch (_) { state.hasPermission = false; }
+
+    if (!state.filesById.size) {
+      $('emptyTitle').textContent = `Reconnect "${state.rootHandle.name}"`;
+      $('emptyDesc').textContent = 'Click below to re-grant local folder access and resume your PhotoShelf library.';
+      $('btnEmptyPrimary').textContent = `Reconnect "${state.rootHandle.name}"`;
+      $('btnEmptySecondary').style.display = '';
+    }
+  }
+
+  populateFilterDropdowns();
+  refreshAllUI(true);
+}
+
+boot().catch(err => {
+  console.error(err);
+  toast(`Startup error: ${err.message}`);
+});
+})();
+</script>
+</body>
+</html>
