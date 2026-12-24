@@ -285,7 +285,44 @@
   .main { grid-row: 3; grid-column: 2; min-height: 0; min-width: 0; }
   .view-header, .filter-bar, .progress-strip { flex-shrink: 0; }
   .viewport-wrap, .vscroll, .content-scroll { min-height: 0; }
+  /* User-friendly People merging & picker */
+  .modal.wide { max-width: 560px; }
+  .toast.toast-action { display: flex; align-items: center; gap: 12px; }
+  .toast-btn { background: var(--primary); color: var(--primary-text); padding: 4px 10px; border-radius: 14px; font-size: 12px; font-weight: 600; cursor: pointer; }
+  .person-card.dragging { opacity: 0.45; transform: scale(0.96); }
+  .person-card.drop-target { border: 2px dashed var(--primary); background: var(--bg-active); transform: scale(1.03); }
+  .person-card.drop-target::after { content: 'Drop to merge'; position: absolute; bottom: 6px; left: 50%; transform: translateX(-50%); background: var(--primary); color: var(--primary-text); font-size: 10px; font-weight: 600; padding: 2px 8px; border-radius: 10px; white-space: nowrap; z-index: 4; }
+  .merge-mode .person-card { border-style: dashed; }
+  .merge-mode .person-select-cb { width: 20px; height: 20px; }
 
+  .merge-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; background: var(--bg-active); border: 1px solid var(--primary); border-radius: var(--radius-md); padding: 10px 14px; margin-bottom: 14px; }
+  .merge-avatars { display: flex; align-items: center; }
+  .merge-avatars img { width: 34px; height: 34px; border-radius: 50%; object-fit: cover; border: 2px solid var(--bg); margin-left: -8px; background: var(--bg-surface-2); }
+  .merge-avatars img:first-child { margin-left: 0; }
+
+  .suggest-panel { background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 12px 16px; margin-bottom: 16px; }
+  .suggest-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; font-size: 13px; }
+  .suggest-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; }
+  .suggest-card { display: flex; align-items: center; justify-content: space-between; gap: 10px; background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 10px; }
+  .suggest-pair { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
+  .suggest-person { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .suggest-person img { width: 42px; height: 42px; border-radius: 50%; object-fit: cover; border: 1px solid var(--border); flex-shrink: 0; background: var(--bg-surface-2); }
+  .suggest-person .sp-meta { min-width: 0; }
+  .suggest-person .sp-name { font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 82px; }
+  .suggest-person .sp-sub { font-size: 11px; color: var(--text-muted); }
+  .suggest-arrow { color: var(--primary); font-weight: 700; flex-shrink: 0; font-size: 14px; }
+  .suggest-actions { display: flex; flex-direction: column; gap: 4px; flex-shrink: 0; }
+
+  .picker-list { display: flex; flex-direction: column; gap: 6px; max-height: 300px; overflow-y: auto; }
+  .picker-row { display: flex; align-items: center; gap: 12px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg-surface); cursor: pointer; text-align: left; width: 100%; transition: border-color 0.12s, background 0.12s; }
+  .picker-row:hover { border-color: var(--primary); }
+  .picker-row.selected { border-color: var(--primary); background: var(--bg-active); }
+  .picker-row img { width: 44px; height: 44px; border-radius: 50%; object-fit: cover; border: 1px solid var(--border); flex-shrink: 0; background: var(--bg-surface-2); }
+  .picker-row .pr-info { flex: 1; min-width: 0; }
+  .picker-row .pr-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .picker-row .pr-sub { font-size: 12px; color: var(--text-muted); }
+  .pill-badge { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 10px; background: var(--bg-surface-2); color: var(--text-muted); white-space: nowrap; }
+  .pill-badge.sim { background: var(--bg-active); color: var(--primary); }
 </style>
 </head>
 <body>
@@ -615,6 +652,12 @@ const state = {
   lastClickedId: null,
   selectedPeopleIds: new Set(),
   selectedFaceIds: new Set(),
+
+  personMergeMode: false,
+  dragPersonId: null,
+  lastMergeUndo: null,
+  forceScanSuggestions: false,
+  showSuggestions: true,
 
   // Scan / Background tasks
   scanActive: false,
@@ -2782,47 +2825,442 @@ async function getOfflineModelCacheStats() {
   return { count: assets.length, bytes };
 }
 
-async function mergePeople(sourceIds, targetId) {
+function openPersonDetail(personId) {
+  state.activePersonId = personId;
+  state.personManageFaces = false;
+  state.selectedFaceIds.clear();
+  setView('personDetail');
+}
+
+/* ---- User-Friendly Merge Helpers ---- */
+const DISMISSED_MERGES_KEY = 'photoshelf-dismissed-merges';
+
+function isNamedPerson(person) {
+  return !!(person && person.name && !/^Person \d+$/i.test(person.name.trim()));
+}
+
+function toastWithAction(msg, actionLabel, onAction, duration = 9000) {
+  const el = document.createElement('div');
+  el.className = 'toast toast-action';
+  const span = document.createElement('span');
+  span.textContent = msg;
+  const btn = document.createElement('button');
+  btn.className = 'toast-btn';
+  btn.textContent = actionLabel;
+  let removed = false;
+  const dismiss = () => {
+    if (removed) return;
+    removed = true;
+    el.style.opacity = '0';
+    el.style.transition = 'opacity 0.2s';
+    setTimeout(() => el.remove(), 220);
+  };
+  const timer = setTimeout(dismiss, duration);
+  btn.onclick = async () => {
+    clearTimeout(timer);
+    dismiss();
+    await onAction();
+  };
+  el.append(span, btn);
+  $('toastWrap').appendChild(el);
+}
+
+function loadDismissedMerges() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(DISMISSED_MERGES_KEY) || '[]');
+    return new Set(Array.isArray(raw) ? raw : []);
+  } catch (_) {
+    return new Set();
+  }
+}
+
+function dismissMergePair(idA, idB) {
+  const set = loadDismissedMerges();
+  set.add([idA, idB].sort().join('|'));
+  try { localStorage.setItem(DISMISSED_MERGES_KEY, JSON.stringify(Array.from(set))); } catch (_) {}
+}
+
+function getFaceThumbUrl(face) {
+  if (!face || !face.thumbBlob) return '';
+  return faceURLCache.get(face.faceId) || faceURLCache.set(face.faceId, face.thumbBlob);
+}
+
+function getActiveFacesForPerson(personId) {
+  const out = [];
+  for (const f of state.facesById.values()) {
+    if (f.personId !== personId) continue;
+    const rec = state.filesById.get(f.fileId);
+    if (rec && !rec.trashed) out.push(f);
+  }
+  return out;
+}
+
+function getPersonEntries(excludeIds = [], sortCentroid = null) {
+  const excl = new Set(excludeIds);
+  const grouped = new Map();
+  for (const f of state.facesById.values()) {
+    const rec = state.filesById.get(f.fileId);
+    if (!rec || rec.trashed || !f.personId || excl.has(f.personId)) continue;
+    let list = grouped.get(f.personId);
+    if (!list) { list = []; grouped.set(f.personId, list); }
+    list.push(f);
+  }
+  const entries = [];
+  for (const p of state.peopleById.values()) {
+    if (excl.has(p.personId)) continue;
+    const faces = grouped.get(p.personId) || [];
+    if (!faces.length) continue;
+    const coverFace = state.facesById.get(p.coverFaceId) || faces[0];
+    const sim = sortCentroid ? cosineSim(sortCentroid, computeCentroid(faces)) : null;
+    entries.push({
+      person: p,
+      faces,
+      photoCount: new Set(faces.map(f => f.fileId)).size,
+      named: isNamedPerson(p),
+      avatarUrl: getFaceThumbUrl(coverFace),
+      sim
+    });
+  }
+  entries.sort((a, b) => {
+    if (a.named !== b.named) return a.named ? -1 : 1;
+    if (sortCentroid && Math.abs((b.sim || 0) - (a.sim || 0)) > 0.005) return (b.sim || 0) - (a.sim || 0);
+    return b.photoCount - a.photoCount || a.person.name.localeCompare(b.person.name);
+  });
+  return entries;
+}
+
+function findSuggestedMerges(peopleEntries, maxPairs = 10) {
+  if (peopleEntries.length < 2) return [];
+  // Keep named people + largest unnamed clusters (cap at 200 to stay fast)
+  const pool = [
+    ...peopleEntries.filter(e => e.named),
+    ...peopleEntries.filter(e => !e.named)
+  ].slice(0, 200);
+
+  const centroids = pool.map(e => computeCentroid(e.faces));
+  const dismissed = loadDismissedMerges();
+  const minSim = Math.max(0.45, state.faceThreshold - 0.14);
+  const pairs = [];
+
+  for (let i = 0; i < pool.length; i++) {
+    const a = pool[i];
+    const ca = centroids[i];
+    if (!ca) continue;
+    for (let j = i + 1; j < pool.length; j++) {
+      const b = pool[j];
+      const cb = centroids[j];
+      if (!cb) continue;
+      const key = [a.person.personId, b.person.personId].sort().join('|');
+      if (dismissed.has(key)) continue;
+      const sim = cosineSim(ca, cb);
+      if (sim < minSim) continue;
+
+      // Default direction: unnamed -> named, or smaller -> larger
+      let source = b, target = a;
+      if (!a.named && b.named) { source = a; target = b; }
+      else if (a.named === b.named && a.photoCount < b.photoCount) { source = a; target = b; }
+
+      pairs.push({ key, source, target, sim });
+    }
+  }
+  pairs.sort((x, y) => {
+    const xNamedBridge = x.target.named && !x.source.named ? 1 : 0;
+    const yNamedBridge = y.target.named && !y.source.named ? 1 : 0;
+    if (Math.abs(y.sim - x.sim) < 0.04 && xNamedBridge !== yNamedBridge) return yNamedBridge - xNamedBridge;
+    return y.sim - x.sim;
+  });
+  return pairs.slice(0, maxPairs);
+}
+
+async function mergePeople(sourceIds, targetId, options = {}) {
+  const uniqueIds = Array.from(new Set(sourceIds));
+  if (!uniqueIds.includes(targetId)) uniqueIds.push(targetId);
   const target = state.peopleById.get(targetId);
-  if (!target) return;
+  if (!target || uniqueIds.length < 2) return;
+
+  const prevTargetName = target.name;
+  const prevTargetCover = target.coverFaceId;
+  const prevPeople = [];
+  for (const sid of uniqueIds) {
+    if (sid !== targetId) {
+      const sp = state.peopleById.get(sid);
+      if (sp) prevPeople.push({ ...sp });
+    }
+  }
+
+  const movedFaces = [];
   const updatedFaces = [];
   for (const f of state.facesById.values()) {
-    if (sourceIds.includes(f.personId) && f.personId !== targetId) {
+    if (uniqueIds.includes(f.personId) && f.personId !== targetId) {
+      movedFaces.push({ faceId: f.faceId, prevPersonId: f.personId });
       f.personId = targetId;
       updatedFaces.push(f);
     }
   }
+
+  if (options.newName && options.newName.trim()) {
+    target.name = options.newName.trim();
+  }
+  if (!target.coverFaceId || !state.facesById.has(target.coverFaceId)) {
+    const first = updatedFaces[0] || getActiveFacesForPerson(targetId)[0];
+    if (first) target.coverFaceId = first.faceId;
+  }
+
+  await DB.put('people', target);
   await DB.putMany('faces', updatedFaces);
-  for (const sid of sourceIds) {
+  for (const sid of uniqueIds) {
     if (sid !== targetId) {
       state.peopleById.delete(sid);
       await DB.del('people', sid);
     }
   }
+
+  state.lastMergeUndo = {
+    targetId,
+    prevTargetName,
+    prevTargetCover,
+    prevPeople,
+    movedFaces,
+    mergedCount: prevPeople.length + 1
+  };
   state.selectedPeopleIds.clear();
+  state.personMergeMode = false;
   updateNavCounts();
-  toast(`Merged ${sourceIds.length} groups into "${target.name}".`);
+
+  toastWithAction(
+    `Merged ${prevPeople.length + 1} groups into "${target.name}".`,
+    'Undo',
+    () => undoLastMerge(),
+    9000
+  );
+}
+
+async function undoLastMerge() {
+  const snap = state.lastMergeUndo;
+  if (!snap) return;
+  state.lastMergeUndo = null;
+
+  const target = state.peopleById.get(snap.targetId);
+  if (target) {
+    target.name = snap.prevTargetName;
+    target.coverFaceId = snap.prevTargetCover;
+    await DB.put('people', target);
+  }
+  for (const sp of snap.prevPeople) {
+    state.peopleById.set(sp.personId, sp);
+  }
+  await DB.putMany('people', snap.prevPeople);
+
+  const restoreFaces = [];
+  for (const mf of snap.movedFaces) {
+    const f = state.facesById.get(mf.faceId);
+    if (f) {
+      f.personId = mf.prevPersonId;
+      restoreFaces.push(f);
+    }
+  }
+  await DB.putMany('faces', restoreFaces);
+  updateNavCounts();
+  if (state.view === 'personDetail') refreshAllUI(false);
+  else renderPeopleView();
+  toast('Undid last merge.');
+}
+
+function openMergePeopleModal(personIds) {
+  const entries = getPersonEntries().filter(e => personIds.includes(e.person.personId));
+  if (entries.length < 2) return;
+
+  // Smart default: named person with most photos (already sorted first by getPersonEntries)
+  let chosenTargetId = entries[0].person.personId;
+
+  const m = $('modalBackdrop').querySelector('.modal');
+  if (m) m.classList.add('wide');
+
+  openModal(
+    `Merge ${entries.length} People`,
+    `
+      <div style="font-size:13px;color:var(--text-muted)">Click the group whose profile & cover photo you want to keep. All faces from the other group(s) move into it (with Undo).</div>
+      <div class="picker-list" id="mergeChoiceList">
+        ${entries.map(e => `
+          <button type="button" class="picker-row ${e.person.personId === chosenTargetId ? 'selected' : ''}" data-tid="${escHtml(e.person.personId)}">
+            <img src="${e.avatarUrl}" loading="lazy" decoding="async" alt="" />
+            <div class="pr-info">
+              <div class="pr-name">${escHtml(e.person.name)}</div>
+              <div class="pr-sub">${e.photoCount} ${e.photoCount === 1 ? 'photo' : 'photos'}</div>
+            </div>
+            <span class="pill-badge">${e.named ? 'Named' : 'Unnamed'}</span>
+          </button>
+        `).join('')}
+      </div>
+      <div>
+        <label style="font-size:12px;color:var(--text-muted);display:block;margin-bottom:4px;">Save merged name as (optional rename)</label>
+        <input id="mergeFinalName" class="text-input" value="${escHtml(entries[0].person.name)}" />
+      </div>
+    `,
+    [
+      { label: 'Cancel', cls: 'btn-outline', onClick: closeModal },
+      { label: `Merge ${entries.length} Groups`, cls: 'btn-primary', onClick: async () => {
+        const finalName = $('mergeFinalName').value.trim();
+        closeModal();
+        await mergePeople(entries.map(e => e.person.personId), chosenTargetId, { newName: finalName || undefined });
+        if (state.view === 'personDetail') openPersonDetail(chosenTargetId);
+        else renderPeopleView();
+      }}
+    ]
+  );
+
+  const list = $('mergeChoiceList');
+  list.querySelectorAll('.picker-row').forEach(row => {
+    row.onclick = () => {
+      chosenTargetId = row.dataset.tid;
+      list.querySelectorAll('.picker-row').forEach(r => r.classList.toggle('selected', r === row));
+      const picked = entries.find(e => e.person.personId === chosenTargetId);
+      if (picked) $('mergeFinalName').value = picked.person.name;
+    };
+  });
+}
+
+function openPersonPickerModal({ title, subtitle, excludeIds = [], sourceCentroid = null, confirmLabel = 'Select', allowCreateNamed = false, onPick }) {
+  const allEntries = getPersonEntries(excludeIds, sourceCentroid);
+  const hasNamed = allEntries.some(e => e.named);
+  let namedOnly = hasNamed; // Default to hiding unnamed ("Person X") whenever named people exist
+  let query = '';
+  let selectedId = null;
+
+  const m = $('modalBackdrop').querySelector('.modal');
+  if (m) m.classList.add('wide');
+
+  openModal(
+    title,
+    `
+      ${subtitle ? `<div style="font-size:13px;color:var(--text-muted)">${escHtml(subtitle)}</div>` : ''}
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <input id="pickerSearch" class="text-input" style="flex:1;min-width:160px;" placeholder="Search name…" autocomplete="off" />
+        <div class="seg-group">
+          <button type="button" class="seg-btn ${namedOnly ? 'active' : ''}" id="pickerModeNamed">Named</button>
+          <button type="button" class="seg-btn ${!namedOnly ? 'active' : ''}" id="pickerModeAll">All</button>
+        </div>
+      </div>
+      <div class="picker-list" id="pickerList"></div>
+    `,
+    [
+      { label: 'Cancel', cls: 'btn-outline', onClick: closeModal },
+      { label: confirmLabel, cls: 'btn-primary', onClick: async () => {
+        if (!selectedId) return;
+        const pid = selectedId;
+        closeModal();
+        await onPick(pid, null);
+      }}
+    ]
+  );
+
+  const confirmBtn = $('modalFoot').querySelector('.btn-primary');
+  const syncConfirm = () => { confirmBtn.disabled = !selectedId; };
+
+  const renderList = () => {
+    const q = query.trim().toLowerCase();
+    const visible = allEntries.filter(e => {
+      if (namedOnly && !e.named) return false;
+      if (q && !e.person.name.toLowerCase().includes(q)) return false;
+      return true;
+    });
+    if (!visible.some(e => e.person.personId === selectedId)) {
+      selectedId = visible.length ? visible[0].person.personId : null;
+    }
+
+    const listEl = $('pickerList');
+    let html = '';
+    if (allowCreateNamed && query.trim() && !allEntries.some(e => e.person.name.toLowerCase() === q)) {
+      html += `<button type="button" class="picker-row" id="pickerCreateNew" style="border-style:dashed;">
+        <div style="width:44px;height:44px;border-radius:50%;background:var(--bg-active);color:var(--primary);display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:700;flex-shrink:0;">+</div>
+        <div class="pr-info">
+          <div class="pr-name">Create "${escHtml(query.trim())}"</div>
+          <div class="pr-sub">New named person</div>
+        </div>
+      </button>`;
+    }
+
+    if (visible.length) {
+      html += visible.map(e => {
+        const pct = e.sim !== null ? Math.round(e.sim * 100) : null;
+        return `<button type="button" class="picker-row ${e.person.personId === selectedId ? 'selected' : ''}" data-pid="${escHtml(e.person.personId)}">
+          <img src="${e.avatarUrl}" loading="lazy" decoding="async" alt="" />
+          <div class="pr-info">
+            <div class="pr-name">${escHtml(e.person.name)}</div>
+            <div class="pr-sub">${e.photoCount} ${e.photoCount === 1 ? 'photo' : 'photos'}</div>
+          </div>
+          ${pct !== null ? `<span class="pill-badge sim">${pct}% match</span>` : ''}
+          ${!e.named ? `<span class="pill-badge">Unnamed</span>` : ''}
+        </button>`;
+      }).join('');
+    } else if (!html) {
+      html = `<div style="padding:18px;text-align:center;color:var(--text-muted);font-size:13px;">
+        ${namedOnly && !query ? 'No named people yet. Switch to "All" or name a person first.' : 'No matching people.'}
+      </div>`;
+    }
+    listEl.innerHTML = html;
+
+    const createBtn = $('pickerCreateNew');
+    if (createBtn) {
+      createBtn.onclick = async () => {
+        const newName = query.trim();
+        closeModal();
+        await onPick(null, newName);
+      };
+    }
+    listEl.querySelectorAll('.picker-row[data-pid]').forEach(row => {
+      row.onclick = () => {
+        selectedId = row.dataset.pid;
+        listEl.querySelectorAll('.picker-row[data-pid]').forEach(r => r.classList.toggle('selected', r === row));
+        syncConfirm();
+      };
+      row.ondblclick = async () => {
+        const pid = row.dataset.pid;
+        closeModal();
+        await onPick(pid, null);
+      };
+    });
+    syncConfirm();
+  };
+
+  $('pickerModeNamed').onclick = () => {
+    namedOnly = true;
+    $('pickerModeNamed').classList.add('active');
+    $('pickerModeAll').classList.remove('active');
+    renderList();
+  };
+  $('pickerModeAll').onclick = () => {
+    namedOnly = false;
+    $('pickerModeAll').classList.add('active');
+    $('pickerModeNamed').classList.remove('active');
+    renderList();
+  };
+  const inp = $('pickerSearch');
+  inp.oninput = e => { query = e.target.value; renderList(); };
+  inp.onkeydown = async e => {
+    if (e.key === 'Enter' && selectedId) {
+      const pid = selectedId;
+      closeModal();
+      await onPick(pid, null);
+    }
+  };
+  renderList();
+  setTimeout(() => inp.focus(), 20);
 }
 
 async function renderPeopleView() {
   const cs = $('contentScroll');
+  const prevScrollTop = cs.scrollTop;
   const cacheStats = await getOfflineModelCacheStats();
   const totalImages = Array.from(state.filesById.values()).filter(r => !r.trashed && r.type === 'image').length;
   const scannedImages = Array.from(state.filesById.values()).filter(r => !r.trashed && r.type === 'image' && r.faceScanned).length;
+  const peopleEntries = getPersonEntries();
 
-  // Group counts per person
-  const personFaces = new Map();
-  for (const f of state.facesById.values()) {
-    const fileRec = state.filesById.get(f.fileId);
-    if (!fileRec || fileRec.trashed) continue;
-    if (!personFaces.has(f.personId)) personFaces.set(f.personId, []);
-    personFaces.get(f.personId).push(f);
-  }
+  const shouldAutoSuggest = peopleEntries.length >= 2 && (peopleEntries.length <= 180 || state.forceScanSuggestions);
+  const suggestions = shouldAutoSuggest ? findSuggestedMerges(peopleEntries, 8) : [];
 
-  const people = Array.from(state.peopleById.values())
-    .map(p => ({ ...p, faces: personFaces.get(p.personId) || [] }))
-    .filter(p => p.faces.length > 0)
-    .sort((a, b) => b.faces.length - a.faces.length);
+  const selectedEntries = peopleEntries.filter(e => state.selectedPeopleIds.has(e.person.personId));
+  const mergeActive = state.personMergeMode || selectedEntries.length > 0;
 
   cs.innerHTML = `
     <div class="ai-panel">
@@ -2838,19 +3276,36 @@ async function renderPeopleView() {
           Match: <strong id="threshVal">${state.faceThreshold.toFixed(2)}</strong>
           <input type="range" id="faceThreshSlider" min="0.45" max="0.82" step="0.01" value="${state.faceThreshold}" style="width:84px;accent-color:var(--primary)" />
         </label>
+        ${state.lastMergeUndo ? `<button class="btn btn-sm btn-outline" id="btnUndoLastMerge">Undo Merge</button>` : ''}
+        ${peopleEntries.length >= 2 ? `<button class="btn btn-sm ${state.personMergeMode ? 'btn-primary' : 'btn-tonal'}" id="btnToggleMergeMode">${state.personMergeMode ? 'Done Merging' : 'Merge'}</button>` : ''}
+        ${!shouldAutoSuggest && peopleEntries.length >= 2 ? `<button class="btn btn-sm btn-outline" id="btnFindSimilar">Find Similar</button>` : ''}
         <button class="btn btn-sm btn-outline" id="btnRecluster" ${state.facesById.size ? '' : 'disabled'}>Re-cluster</button>
         <button class="btn btn-sm btn-primary" id="btnScanFaces" ${state.faceScanActive ? 'disabled' : ''}>${scannedImages < totalImages ? 'Scan Faces' : 'Rescan All'}</button>
         ${cacheStats.count ? `<button class="btn btn-sm btn-outline" id="btnClearModelCache" title="Remove cached AI model weights from IndexedDB">Clear Cache</button>` : ''}
       </div>
     </div>
-    ${state.selectedPeopleIds.size >= 2 ? `
-    <div class="ai-panel" style="background:var(--bg-active);border-color:var(--primary);">
-      <strong>${state.selectedPeopleIds.size} people selected</strong>
+
+    ${mergeActive ? `
+    <div class="merge-bar">
+      <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+        <div class="merge-avatars">${selectedEntries.slice(0, 6).map(e => `<img src="${e.avatarUrl}" alt="" />`).join('')}</div>
+        <span style="font-size:13px;"><strong>${selectedEntries.length}</strong> selected ${selectedEntries.length < 2 ? '— click 2 or more people, or drag one card onto another' : ''}</span>
+      </div>
       <div style="display:flex;gap:8px;">
-        <button class="btn btn-sm btn-primary" id="btnMergeSelectedPeople">Merge Selected People</button>
+        <button class="btn btn-sm btn-primary" id="btnMergeSelectedPeople" ${selectedEntries.length >= 2 ? '' : 'disabled'}>Merge Selected (${selectedEntries.length})</button>
         <button class="btn btn-sm btn-outline" id="btnClearPeopleSel">Cancel</button>
       </div>
     </div>` : ''}
+
+    ${suggestions.length ? `
+    <div class="suggest-panel">
+      <div class="suggest-head">
+        <span><strong>Suggested Merges</strong> (${suggestions.length} look similar)</span>
+        <button class="btn btn-sm btn-outline" id="btnToggleSuggest">${state.showSuggestions ? 'Hide' : 'Show'}</button>
+      </div>
+      ${state.showSuggestions ? `<div class="suggest-list" id="suggestList"></div>` : ''}
+    </div>` : ''}
+
     <div id="peopleGridContainer"></div>
   `;
 
@@ -2859,6 +3314,17 @@ async function renderPeopleView() {
     $('threshVal').textContent = state.faceThreshold.toFixed(2);
     DB.put('settings', { key: 'faceThreshold', value: state.faceThreshold });
   };
+  if ($('btnUndoLastMerge')) $('btnUndoLastMerge').onclick = undoLastMerge;
+  if ($('btnToggleMergeMode')) {
+    $('btnToggleMergeMode').onclick = () => {
+      state.personMergeMode = !state.personMergeMode;
+      if (!state.personMergeMode) state.selectedPeopleIds.clear();
+      renderPeopleView();
+    };
+  }
+  if ($('btnFindSimilar')) {
+    $('btnFindSimilar').onclick = () => { state.forceScanSuggestions = true; renderPeopleView(); };
+  }
   $('btnRecluster').onclick = () => reclusterAllFaces(true);
   $('btnScanFaces').onclick = () => startFaceScan(scannedImages >= totalImages);
   if ($('btnClearModelCache')) {
@@ -2871,11 +3337,64 @@ async function renderPeopleView() {
   }
   if ($('btnMergeSelectedPeople')) {
     $('btnMergeSelectedPeople').onclick = () => openMergePeopleModal(Array.from(state.selectedPeopleIds));
-    $('btnClearPeopleSel').onclick = () => { state.selectedPeopleIds.clear(); renderPeopleView(); };
+    $('btnClearPeopleSel').onclick = () => {
+      state.selectedPeopleIds.clear();
+      state.personMergeMode = false;
+      renderPeopleView();
+    };
+  }
+  if ($('btnToggleSuggest')) {
+    $('btnToggleSuggest').onclick = () => { state.showSuggestions = !state.showSuggestions; renderPeopleView(); };
+  }
+
+  // Render Suggested Merges cards
+  if (suggestions.length && state.showSuggestions && $('suggestList')) {
+    const sl = $('suggestList');
+    for (const s of suggestions) {
+      let src = s.source, tgt = s.target;
+      const card = document.createElement('div');
+      card.className = 'suggest-card';
+      const drawCard = () => {
+        card.innerHTML = `
+          <div class="suggest-pair">
+            <div class="suggest-person">
+              <img src="${src.avatarUrl}" loading="lazy" decoding="async" alt="" />
+              <div class="sp-meta">
+                <div class="sp-name" title="${escHtml(src.person.name)}">${escHtml(src.person.name)}</div>
+                <div class="sp-sub">${src.photoCount} pic${src.photoCount === 1 ? '' : 's'}</div>
+              </div>
+            </div>
+            <button type="button" class="suggest-arrow" title="Swap direction">→</button>
+            <div class="suggest-person">
+              <img src="${tgt.avatarUrl}" loading="lazy" decoding="async" alt="" />
+              <div class="sp-meta">
+                <div class="sp-name" title="${escHtml(tgt.person.name)}">${escHtml(tgt.person.name)}</div>
+                <div class="sp-sub">${tgt.photoCount} · ${Math.round(s.sim * 100)}%</div>
+              </div>
+            </div>
+          </div>
+          <div class="suggest-actions">
+            <button type="button" class="btn btn-sm btn-primary" data-sg-merge>Merge</button>
+            <button type="button" class="btn btn-sm btn-outline" data-sg-skip>Skip</button>
+          </div>
+        `;
+        card.querySelector('.suggest-arrow').onclick = () => { const tmp = src; src = tgt; tgt = tmp; drawCard(); };
+        card.querySelector('[data-sg-merge]').onclick = async () => {
+          await mergePeople([src.person.personId, tgt.person.personId], tgt.person.personId);
+          renderPeopleView();
+        };
+        card.querySelector('[data-sg-skip]').onclick = () => {
+          dismissMergePair(s.source.person.personId, s.target.person.personId);
+          renderPeopleView();
+        };
+      };
+      drawCard();
+      sl.appendChild(card);
+    }
   }
 
   const container = $('peopleGridContainer');
-  if (!people.length) {
+  if (!peopleEntries.length) {
     container.innerHTML = `<div class="empty-state" style="height:auto;padding:40px 16px;">
       <h2>No people detected yet</h2>
       <p>Click <strong>Scan Faces</strong> above to detect faces in a background Web Worker. Models download once from jsDelivr (v${HUMAN_VERSION}) and cache permanently in IndexedDB for offline use. Photos and embeddings never leave your computer.</p>
@@ -2884,28 +3403,24 @@ async function renderPeopleView() {
   }
 
   const grid = document.createElement('div');
-  grid.className = 'people-grid';
-  for (const p of people) {
-    const coverFace = state.facesById.get(p.coverFaceId) || p.faces[0];
-    const uniquePhotos = new Set(p.faces.map(f => f.fileId)).size;
+  grid.className = 'people-grid' + (mergeActive ? ' merge-mode' : '');
+  for (const entry of peopleEntries) {
+    const p = entry.person;
     const isSel = state.selectedPeopleIds.has(p.personId);
     const card = document.createElement('div');
     card.className = 'person-card' + (isSel ? ' selected' : '');
+    card.draggable = true;
+    card.title = 'Drag onto another person to merge';
     card.innerHTML = `
       <input type="checkbox" class="person-select-cb" ${isSel ? 'checked' : ''} title="Select to merge" />
       <button class="person-edit-btn" title="Rename person">
         <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.12 2.12 0 013 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
       </button>
-      <img class="person-avatar" loading="lazy" decoding="async" alt="${escHtml(p.name)}" />
+      <img class="person-avatar" loading="lazy" decoding="async" src="${entry.avatarUrl}" alt="${escHtml(p.name)}" />
       <div class="person-name" title="${escHtml(p.name)}">${escHtml(p.name)}</div>
-      <div class="person-count">${uniquePhotos} ${uniquePhotos === 1 ? 'photo' : 'photos'}</div>
+      <div class="person-count">${entry.photoCount} ${entry.photoCount === 1 ? 'photo' : 'photos'}</div>
     `;
-    const img = card.querySelector('img');
-    if (coverFace && coverFace.thumbBlob) {
-      let url = faceURLCache.get(coverFace.faceId);
-      if (!url) url = faceURLCache.set(coverFace.faceId, coverFace.thumbBlob);
-      img.src = url;
-    }
+
     card.querySelector('.person-select-cb').onclick = e => {
       e.stopPropagation();
       if (e.target.checked) state.selectedPeopleIds.add(p.personId);
@@ -2916,37 +3431,68 @@ async function renderPeopleView() {
       e.stopPropagation();
       openRenamePersonModal(p.personId, () => renderPeopleView());
     };
-    card.onclick = () => openPersonDetail(p.personId);
+    card.onclick = e => {
+      if (state.personMergeMode || state.selectedPeopleIds.size > 0 || e.ctrlKey || e.metaKey || e.shiftKey) {
+        if (state.selectedPeopleIds.has(p.personId)) state.selectedPeopleIds.delete(p.personId);
+        else state.selectedPeopleIds.add(p.personId);
+        renderPeopleView();
+      } else {
+        openPersonDetail(p.personId);
+      }
+    };
+
+    // Drag-and-drop merge
+    card.ondragstart = e => {
+      state.dragPersonId = p.personId;
+      card.classList.add('dragging');
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', p.personId);
+      }
+    };
+    card.ondragend = () => {
+      state.dragPersonId = null;
+      card.classList.remove('dragging');
+      grid.querySelectorAll('.drop-target').forEach(el => el.classList.remove('drop-target'));
+    };
+    card.ondragover = e => {
+      if (state.dragPersonId && state.dragPersonId !== p.personId) {
+        e.preventDefault();
+        card.classList.add('drop-target');
+      }
+    };
+    card.ondragleave = () => card.classList.remove('drop-target');
+    card.ondrop = e => {
+      e.preventDefault();
+      card.classList.remove('drop-target');
+      const srcId = state.dragPersonId || (e.dataTransfer && e.dataTransfer.getData('text/plain'));
+      state.dragPersonId = null;
+      if (srcId && srcId !== p.personId) {
+        openMergePeopleModal([p.personId, srcId]);
+      }
+    };
+
     grid.appendChild(card);
   }
   container.appendChild(grid);
-}
-
-function openPersonDetail(personId) {
-  state.activePersonId = personId;
-  state.personManageFaces = false;
-  state.selectedFaceIds.clear();
-  setView('personDetail');
+  cs.scrollTop = prevScrollTop;
 }
 
 function renderPersonManageFaces() {
   const cs = $('contentScroll');
   const person = state.peopleById.get(state.activePersonId);
   if (!person) return setView('people');
-  const faces = Array.from(state.facesById.values()).filter(f => {
-    const rec = state.filesById.get(f.fileId);
-    return f.personId === person.personId && rec && !rec.trashed;
-  });
+  const faces = getActiveFacesForPerson(person.personId);
 
   cs.innerHTML = `
     <div class="ai-panel">
       <div class="ai-status">
         <strong>Manage Faces in "${escHtml(person.name)}" (${faces.length} detected faces)</strong>
-        <span>Select misclassified faces to split them into a new person, move them to another person, or remove false detections.</span>
+        <span>Select misclassified faces to split them into a new person, move them to another named person, or remove false detections.</span>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
-        <button class="btn btn-sm btn-primary" id="btnSplitNew" ${state.selectedFaceIds.size ? '' : 'disabled'}>Split to New Person (${state.selectedFaceIds.size})</button>
-        <button class="btn btn-sm btn-tonal" id="btnMoveToPerson" ${state.selectedFaceIds.size ? '' : 'disabled'}>Move to Person…</button>
+        <button class="btn btn-sm btn-primary" id="btnMoveToPerson" ${state.selectedFaceIds.size ? '' : 'disabled'}>Move to Person… (${state.selectedFaceIds.size})</button>
+        <button class="btn btn-sm btn-tonal" id="btnSplitNew" ${state.selectedFaceIds.size ? '' : 'disabled'}>Split to New Person</button>
         <button class="btn btn-sm btn-outline" style="color:var(--danger)" id="btnRemoveFaces" ${state.selectedFaceIds.size ? '' : 'disabled'}>Remove False Face</button>
       </div>
     </div>
@@ -2968,8 +3514,7 @@ function renderPersonManageFaces() {
       if (f) { f.personId = newPid; updated.push(f); }
     }
     await DB.putMany('faces', updated);
-    // Update cover of old person if needed
-    const remaining = Array.from(state.facesById.values()).filter(f => f.personId === person.personId);
+    const remaining = getActiveFacesForPerson(person.personId);
     if (!remaining.length) {
       state.peopleById.delete(person.personId);
       await DB.del('people', person.personId);
@@ -2990,27 +3535,47 @@ function renderPersonManageFaces() {
   $('btnMoveToPerson').onclick = () => {
     const fids = Array.from(state.selectedFaceIds);
     if (!fids.length) return;
-    const others = Array.from(state.peopleById.values()).filter(p => p.personId !== person.personId);
-    if (!others.length) return toast('No other people to move faces to.');
-    openModal('Move Faces to Person', `
-      <select id="moveTargetPerson" class="text-input">${others.map(o => `<option value="${escHtml(o.personId)}">${escHtml(o.name)}</option>`).join('')}</select>
-    `, [
-      { label: 'Cancel', cls: 'btn-outline', onClick: closeModal },
-      { label: 'Move', cls: 'btn-primary', onClick: async () => {
-        const tid = $('moveTargetPerson').value;
+    const selFaces = fids.map(id => state.facesById.get(id)).filter(Boolean);
+    openPersonPickerModal({
+      title: `Move ${fids.length} face(s) to…`,
+      subtitle: 'Sorted by face similarity. Unnamed groups are hidden by default.',
+      excludeIds: [person.personId],
+      sourceCentroid: computeCentroid(selFaces),
+      confirmLabel: 'Move Faces',
+      allowCreateNamed: true,
+      onPick: async (targetId, newName) => {
+        let tid = targetId;
+        if (!tid && newName) {
+          tid = uid('person');
+          const np = { personId: tid, name: newName, coverFaceId: fids[0], createdAt: Date.now() };
+          state.peopleById.set(tid, np);
+          await DB.put('people', np);
+        }
         const updated = [];
         for (const fid of fids) {
           const f = state.facesById.get(fid);
           if (f) { f.personId = tid; updated.push(f); }
         }
         await DB.putMany('faces', updated);
+        const target = state.peopleById.get(tid);
+        const remaining = getActiveFacesForPerson(person.personId);
+        if (!remaining.length) {
+          state.peopleById.delete(person.personId);
+          await DB.del('people', person.personId);
+          state.selectedFaceIds.clear();
+          updateNavCounts();
+          setView('people');
+          return toast(`Moved ${fids.length} face(s) to "${target ? target.name : 'person'}".`);
+        } else if (fids.includes(person.coverFaceId)) {
+          person.coverFaceId = remaining[0].faceId;
+          await DB.put('people', person);
+        }
         state.selectedFaceIds.clear();
-        closeModal();
         updateNavCounts();
         renderPersonManageFaces();
-        toast(`Moved ${fids.length} face(s).`);
-      }}
-    ]);
+        toast(`Moved ${fids.length} face(s) to "${target ? target.name : 'person'}".`);
+      }
+    });
   };
 
   $('btnRemoveFaces').onclick = async () => {
@@ -3037,20 +3602,19 @@ function renderPersonManageFaces() {
     const isSel = state.selectedFaceIds.has(f.faceId);
     const tile = document.createElement('div');
     tile.className = 'face-crop-tile' + (isSel ? ' selected' : '');
-    let url = faceURLCache.get(f.faceId);
-    if (!url && f.thumbBlob) url = faceURLCache.set(f.faceId, f.thumbBlob);
+    const url = getFaceThumbUrl(f);
     tile.innerHTML = `
-      <img src="${url || ''}" loading="lazy" decoding="async" alt="" />
+      <img src="${url}" loading="lazy" decoding="async" alt="" />
       <input type="checkbox" class="fc-check" ${isSel ? 'checked' : ''} />
       <button class="fc-open" title="View full photo">Photo</button>
     `;
-    tile.onclick = (e) => {
+    tile.onclick = e => {
       if (e.target.closest('.fc-open')) return;
       if (state.selectedFaceIds.has(f.faceId)) state.selectedFaceIds.delete(f.faceId);
       else state.selectedFaceIds.add(f.faceId);
       renderPersonManageFaces();
     };
-    tile.querySelector('.fc-open').onclick = (e) => {
+    tile.querySelector('.fc-open').onclick = e => {
       e.stopPropagation();
       const rec = state.filesById.get(f.fileId);
       if (rec) { state.filteredItems = [rec]; openLightboxById(rec.id); }
@@ -3076,7 +3640,12 @@ function openModal(title, bodyHtml, buttons = []) {
   }
   $('modalBackdrop').classList.add('open');
 }
-function closeModal() { $('modalBackdrop').classList.remove('open'); }
+
+function closeModal() {
+  $('modalBackdrop').classList.remove('open');
+  const m = $('modalBackdrop').querySelector('.modal');
+  if (m) m.classList.remove('wide');
+}
 
 function confirmModal(title, message, okLabel = 'Confirm', danger = false) {
   return new Promise(resolve => {
@@ -3197,25 +3766,6 @@ async function openRenamePersonModal(personId, onDone) {
   await DB.put('people', p);
   if (onDone) onDone();
   toast(`Renamed to "${name}".`);
-}
-
-function openMergePeopleModal(personIds) {
-  const people = personIds.map(id => state.peopleById.get(id)).filter(Boolean);
-  if (people.length < 2) return;
-  openModal('Merge People', `
-    <p style="font-size:13px;color:var(--text-muted)">Choose which person name to keep. All faces from the other selected group(s) will be combined into it.</p>
-    <select id="mergeTargetSel" class="text-input">
-      ${people.map(p => `<option value="${escHtml(p.personId)}">${escHtml(p.name)}</option>`).join('')}
-    </select>
-  `, [
-    { label: 'Cancel', cls: 'btn-outline', onClick: closeModal },
-    { label: 'Merge', cls: 'btn-primary', onClick: async () => {
-      const targetId = $('mergeTargetSel').value;
-      closeModal();
-      await mergePeople(personIds, targetId);
-      renderPeopleView();
-    }}
-  ]);
 }
 
 function openShortcutsModal() {
