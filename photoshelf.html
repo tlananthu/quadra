@@ -803,6 +803,38 @@ const faceURLCache = new ObjectURLCache(Infinity);
 
 /* ==================== INDEXED DB ==================== */
 let dbPromise = null;
+
+function normalizeAlbumObj(a) {
+  if (!a || typeof a !== 'object') return null;
+  const aid = a.albumId || a.id;
+  if (!aid) return null;
+  const out = { ...a, albumId: aid };
+  if (state.albumKeyProp === 'id') out.id = aid;
+  else out.id = aid; // keeping both is harmless and cross-compatible
+  if (out.coverId && !out.coverId.includes('::')) {
+    const leg = makeFileId('legacy', out.coverId);
+    if (state.filesById.has(leg)) out.coverId = leg;
+  }
+  return out;
+}
+
+function getAlbumKey(alb) {
+  if (!alb) return '';
+  return state.albumKeyProp === 'id' ? (alb.id || alb.albumId) : (alb.albumId || alb.id);
+}
+
+async function saveAlbumDB(alb) {
+  const norm = normalizeAlbumObj(alb);
+  if (!norm) return;
+  state.albumsById.set(norm.albumId, norm);
+  await DB.put('albums', norm);
+}
+
+async function deleteAlbumDB(albumId) {
+  state.albumsById.delete(albumId);
+  await DB.del('albums', albumId);
+}
+
 function openDB() {
   if (dbPromise) return dbPromise;
   dbPromise = new Promise((resolve, reject) => {
@@ -823,7 +855,16 @@ function openDB() {
         if (!db.objectStoreNames.contains(name)) db.createObjectStore(name, { keyPath });
       }
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      const db = req.result;
+      try {
+        if (db.objectStoreNames.contains('albums')) {
+          const kp = db.transaction('albums', 'readonly').objectStore('albums').keyPath;
+          if (typeof kp === 'string' && kp) state.albumKeyProp = kp;
+        }
+      } catch (_) {}
+      resolve(db);
+    };
     req.onerror = () => reject(req.error);
   });
   return dbPromise;
@@ -954,7 +995,8 @@ const state = {
   geoIndex: null,               // { grid: Map, admin1: Map, cityCount: number }
   geoLoading: false,
 
-  // Duplicates cache
+  // Schema compat & Duplicates cache
+  albumKeyProp: 'albumId',
   dupGroups: null,
   dupAbort: false,
 
@@ -2182,7 +2224,7 @@ async function scanRoot(rootId, silentAutoCheck = false) {
       }
       if (migFiles.length) await DB.putMany('files', migFiles);
       if (migFaces.length) await DB.putMany('faces', migFaces);
-      if (migAlbums.length) await DB.putMany('albums', migAlbums);
+      if (migAlbums.length) await DB.putMany('albums', migAlbums.map(normalizeAlbumObj).filter(Boolean));
 
       const unmatched = missingRecs.filter(r => !movedOldIds.has(r.id));
       const activeBefore = (seenIds.size - addedIds.size) + missingRecs.length;
@@ -3626,8 +3668,7 @@ function openAlbumsModal(fileIds) {
       const name = query.trim();
       const albumId = uid('alb');
       const alb = { albumId, name, coverId: recs[0].id, createdAt: Date.now() };
-      state.albumsById.set(albumId, alb);
-      await DB.put('albums', alb);
+      await saveAlbumDB(alb);
       for (const r of recs) {
         r.albums = Array.from(new Set([...(r.albums || []), albumId]));
       }
@@ -3648,7 +3689,7 @@ function openAlbumsModal(fileIds) {
           r.albums = Array.from(s);
         }
         const alb = state.albumsById.get(aid);
-        if (alb && add && !alb.coverId) { alb.coverId = recs[0].id; await DB.put('albums', alb); }
+        if (alb && add && !alb.coverId) { alb.coverId = recs[0].id; await saveAlbumDB(alb); }
         await DB.putMany('files', recs);
         updateNavCounts();
         render();
@@ -4388,8 +4429,7 @@ function refreshAllUI(resetScroll = false) {
       const name = await promptModal('New Album', 'Album name:', '', 'Summer Trip 2026');
       if (!name) return;
       const alb = { albumId: uid('alb'), name, coverId: null, createdAt: Date.now() };
-      state.albumsById.set(alb.albumId, alb);
-      await DB.put('albums', alb);
+      await saveAlbumDB(alb);
       refreshAllUI(false);
     };
     tools.appendChild(bNew);
@@ -4410,7 +4450,7 @@ function refreshAllUI(resetScroll = false) {
     $('adExport').onclick = () => exportFilesToFolder(items, alb.name);
     $('adRename').onclick = async () => {
       const nm = await promptModal('Rename Album', 'New name:', alb.name);
-      if (nm) { alb.name = nm; await DB.put('albums', alb); refreshAllUI(false); }
+      if (nm) { alb.name = nm; await saveAlbumDB(alb); refreshAllUI(false); }
     };
     $('adDel').onclick = async () => {
       if (!await confirmModal('Delete Album?', `Delete virtual album "${alb.name}"? Original photos stay untouched on disk.`, 'Delete Album', true)) return;
@@ -4419,8 +4459,7 @@ function refreshAllUI(resetScroll = false) {
         if ((r.albums || []).includes(alb.albumId)) { r.albums = r.albums.filter(x => x !== alb.albumId); chg.push(r); }
       }
       if (chg.length) await DB.putMany('files', chg);
-      state.albumsById.delete(alb.albumId);
-      await DB.del('albums', alb.albumId);
+      await deleteAlbumDB(alb.albumId);
       setView('albums');
     };
     renderGroupedTimeline(items, cs);
@@ -5797,18 +5836,28 @@ async function scanDuplicates() {
     if (r.dateSource === 'exif') s += 10;
     return s;
   };
+  let phantomPairs = 0;
   state.dupGroups = Array.from(byHash.entries())
-    .filter(([, l]) => l.length >= 2)
     .map(([hash, list]) => {
-      list.sort((a, b) => scoreKeep(b) - scoreKeep(a) || (a.lastModified || 0) - (b.lastModified || 0));
-      return { hash, list, size: list[0].size };
+      const seenPaths = new Set();
+      const uniqueDisk = [];
+      for (const item of list) {
+        const dp = `${item.rootId}::${item.relPath}`;
+        if (seenPaths.has(dp)) { phantomPairs++; continue; }
+        seenPaths.add(dp);
+        uniqueDisk.push(item);
+      }
+      uniqueDisk.sort((a, b) => scoreKeep(b) - scoreKeep(a) || (a.lastModified || 0) - (b.lastModified || 0));
+      return { hash, list: uniqueDisk, size: uniqueDisk[0]?.size || 0 };
     })
+    .filter(g => g.list.length >= 2)
     .sort((a, b) => b.size * (b.list.length - 1) - a.size * (a.list.length - 1));
   updateNavCounts();
   renderDuplicatesView($('contentScroll'));
   const notes = [];
   if (skippedOffline) notes.push(`${skippedOffline} offline/unreadable`);
   if (skippedLarge) notes.push(`${skippedLarge} >512 MB skipped`);
+  if (phantomPairs) notes.push(`${phantomPairs} DB ghost duplicate(s) hidden — run Repair DB Duplicates`);
   toast(`${state.dupGroups.length} exact duplicate group(s)${notes.length ? ` (${notes.join(', ')})` : ''}.`, 5500);
 }
 
@@ -5873,6 +5922,14 @@ async function moveFilesToTrash(recs) {
   for (const rec of recs) {
     if (rec.trashed) continue;
     try {
+      const hasSameDiskTwin = Array.from(state.filesById.values()).some(
+        other => other.id !== rec.id && !other.trashed && other.rootId === rec.rootId && other.relPath === rec.relPath
+      );
+      if (hasSameDiskTwin) {
+        failed++;
+        toast(`Blocked trashing "${rec.name}": two DB entries point to the same disk file. Click "Repair DB Duplicates" in Settings first.`, 7000);
+        continue;
+      }
       const root = state.rootsById.get(rec.rootId);
       if (!root) { failed++; continue; }
       const writeOk = await ensureRootPermission(root, true, true);
@@ -6068,6 +6125,7 @@ async function renderSettingsView(cs) {
       <div class="row-flex">
         <button class="btn btn-sm btn-outline" id="btnClrHuman">Clear Face AI Cache</button>
         <button class="btn btn-sm btn-outline" id="btnClrGeo">Clear Cities DB Cache</button>
+        <button class="btn btn-sm btn-tonal" id="btnRepairDb" title="Merges legacy unprefixed + prefixed DB duplicates for the same file and recovers orphaned album IDs">Repair DB Duplicates</button>
         <button class="btn btn-sm btn-danger-outline" id="btnResetPeople">Reset People Data</button>
       </div>
     </div>
@@ -6100,6 +6158,10 @@ async function renderSettingsView(cs) {
     state.geoIndex = null;
     toast('Cleared offline Cities DB cache.');
     renderSettingsView(cs);
+  };
+  $('btnRepairDb').onclick = async () => {
+    await repairLegacyDuplicatesAndAlbums({ recoverOrphanAlbums: true, silent: false });
+    refreshAllUI(false);
   };
   $('btnResetPeople').onclick = resetPeopleData;
 }
@@ -6146,7 +6208,7 @@ function exportBackupJson() {
     version: 4,
     exportedAt: new Date().toISOString(),
     roots: Array.from(state.rootsById.values()).map(r => ({ rootId: r.rootId, name: r.name })),
-    albums: Array.from(state.albumsById.values()),
+    albums: Array.from(state.albumsById.values()).map(normalizeAlbumObj).filter(Boolean),
     people: Array.from(state.peopleById.values()),
     customCategories: state.customCategories,
     savedPins: state.savedPins,
@@ -6183,8 +6245,9 @@ async function importBackupJson(file) {
       await DB.put('settings', { key: 'savedPins', value: state.savedPins });
     }
     if (Array.isArray(data.albums)) {
-      for (const a of data.albums) { state.albumsById.set(a.albumId, a); }
-      await DB.putMany('albums', data.albums);
+      const normAlbs = data.albums.map(normalizeAlbumObj).filter(Boolean);
+      for (const a of normAlbs) state.albumsById.set(a.albumId, a);
+      if (normAlbs.length) await DB.putMany('albums', normAlbs);
     }
     if (Array.isArray(data.people)) {
       for (const p of data.people) {
@@ -6282,17 +6345,30 @@ async function importBackupJson(file) {
         const fset = targetFileId ? state.facesByFile.get(targetFileId) : null;
         if (!fset) { skippedFaces++; continue; }
         let matchedThis = false;
-        for (const fid of fset) {
-          const f = state.facesById.get(fid);
-          if (!f || !f.box || !fa.box) continue;
-          const dist = Math.abs(f.box[0]-fa.box[0]) + Math.abs(f.box[1]-fa.box[1]);
-          if (dist < 0.08) {
+        if (fa.box) {
+          for (const fid of fset) {
+            const f = state.facesById.get(fid);
+            if (!f || !f.box) continue;
+            const dist = Math.abs(f.box[0]-fa.box[0]) + Math.abs(f.box[1]-fa.box[1]);
+            if (dist < 0.08) {
+              if (fa.ignored) { f.prevPersonId = f.personId || null; f.ignored = true; f.personId = null; f.ignoredReason = fa.ignoredReason || 'backup'; }
+              else if (fa.personId && state.peopleById.has(fa.personId)) { f.ignored = false; f.personId = fa.personId; }
+              chgFaces.push(f);
+              matchedFaces++;
+              matchedThis = true;
+              break;
+            }
+          }
+        } else if (fset.size === 1) {
+          // Legacy backup without face box: safe to restore only when the photo has a single detected face
+          const onlyFid = Array.from(fset)[0];
+          const f = state.facesById.get(onlyFid);
+          if (f) {
             if (fa.ignored) { f.prevPersonId = f.personId || null; f.ignored = true; f.personId = null; f.ignoredReason = fa.ignoredReason || 'backup'; }
             else if (fa.personId && state.peopleById.has(fa.personId)) { f.ignored = false; f.personId = fa.personId; }
             chgFaces.push(f);
             matchedFaces++;
             matchedThis = true;
-            break;
           }
         }
         if (!matchedThis) skippedFaces++;
@@ -6507,6 +6583,190 @@ function renderLightboxInfo() {
   }
 }
 
+
+function mergeFileRecords(primary, secondary) {
+  primary.fav = !!(primary.fav || secondary.fav);
+  primary.tags = Array.from(new Set([...(primary.tags || []), ...(secondary.tags || [])]));
+  primary.albums = Array.from(new Set([...(primary.albums || []), ...(secondary.albums || [])]));
+  primary.excludedGroups = Array.from(new Set([...(primary.excludedGroups || []), ...(secondary.excludedGroups || [])]));
+  if (!primary.sha256 && secondary.sha256) primary.sha256 = secondary.sha256;
+  if (!primary.place && secondary.place) primary.place = secondary.place;
+  if ((primary.lat === null || primary.lat === undefined) && secondary.lat !== null && secondary.lat !== undefined) {
+    primary.lat = secondary.lat; primary.lon = secondary.lon;
+  }
+  if (!primary.camera && secondary.camera) primary.camera = secondary.camera;
+  if (!primary.width && secondary.width) { primary.width = secondary.width; primary.height = secondary.height; }
+  if ((!primary.exif || !Object.keys(primary.exif).length) && secondary.exif) primary.exif = secondary.exif;
+  if (primary.dateSource === 'mtime' && secondary.dateSource && secondary.dateSource !== 'mtime' && secondary.dateTaken) {
+    primary.dateTaken = secondary.dateTaken; primary.dateSource = secondary.dateSource;
+  }
+  if (secondary.faceScanned) {
+    primary.faceScanned = true;
+    primary.faceCount = Math.max(primary.faceCount || 0, secondary.faceCount || 0);
+  }
+  if (!primary.trashed && secondary.trashed) {
+    // Keep active state if either thinks it's active (never accidentally hide an active file)
+  }
+  return primary;
+}
+
+async function repairLegacyDuplicatesAndAlbums({ recoverOrphanAlbums = true, silent = false } = {}) {
+  const unprefixed = [];
+  for (const f of state.filesById.values()) {
+    if (!f.id.includes('::')) unprefixed.push(f);
+  }
+
+  let migrated = 0, merged = 0, facesMoved = 0, albumsRecovered = 0;
+  const putFiles = [], putFaces = [], putAlbums = [];
+
+  for (const oldRec of unprefixed) {
+    const rid = oldRec.rootId || 'legacy';
+    const rel = oldRec.relPath || oldRec.id;
+    const newId = makeFileId(rid, rel);
+    if (newId === oldRec.id) continue;
+
+    const existingNew = state.filesById.get(newId);
+    if (existingNew) {
+      mergeFileRecords(existingNew, oldRec);
+      putFiles.push(existingNew);
+      merged++;
+    } else {
+      const cloned = { ...oldRec, id: newId, rootId: rid, relPath: rel };
+      state.filesById.set(newId, cloned);
+      putFiles.push(cloned);
+      migrated++;
+    }
+
+    // Move thumbnail to newId if newId lacks one
+    const newThumb = await DB.get('thumbs', newId);
+    if (!newThumb || !newThumb.blob) {
+      const oldThumb = await DB.get('thumbs', oldRec.id);
+      if (oldThumb && oldThumb.blob) {
+        await DB.put('thumbs', { ...oldThumb, id: newId });
+        state.thumbCacheMem.set(newId, oldThumb.blob);
+      }
+    }
+
+    // Repoint any faces from oldRec.id -> newId (skip exact duplicate boxes on same file!)
+    const oldFaceSet = state.facesByFile.get(oldRec.id);
+    if (oldFaceSet && oldFaceSet.size) {
+      const targetSet = state.facesByFile.get(newId) || new Set();
+      const existingFacesOnNew = Array.from(targetSet).map(fid => state.facesById.get(fid)).filter(Boolean);
+      for (const fid of Array.from(oldFaceSet)) {
+        const fc = state.facesById.get(fid);
+        if (!fc) continue;
+        // Avoid duplicating identical face detections if both records were scanned
+        const dupBox = fc.box && existingFacesOnNew.some(ef => ef.box && (Math.abs(ef.box[0]-fc.box[0]) + Math.abs(ef.box[1]-fc.box[1])) < 0.05);
+        if (dupBox) {
+          state.facesById.delete(fid);
+          faceURLCache.revoke(fid);
+          await DB.del('faces', fid);
+        } else {
+          fc.fileId = newId;
+          putFaces.push(fc);
+          targetSet.add(fid);
+          existingFacesOnNew.push(fc);
+          facesMoved++;
+        }
+      }
+      state.facesByFile.set(newId, targetSet);
+      state.facesByFile.delete(oldRec.id);
+    }
+
+    // Update album covers pointing to oldId
+    for (const alb of state.albumsById.values()) {
+      if (alb.coverId === oldRec.id) { alb.coverId = newId; putAlbums.push(alb); }
+    }
+
+    state.filesById.delete(oldRec.id);
+    state.thumbCacheMem.delete(oldRec.id);
+    thumbURLCache.revoke(oldRec.id);
+    await DB.del('files', oldRec.id);
+    await DB.del('thumbs', oldRec.id);
+  }
+
+  // Also fix any stray faces pointing to unprefixed fileIds even if file record is already gone
+  for (const fc of state.facesById.values()) {
+    if (!fc.fileId || fc.fileId.includes('::')) continue;
+    const targetId = makeFileId('legacy', fc.fileId);
+    const oldSet = state.facesByFile.get(fc.fileId);
+    if (oldSet) { oldSet.delete(fc.faceId); if (!oldSet.size) state.facesByFile.delete(fc.fileId); }
+    fc.fileId = targetId;
+    putFaces.push(fc);
+    const tSet = state.facesByFile.get(targetId) || new Set();
+    tSet.add(fc.faceId);
+    state.facesByFile.set(targetId, tSet);
+    facesMoved++;
+  }
+
+  // Also normalize album objects & coverIds
+  for (const alb of Array.from(state.albumsById.values())) {
+    if (alb.coverId && !alb.coverId.includes('::')) {
+      const leg = makeFileId('legacy', alb.coverId);
+      if (state.filesById.has(leg)) { alb.coverId = leg; putAlbums.push(alb); }
+    }
+  }
+
+  // Recompute accurate faceCount on any touched files
+  const touchedFileIds = new Set(putFiles.map(f => f.id));
+  for (const fid of touchedFileIds) {
+    const rec = state.filesById.get(fid);
+    if (!rec) continue;
+    const fset = state.facesByFile.get(fid);
+    if (fset) rec.faceCount = Array.from(fset).filter(x => { const fc = state.facesById.get(x); return fc && !fc.ignored; }).length;
+  }
+
+  // Recover orphaned album IDs referenced by files so they reappear cleanly for renaming
+  if (recoverOrphanAlbums) {
+    const orphanCounts = new Map();
+    const orphanSample = new Map();
+    for (const r of state.filesById.values()) {
+      for (const aid of (r.albums || [])) {
+        if (!state.albumsById.has(aid)) {
+          orphanCounts.set(aid, (orphanCounts.get(aid) || 0) + 1);
+          if (!orphanSample.has(aid)) orphanSample.set(aid, r.id);
+        }
+      }
+    }
+    let idx = 1;
+    for (const [aid, cnt] of Array.from(orphanCounts.entries()).sort((a, b) => b[1] - a[1])) {
+      const recAlb = normalizeAlbumObj({
+        albumId: aid,
+        id: aid,
+        name: `Recovered Album ${idx++}`,
+        coverId: orphanSample.get(aid) || null,
+        createdAt: Date.now()
+      });
+      if (recAlb) {
+        state.albumsById.set(recAlb.albumId, recAlb);
+        putAlbums.push(recAlb);
+        albumsRecovered++;
+      }
+    }
+  }
+
+  if (putFiles.length) await DB.putMany('files', putFiles);
+  if (putFaces.length) await DB.putMany('faces', putFaces);
+  if (putAlbums.length) {
+    const dedupAlbs = Array.from(new Map(putAlbums.map(a => [a.albumId, normalizeAlbumObj(a)])).values()).filter(Boolean);
+    if (dedupAlbs.length) await DB.putMany('albums', dedupAlbs);
+  }
+  if (migrated || merged || facesMoved) {
+    state.dupGroups = null;
+    markCentroidsDirty();
+  }
+
+  const changed = migrated + merged + facesMoved + albumsRecovered;
+  if (!silent || changed > 0) {
+    if (changed > 0) {
+      toast(`DB repaired: ${merged} duplicate merged, ${migrated} ID updated, ${facesMoved} face link fixed${albumsRecovered ? `, ${albumsRecovered} album recovered` : ''}.`, 7000);
+    } else if (!silent) {
+      toast('No legacy ID duplicates or missing albums found.');
+    }
+  }
+  return { migrated, merged, facesMoved, albumsRecovered };
+}
+
 /* ==================== INITIALIZATION & EVENTS ==================== */
 async function loadStateFromDB() {
   await openDB();
@@ -6559,7 +6819,10 @@ async function loadStateFromDB() {
     if (!Array.isArray(f.excludedGroups)) f.excludedGroups = [];
     state.filesById.set(f.id, f);
   }
-  for (const a of albums) state.albumsById.set(a.albumId, a);
+  for (const a of albums) {
+    const norm = normalizeAlbumObj(a);
+    if (norm) state.albumsById.set(norm.albumId, norm);
+  }
   for (const p of people) {
     if (!Array.isArray(p.groups)) p.groups = [];
     state.peopleById.set(p.personId, p);
@@ -6571,6 +6834,7 @@ async function loadStateFromDB() {
     s.add(fc.faceId);
   }
 
+  await repairLegacyDuplicatesAndAlbums({ recoverOrphanAlbums: true, silent: true });
   await loadCachedGeoNames();
 }
 
