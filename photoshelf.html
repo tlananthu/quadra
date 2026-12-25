@@ -3358,6 +3358,15 @@ const AUTO_OBJECT_MAP = new Map([
   ['flower', 'flower']
 ]);
 
+
+const AUTO_OBJECT_TAG_SET = new Set([
+  'vehicles', 'animals', 'flowers', 'flower',
+  ...Array.from(AUTO_OBJECT_MAP.values())
+]);
+function isAutoTag(t) {
+  return AUTO_OBJECT_TAG_SET.has(String(t || '').trim().toLowerCase());
+}
+
 function mapDetectedObjectsToTags(objectsList) {
   const tags = new Set();
   for (const obj of (objectsList || [])) {
@@ -4884,6 +4893,23 @@ async function moveFacesToPerson(faceIds, targetId, newName) {
 }
 
 /* ==================== FILTERING, COUNTS & NAVIGATION ==================== */
+
+function getHiddenAlbumIds() {
+  const s = new Set();
+  for (const a of state.albumsById.values()) {
+    if (a && a.hideFromTimeline) s.add(a.albumId);
+  }
+  return s;
+}
+function isHiddenInTimeline(rec) {
+  if (!rec || !Array.isArray(rec.albums) || !rec.albums.length) return false;
+  for (const aid of rec.albums) {
+    const alb = state.albumsById.get(aid);
+    if (alb && alb.hideFromTimeline) return true;
+  }
+  return false;
+}
+
 function getActiveFiles() {
   return Array.from(state.filesById.values()).filter(r => !r.trashed);
 }
@@ -4933,7 +4959,8 @@ function updateNavCounts() {
   }
   const catWithPeople = getAllCategories().filter(c => Array.from(state.peopleById.values()).some(p => activePeople.has(p.personId) && (p.groups || []).includes(c))).length;
 
-  $('cntTimeline').textContent = all.length;
+  const tlVisible = all.filter(r => !isHiddenInTimeline(r)).length;
+  $('cntTimeline').textContent = tlVisible;
   $('cntFavs').textContent = favs;
   $('cntAlbums').textContent = state.albumsById.size + catWithPeople;
   $('cntTags').textContent = tagSet.size;
@@ -5475,11 +5502,14 @@ function refreshAllUI(resetScroll = false) {
   };
 
   if (state.view === 'timeline') {
-    const items = applySearchAndFilters(getActiveFiles()).sort((a, b) => (b.dateTaken || 0) - (a.dateTaken || 0));
+    const allFiltered = applySearchAndFilters(getActiveFiles());
+    const items = allFiltered.filter(r => !isHiddenInTimeline(r)).sort((a, b) => (b.dateTaken || 0) - (a.dateTaken || 0));
+    const hiddenCnt = allFiltered.length - items.length;
     state.filteredItems = items;
     $('viewTitle').textContent = 'Timeline';
     const scanSuffix = state.scanActive ? ` · scanning ${state.scanLiveStats.processed}/${state.scanLiveStats.total} (+${state.scanLiveStats.added} new)` : '';
-    $('viewSub').textContent = `${items.length.toLocaleString()} items across ${state.rootsById.size} folder(s)${scanSuffix}`;
+    const hiddenSuffix = hiddenCnt > 0 ? ` · ${hiddenCnt.toLocaleString()} hidden by album` : '';
+    $('viewSub').textContent = `${items.length.toLocaleString()} items across ${state.rootsById.size} folder(s)${hiddenSuffix}${scanSuffix}`;
     addTileSlider();
     renderGroupedTimeline(items, cs);
   } else if (state.view === 'favourites') {
@@ -5512,11 +5542,21 @@ function refreshAllUI(resetScroll = false) {
     $('viewTitle').textContent = alb.name;
     $('viewSub').textContent = `${items.length} items`;
     tools.innerHTML = `<button class="btn btn-sm btn-outline" id="adBack">← Albums</button>
+      <label class="toggle-pill ${alb.hideFromTimeline ? 'on' : ''}" title="Hide photos in this album from the main Timeline view">
+        <input type="checkbox" id="adHideTl" ${alb.hideFromTimeline ? 'checked' : ''} /> Hide from Timeline
+      </label>
       <button class="btn btn-sm btn-tonal" id="adExport">Export Folder</button>
       <button class="btn btn-sm btn-outline" id="adRename">Rename</button>
       <button class="btn btn-sm btn-danger-outline" id="adDel">Delete</button>`;
     addTileSlider();
     $('adBack').onclick = () => setView('albums');
+    $('adHideTl').onchange = async e => {
+      alb.hideFromTimeline = e.target.checked;
+      await saveAlbumDB(alb);
+      updateNavCounts();
+      e.target.closest('.toggle-pill')?.classList.toggle('on', alb.hideFromTimeline);
+      toast(alb.hideFromTimeline ? `"${alb.name}" photos are now hidden from Timeline.` : `"${alb.name}" photos are now shown in Timeline.`);
+    };
     $('adExport').onclick = () => exportFilesToFolder(items, alb.name);
     $('adRename').onclick = async () => {
       const nm = await promptModal('Rename Album', 'New name:', alb.name);
@@ -5801,7 +5841,7 @@ function renderAlbumsView(cs) {
     const photos = getActiveFiles().filter(r => (r.albums || []).includes(a.albumId)).sort((x, y) => (y.dateTaken||0) - (x.dateTaken||0));
     const card = document.createElement('div');
     card.className = 'col-card';
-    card.innerHTML = `<div class="col-cover"></div><div class="col-meta"><div class="col-name">${escHtml(a.name)}</div><div class="col-sub">${photos.length} ${photos.length===1?'photo':'photos'}</div></div>`;
+    card.innerHTML = `<div class="col-cover"></div><div class="col-meta"><div class="col-name">${escHtml(a.name)}${a.hideFromTimeline ? ` <span class="pill-badge warn" style="font-size:10px;vertical-align:middle;margin-left:4px;">Hidden in TL</span>` : ''}</div><div class="col-sub">${photos.length} ${photos.length===1?'photo':'photos'}</div></div>`;
     fillCoverEl(card.querySelector('.col-cover'), photos);
     card.onclick = () => setView('albumDetail', { activeAlbumId: a.albumId });
     grid.appendChild(card);
@@ -5822,19 +5862,49 @@ function renderTagsView(cs) {
     cs.innerHTML = `<div class="empty-state"><h2>No tags yet</h2><p>Select any photo(s) in Timeline or open a photo and click <strong>Tags</strong> (or press <strong>T</strong>) to create and apply tags.</p></div>`;
     return;
   }
-  const entries = Array.from(map.entries()).sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]));
-  const grid = document.createElement('div');
-  grid.className = 'card-grid';
-  for (const [tag, photos] of entries) {
-    const card = document.createElement('div');
-    card.className = 'col-card';
-    card.innerHTML = `<div class="col-cover"></div><div class="col-meta"><div class="col-name">#${escHtml(tag)}</div><div class="col-sub">${photos.length} ${photos.length===1?'photo':'photos'}</div></div>`;
-    fillCoverEl(card.querySelector('.col-cover'), photos);
-    card.onclick = () => setView('tagDetail', { activeTag: tag });
-    grid.appendChild(card);
-  }
+  const sortEntries = list => list.sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]));
+  const manualEntries = sortEntries(Array.from(map.entries()).filter(([t]) => !isAutoTag(t)));
+  const autoEntries = sortEntries(Array.from(map.entries()).filter(([t]) => isAutoTag(t)));
+
   cs.innerHTML = '';
-  cs.appendChild(grid);
+
+  const buildTagGrid = (entries, isAuto) => {
+    const grid = document.createElement('div');
+    grid.className = 'card-grid';
+    for (const [tag, photos] of entries) {
+      const card = document.createElement('div');
+      card.className = 'col-card';
+      card.innerHTML = `<div class="col-cover"></div><div class="col-meta"><div class="col-name">#${escHtml(tag)}${isAuto ? ` <span class="pill-badge cat" style="font-size:10px;vertical-align:middle;margin-left:4px;">Auto</span>` : ''}</div><div class="col-sub">${photos.length} ${photos.length===1?'photo':'photos'}</div></div>`;
+      fillCoverEl(card.querySelector('.col-cover'), photos);
+      card.onclick = () => setView('tagDetail', { activeTag: tag });
+      grid.appendChild(card);
+    }
+    return grid;
+  };
+
+  // 1. Manual Tags (top)
+  const sec1 = document.createElement('div');
+  sec1.className = 'section-title';
+  sec1.innerHTML = `<span>My Tags (${manualEntries.length})</span><span style="font-weight:400;text-transform:none;letter-spacing:0;">Manually added keywords</span>`;
+  cs.appendChild(sec1);
+
+  if (manualEntries.length) {
+    cs.appendChild(buildTagGrid(manualEntries, false));
+  } else {
+    const note = document.createElement('div');
+    note.className = 'panel';
+    note.innerHTML = `<div class="panel-info"><strong>No manual tags yet</strong><span>Select photos in Timeline and click <strong>Tags</strong> (or press <strong>T</strong> in the viewer) to add your own tags.</span></div>`;
+    cs.appendChild(note);
+  }
+
+  // 2. Automatic Object Tags (below manual tags, just like auto albums)
+  if (autoEntries.length) {
+    const sec2 = document.createElement('div');
+    sec2.className = 'section-title';
+    sec2.innerHTML = `<span>Automatic Tags (${autoEntries.length})</span><span style="font-weight:400;text-transform:none;letter-spacing:0;">Auto-detected vehicles, flowers &amp; animals</span>`;
+    cs.appendChild(sec2);
+    cs.appendChild(buildTagGrid(autoEntries, true));
+  }
 }
 
 /* ==================== PEOPLE VIEW (GRID / SPLIT-SCREEN MATCHER / IGNORED) ==================== */
