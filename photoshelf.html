@@ -6596,6 +6596,8 @@ function renderSplitMatcher(mount, allEntries) {
     return !q || (c.person.name || '').toLowerCase().includes(q);
   }).sort((a, b) => (b.named - a.named) * 0.03 + (b.sim - a.sim));
 
+  const prevLeftEl = $('leftUnnamedList');
+  const prevLeftScroll = prevLeftEl ? prevLeftEl.scrollTop : (state._matcherLeftScroll || 0);
   mount.innerHTML = `
     <div class="matcher-split">
       <div class="matcher-pane">
@@ -6647,10 +6649,28 @@ function renderSplitMatcher(mount, allEntries) {
       <div class="sample-strip">${samples.map(f => `<img src="${getFaceThumbUrl(f)}" loading="lazy" decoding="async" alt="" />`).join('')}</div>
       <div class="row-flex" style="justify-content:space-between;">
         <span style="font-size:12.5px;font-weight:600;">${escHtml(u.person.name)} · ${u.photoCount} pic${u.photoCount===1?'':'s'} ${grpBadge}</span>
-        <button class="btn btn-sm btn-outline" style="height:23px;font-size:11px;padding:0 7px;" data-peek>Photo</button>
+        <div class="row-flex" style="gap:4px;">
+          <button class="btn btn-sm btn-outline" style="height:23px;font-size:11px;padding:0 7px;" data-peek>Photo</button>
+          <button class="btn btn-sm btn-danger-outline" style="height:23px;font-size:11px;padding:0 7px;" data-ign-card title="Ignore this person">Ignore</button>
+        </div>
       </div>`;
     card.querySelector('[data-peek]').onclick = ev => { ev.stopPropagation(); inspectFacePhoto(u.coverFace); };
-    card.onclick = () => { state.matcherSelectedId = u.person.personId; refreshAllUI(false); };
+    card.querySelector('[data-ign-card]').onclick = async ev => {
+      ev.stopPropagation();
+      state._matcherLeftScroll = left.scrollTop;
+      const isSelected = u.person.personId === active.person.personId;
+      await ignorePeopleClusters([u.person.personId]);
+      if (isSelected) {
+        const nextUnnamed = getPersonEntries().filter(e => !e.named);
+        state.matcherSelectedId = nextUnnamed[0]?.person.personId || null;
+      }
+      renderSplitMatcher(mount, getPersonEntries());
+    };
+    card.onclick = () => {
+      state._matcherLeftScroll = left.scrollTop;
+      state.matcherSelectedId = u.person.personId;
+      renderSplitMatcher(mount, allEntries);
+    };
     card.ondragstart = ev => {
       state.matcherSelectedId = u.person.personId;
       state.dragPersonId = u.person.personId;
@@ -6658,6 +6678,8 @@ function renderSplitMatcher(mount, allEntries) {
     };
     left.appendChild(card);
   }
+  left.scrollTop = prevLeftScroll;
+  left.onscroll = () => { state._matcherLeftScroll = left.scrollTop; };
 
   $('mNamed').onclick = () => { state.matcherShowAll = false; refreshAllUI(false); };
   $('mAll').onclick = () => { state.matcherShowAll = true; refreshAllUI(false); };
