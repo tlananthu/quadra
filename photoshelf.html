@@ -4290,6 +4290,7 @@ function findLikelyMatchesForPerson(personId, { maxResults = 8, includeDismissed
 
   for (const cand of all) {
     if (cand.person.personId === personId || !cand.centroid) continue;
+    if (cand.named) continue; // Do not show named people in Likely Matches for Merge
     const key = [personId, cand.person.personId].sort().join('|');
     const isSkipped = dismissed.has(key);
     const sim = bestClusterSimilarity(self.centroid, cand.faces, cand.centroid);
@@ -6459,51 +6460,51 @@ function renderPersonMatchesBar(mount, person, faces) {
   const strip = $('pdMatchStrip');
   const selfPhotoCount = new Set(faces.map(f => f.fileId)).size;
 
-  for (const c of matches) {
-    // Smart default direction: unnamed -> named, otherwise larger count kept
-    let keepSelf = true;
-    if (!selfNamed && c.named) keepSelf = false;
-    else if (selfNamed === c.named && c.photoCount > selfPhotoCount) keepSelf = false;
+  const headStrong = mount.querySelector('.pd-match-head span');
+  const updateMatchCountLabel = () => {
+    const rem = strip.querySelectorAll('.pd-match-card').length;
+    if (headStrong) {
+      headStrong.innerHTML = `<strong>Likely Matches for Merge</strong> (${rem}${skippedCount ? ` · ${skippedCount} skipped` : ''}) <span style="font-size:11.5px;color:var(--text-muted);font-weight:400;">— click avatar to inspect full photo</span>`;
+    }
+    if (rem === 0) {
+      strip.innerHTML = `<div style="padding:10px 6px;font-size:12.5px;color:var(--text-muted);">No more unnamed matches in this strip.</div>`;
+    }
+  };
 
+  for (const c of matches) {
     const card = document.createElement('div');
     card.className = 'pd-match-card' + (c.sim >= state.faceThreshold ? ' high' : '');
-    const drawCard = () => {
-      const btnLabel = keepSelf ? 'Merge here' : `Merge into`;
-      const btnTitle = keepSelf
-        ? `Pull "${c.person.name}" into "${person.name}" (keeps ${person.name})`
-        : `Move "${person.name}" into "${c.person.name}" (keeps ${c.person.name})`;
-      card.innerHTML = `
-        <img src="${c.avatarUrl}" loading="lazy" decoding="async" alt="" title="Click to inspect full photo" />
-        <div class="pd-match-name" title="Open ${escHtml(c.person.name)}">${escHtml(c.person.name)}</div>
-        <div class="p-meta-row">
-          <span class="pill-badge sim">${Math.round(c.sim * 100)}%</span>
-          <span class="pill-badge">${c.named ? 'Named' : 'Unnamed'}</span>
-        </div>
-        <div class="pd-match-sub">${c.photoCount} ${c.photoCount === 1 ? 'photo' : 'photos'}${c.groups.length ? ` · ${escHtml(c.groups[0])}` : ''}</div>
-        <div class="pd-match-actions">
-          <button type="button" class="btn btn-primary" data-pm-merge title="${escHtml(btnTitle)}">${btnLabel}</button>
-          <button type="button" class="pd-match-swap" data-pm-swap title="Swap which name to keep">⇄</button>
-          <button type="button" class="btn btn-outline" style="flex:0 0 auto;padding:0 7px;" data-pm-skip title="Not the same person">Skip</button>
-        </div>
-      `;
-      card.querySelector('img').onclick = () => inspectFacePhoto(c.coverFace);
-      card.querySelector('.pd-match-name').onclick = () => {
-        state.personDetailTab = 'photos';
-        setView('personDetail', { activePersonId: c.person.personId });
-      };
-      card.querySelector('[data-pm-swap]').onclick = () => { keepSelf = !keepSelf; drawCard(); };
-      card.querySelector('[data-pm-merge]').onclick = async () => {
-        const targetId = keepSelf ? person.personId : c.person.personId;
-        await mergePeople([person.personId, c.person.personId], targetId);
-        state.activePersonId = targetId;
-        refreshAllUI(!keepSelf);
-      };
-      card.querySelector('[data-pm-skip]').onclick = () => {
-        dismissMergePair(person.personId, c.person.personId);
-        renderPersonMatchesBar(mount, person, faces);
-      };
+    const btnTitle = `Merge "${c.person.name}" into "${person.name}"`;
+    card.innerHTML = `
+      <img src="${c.avatarUrl}" loading="lazy" decoding="async" alt="" title="Click to inspect full photo" />
+      <div class="pd-match-name" title="Open ${escHtml(c.person.name)}">${escHtml(c.person.name)}</div>
+      <div class="p-meta-row">
+        <span class="pill-badge sim">${Math.round(c.sim * 100)}%</span>
+        <span class="pill-badge">Unnamed</span>
+      </div>
+      <div class="pd-match-sub">${c.photoCount} ${c.photoCount === 1 ? 'photo' : 'photos'}${c.groups.length ? ` · ${escHtml(c.groups[0])}` : ''}</div>
+      <div class="pd-match-actions">
+        <button type="button" class="btn btn-primary" data-pm-merge title="${escHtml(btnTitle)}">Merge here</button>
+        <button type="button" class="btn btn-outline" style="flex:0 0 auto;padding:0 7px;" data-pm-skip title="Not the same person">Skip</button>
+      </div>
+    `;
+    card.querySelector('img').onclick = () => inspectFacePhoto(c.coverFace);
+    card.querySelector('.pd-match-name').onclick = () => {
+      state.personDetailTab = 'photos';
+      setView('personDetail', { activePersonId: c.person.personId });
     };
-    drawCard();
+    card.querySelector('[data-pm-merge]').onclick = async () => {
+      // Remove only this card so surrounding tiles slide into place without refreshing the whole block
+      card.remove();
+      updateMatchCountLabel();
+      await mergePeople([person.personId, c.person.personId], person.personId);
+    };
+    card.querySelector('[data-pm-skip]').onclick = () => {
+      dismissMergePair(person.personId, c.person.personId);
+      skippedCount++;
+      card.remove();
+      updateMatchCountLabel();
+    };
     strip.appendChild(card);
   }
 }
