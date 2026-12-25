@@ -471,6 +471,73 @@
   .toggle-pill input { accent-color: var(--primary); cursor: pointer; }
   .toggle-pill.on { border-color: var(--primary); background: var(--bg-active); color: var(--primary); }
 
+
+  /* v6: Clickable Scan Dock + Live Scan Feed + City Merge + Timeline Zoom & Jump + Photo Zoom */
+  .sidebar-dock.clickable, .bg-face-dock.clickable { cursor: pointer; transition: border-color 0.14s, background 0.14s; }
+  .sidebar-dock.clickable:hover, .bg-face-dock.clickable:hover { border-color: var(--primary); background: var(--bg-hover); }
+  .dock-head-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .dock-thumb { width: 32px; height: 32px; border-radius: 6px; object-fit: cover; border: 1px solid var(--border); background: var(--bg); flex-shrink: 0; display: none; }
+  .dock-thumb.show { display: block; }
+  .dock-hint { font-size: 10px; color: var(--primary); opacity: 0.9; font-weight: 600; }
+
+  .scan-feed-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(126px, 1fr)); gap: 8px; max-height: 54vh; overflow-y: auto; padding-right: 2px; }
+  .scan-feed-tile { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; display: flex; flex-direction: column; cursor: pointer; transition: border-color 0.12s; }
+  .scan-feed-tile:hover { border-color: var(--primary); }
+  .scan-feed-img-wrap { position: relative; aspect-ratio: 1; background: var(--bg-surface-2); overflow: hidden; }
+  .scan-feed-img-wrap img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .scan-feed-badge { position: absolute; top: 5px; left: 5px; font-size: 9.5px; font-weight: 700; padding: 1px 5px; border-radius: 5px; background: rgba(0,0,0,0.72); color: #fff; }
+  .scan-feed-badge.new { background: var(--success); color: #052e16; }
+  .scan-feed-badge.upd { background: var(--warn); color: #451a03; }
+  .scan-feed-meta { padding: 5px 6px; font-size: 10.5px; display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+  .scan-feed-meta strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+  .scan-feed-meta span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); font-size: 10px; }
+
+  /* Place card selection & drag-and-drop merge */
+  .col-card.place-card { position: relative; }
+  .col-card.place-card.selected { border-color: var(--primary); box-shadow: 0 0 0 2px var(--bg-active); }
+  .col-card.place-card.dragging { opacity: 0.45; transform: scale(0.96); }
+  .col-card.place-card.drop-target { border: 2px dashed var(--primary); background: var(--bg-active); transform: scale(1.02); }
+  .col-card.place-card.drop-target::after { content: 'Drop to merge city'; position: absolute; top: 8px; right: 8px; background: var(--primary); color: var(--primary-text); font-size: 10px; font-weight: 700; padding: 2px 8px; border-radius: 10px; z-index: 4; }
+  .place-cb { position: absolute; top: 8px; left: 8px; width: 18px; height: 18px; accent-color: var(--primary); cursor: pointer; z-index: 4; }
+  .merge-mode .col-card.place-card { border-style: dashed; }
+
+  /* Timeline Zoom controls, Jump picker & Header drill-down */
+  .tl-zoom-wrap { display: inline-flex; align-items: center; gap: 4px; background: var(--bg-surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 2px 6px; height: 30px; }
+  .tl-zoom-btn { width: 22px; height: 22px; border-radius: 5px; font-weight: 700; font-size: 14px; color: var(--text-muted); display: inline-flex; align-items: center; justify-content: center; }
+  .tl-zoom-btn:hover { background: var(--bg-hover); color: var(--text); }
+  .tl-zoom-lbl { font-size: 11px; color: var(--text-muted); min-width: 34px; text-align: center; font-variant-numeric: tabular-nums; }
+  .timeline-group { scroll-margin-top: 18px; }
+  .timeline-head { gap: 10px; }
+  .timeline-head-main { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+  .timeline-head-btn { font-weight: 700; font-size: 14.5px; color: var(--text); text-align: left; display: inline-flex; align-items: center; gap: 6px; padding: 2px 4px; border-radius: 6px; margin-left: -4px; }
+  .timeline-head-btn:hover { background: var(--bg-hover); color: var(--primary); }
+  .timeline-head-right { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
+  .tl-level-chip { font-size: 10.5px; font-weight: 600; padding: 2px 7px; border-radius: 10px; background: var(--bg-surface-2); color: var(--text-muted); border: 1px solid var(--border); cursor: pointer; }
+  .tl-level-chip:hover { border-color: var(--primary); color: var(--primary); }
+  .timeline-group.jump-flash .timeline-head { animation: tlFlash 1.4s ease-out; border-radius: 8px; }
+  @keyframes tlFlash { 0% { background: rgba(99, 145, 255, 0.30); } 100% { background: var(--bg); } }
+  .tl-live-pill { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--primary); font-weight: 600; background: var(--bg-active); border: 1px solid rgba(99,145,255,0.45); border-radius: 14px; padding: 3px 10px; cursor: pointer; margin-left: 6px; }
+  .tl-level-toast { position: fixed; top: 72px; left: 50%; transform: translateX(-50%); background: rgba(15,17,21,0.88); color: #fff; padding: 5px 14px; border-radius: 18px; font-size: 12.5px; font-weight: 600; border: 1px solid rgba(99,145,255,0.5); z-index: 90; pointer-events: none; transition: opacity 0.25s; }
+  .year-rail { max-height: calc(100vh - 150px); overflow-y: auto; scrollbar-width: none; }
+  .year-rail::-webkit-scrollbar { display: none; }
+  .year-btn.active { background: var(--primary); color: var(--primary-text); }
+  .year-btn.sub { font-size: 9px; opacity: 0.85; padding: 1px 4px; }
+
+  .jump-month-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  .jump-pill { display: flex; flex-direction: column; align-items: center; padding: 7px 6px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); cursor: pointer; font-size: 12.5px; font-weight: 600; transition: border-color 0.12s, background 0.12s; }
+  .jump-pill span { font-size: 10.5px; font-weight: 400; color: var(--text-muted); }
+  .jump-pill:hover:not(:disabled) { border-color: var(--primary); background: var(--bg-active); color: var(--primary); }
+  .jump-pill:disabled { opacity: 0.35; cursor: not-allowed; }
+  .modal.xl { max-width: 780px; }
+
+  /* Enhanced Lightbox Photo Zoom */
+  .lb-zoom-group { display: inline-flex; align-items: center; gap: 2px; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.16); border-radius: 8px; padding: 1px 4px; height: 30px; }
+  .lb-zoom-group button { color: #e5e7eb; width: 22px; height: 22px; border-radius: 5px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
+  .lb-zoom-group button:hover { background: rgba(255,255,255,0.16); color: #fff; }
+  .lb-zoom-pct { font-size: 11px; font-weight: 600; color: #e5e7eb; min-width: 38px; text-align: center; cursor: pointer; font-variant-numeric: tabular-nums; }
+  .lb-stage img.zoomed { cursor: grab; transform: none; }
+  .lb-stage img.panning { cursor: grabbing; transition: none !important; }
+
   @media (max-width: 1120px) {
     .people-top-duo { grid-template-columns: 1fr; }
   }
@@ -576,16 +643,22 @@
     </div>
     <div class="sidebar-sources" id="sidebarSources"></div>
 
-    <div class="sidebar-dock" id="taskDock">
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
-        <strong id="taskTitle">Working…</strong>
-        <button class="btn-sm btn-outline" id="btnStopTask" style="height:22px;padding:0 7px;font-size:11px;">Stop</button>
+    <div class="sidebar-dock clickable" id="taskDock" title="Click to preview photos &amp; thumbnails being indexed">
+      <div class="dock-head-row">
+        <img id="taskPreviewImg" class="dock-thumb" alt="" />
+        <div style="flex:1;min-width:0;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+            <strong id="taskTitle" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Working…</strong>
+            <button class="btn-sm btn-outline" id="btnStopTask" style="height:22px;padding:0 7px;font-size:11px;flex-shrink:0;">Stop</button>
+          </div>
+          <span class="dock-hint" id="taskHint">Click to view photos</span>
+        </div>
       </div>
       <div class="progress-bar"><div class="progress-fill" id="taskFill"></div></div>
       <div id="taskDetail" style="color:var(--text-muted);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></div>
     </div>
 
-    <div class="bg-face-dock" id="bgFaceDock">
+    <div class="bg-face-dock clickable" id="bgFaceDock" title="Click to view recently face-scanned photos">
       <div class="bg-face-head">
         <span style="display:inline-flex;align-items:center;gap:6px;min-width:0;">
           <span class="bg-face-dot" id="bgFaceDot"></span>
@@ -640,7 +713,11 @@
       <button class="btn btn-icon" id="lbFav" title="Favourite (F)">♥</button>
       <button class="btn btn-sm btn-outline" id="lbTags" style="height:30px;color:#fff;border-color:rgba(255,255,255,0.22);background:transparent;">Tags</button>
       <button class="btn btn-sm btn-outline" id="lbAlbums" style="height:30px;color:#fff;border-color:rgba(255,255,255,0.22);background:transparent;">Albums</button>
-      <button class="btn btn-icon" id="lbZoom" title="Zoom">⊕</button>
+      <div class="lb-zoom-group" title="Photo zoom (click image or scroll wheel)">
+        <button type="button" id="lbZoomOut" title="Zoom out (−)">−</button>
+        <span class="lb-zoom-pct" id="lbZoomPct" title="Click to reset zoom">100%</span>
+        <button type="button" id="lbZoomIn" title="Zoom in (+)">+</button>
+      </div>
       <button class="btn btn-icon" id="lbInfo" title="Info (I)">ⓘ</button>
       <button class="btn btn-icon" id="lbTrash" title="Move to Trash (Delete)" style="color:#ff8787;">🗑</button>
     </div>
@@ -732,6 +809,35 @@ function monthLabel(key) {
   if (key === '0000-00') return 'Unknown Date';
   const [y, m] = key.split('-').map(Number);
   return new Date(y, m - 1, 1).toLocaleDateString(undefined, { year:'numeric', month:'long' });
+}
+
+function yearKey(ts) {
+  const d = new Date(ts || 0);
+  if (Number.isNaN(d.getTime()) || !ts) return '0000';
+  return String(d.getFullYear());
+}
+function dayKey(ts) {
+  const d = new Date(ts || 0);
+  if (Number.isNaN(d.getTime()) || !ts) return '0000-00-00';
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+function dayLabel(key) {
+  if (key === '0000-00-00') return 'Unknown Date';
+  const [y, m, da] = key.split('-').map(Number);
+  return new Date(y, m - 1, da).toLocaleDateString(undefined, { weekday:'short', year:'numeric', month:'short', day:'numeric' });
+}
+function yearLabel(key) {
+  return key === '0000' ? 'Unknown Date' : key;
+}
+function tlGroupKey(ts, mode = state.timelineGroupBy) {
+  if (mode === 'year') return yearKey(ts);
+  if (mode === 'day') return dayKey(ts);
+  return monthKey(ts);
+}
+function tlGroupLabel(key, mode = state.timelineGroupBy) {
+  if (mode === 'year') return yearLabel(key);
+  if (mode === 'day') return dayLabel(key);
+  return monthLabel(key);
 }
 function getExt(name) {
   const i = name.lastIndexOf('.');
@@ -927,7 +1033,10 @@ const state = {
   typeFilter: 'all',
   sourceFilter: 'all',
   placeFilter: 'all',
-  tileSize: 168,
+  tileSize: Math.max(64, Math.min(340, parseInt(localStorage.getItem('photoshelf-tile-size'), 10) || 168)),
+  timelineGroupBy: ['year','month','day'].includes(localStorage.getItem('photoshelf-tl-group')) ? localStorage.getItem('photoshelf-tl-group') : 'month',
+  tlWheelLockUntil: 0,
+  pendingJumpGroup: null,
 
   filteredItems: [],
   renderLimit: 400,
@@ -964,11 +1073,24 @@ const state = {
   scanFaceOnOpen: true,         // Priority scan when opening an unscanned photo in viewer
   bgScanPace: 'gentle',         // gentle (300ms) | balanced (80ms) | fast (0ms)
   savedPins: [],                // [{ id, label, lat, lon, radiusKm }]
+  cityAliases: {},              // { lowerFromCity: { fromCity, targetCity, admin1, country, countryCode } }
+  placeMergeMode: false,
+  selectedCityKeys: new Set(),
+  dragCityKey: null,
+  lastCityMergeUndo: null,
   customCategories: [],
 
   // Task / Worker state
   scanActive: false,
   scanAbort: false,
+  scanFeed: [],                 // [{ id, name, folder, dateTaken, placeCity, status, ts }]
+  bgFaceFeed: [],               // [{ id, name, folder, addedFaces, ts }]
+  scanFeedOpen: false,
+  scanFeedMode: 'folder',       // 'folder' | 'face'
+  scanFeedFilter: 'all',        // 'all' | 'new' | 'updated' | 'unchanged'
+  scanFeedTimer: null,
+  scanLiveStats: { rootName: '', processed: 0, total: 0, added: 0, updated: 0, skipped: 0, active: false, phase: '' },
+  scanNewSinceGridRender: 0,
   faceScanActive: false,        // True during manual full/batch foreground scan
   faceScanAbort: false,
   bgFacePaused: false,          // User paused BG queue for this session
@@ -1005,6 +1127,10 @@ const state = {
   lbShowInfo: false,
   lbBlobUrl: null,
   lbZoomed: false,
+  lbZoomScale: 1,
+  lbPanX: 0,
+  lbPanY: 0,
+  lbDragMoved: false,
   lbKeySeq: 0
 };
 
@@ -1039,10 +1165,11 @@ function toastWithAction(msg, actionLabel, onAction, duration = 9000) {
   $('toastWrap').appendChild(el);
 }
 
-function openModal(title, bodyHtml, buttons = [], { wide = false } = {}) {
+function openModal(title, bodyHtml, buttons = [], { wide = false, xl = false } = {}) {
   $('modalTitle').textContent = title;
   $('modalBody').innerHTML = bodyHtml;
-  $('modalDialog').classList.toggle('wide', !!wide);
+  $('modalDialog').classList.toggle('wide', !!wide && !xl);
+  $('modalDialog').classList.toggle('xl', !!xl);
   const foot = $('modalFoot');
   foot.innerHTML = '';
   for (const b of buttons) {
@@ -1058,7 +1185,9 @@ function openModal(title, bodyHtml, buttons = [], { wide = false } = {}) {
 }
 function closeModal() {
   $('modalBackdrop').classList.remove('open');
-  $('modalDialog').classList.remove('wide');
+  $('modalDialog').classList.remove('wide', 'xl');
+  state.scanFeedOpen = false;
+  if (state.scanFeedTimer) { clearTimeout(state.scanFeedTimer); state.scanFeedTimer = null; }
 }
 function confirmModal(title, message, okLabel = 'Confirm', danger = false) {
   return new Promise(resolve => {
@@ -1092,7 +1221,7 @@ function promptModal(title, label, defaultVal = '', placeholder = '') {
   });
 }
 
-function setTaskDock(open, title = '', detail = '', pct = 0, onStop = null) {
+function setTaskDock(open, title = '', detail = '', pct = 0, onStop = null, previewId = null) {
   const dock = $('taskDock');
   dock.classList.toggle('open', !!open);
   if (!open) return;
@@ -1101,7 +1230,197 @@ function setTaskDock(open, title = '', detail = '', pct = 0, onStop = null) {
   $('taskFill').style.width = `${Math.max(0, Math.min(100, pct))}%`;
   const stopBtn = $('btnStopTask');
   stopBtn.style.display = onStop ? 'inline-flex' : 'none';
-  stopBtn.onclick = onStop || null;
+  stopBtn.onclick = onStop ? (ev => { ev.stopPropagation(); onStop(); }) : null;
+  const img = $('taskPreviewImg');
+  if (img) {
+    if (previewId) {
+      getThumbUrl(previewId).then(u => {
+        if (u && dock.classList.contains('open')) { img.src = u; img.classList.add('show'); }
+      });
+    } else if (!state.scanFeed.length) {
+      img.classList.remove('show');
+    }
+  }
+  const hint = $('taskHint');
+  if (hint) {
+    hint.textContent = state.scanFeed.length ? `Click to view ${state.scanFeed.length} indexed photo(s)` : 'Click for indexing preview';
+  }
+}
+
+function pushScanFeed(rec, status = 'new') {
+  if (!rec) return;
+  state.scanFeed.unshift({
+    id: rec.id,
+    name: rec.name,
+    folder: rec.folder || '/',
+    dateTaken: rec.dateTaken || 0,
+    placeCity: rec.place?.city || '',
+    status,
+    ts: Date.now()
+  });
+  if (state.scanFeed.length > 80) state.scanFeed.length = 80;
+  scheduleScanFeedRefresh();
+}
+
+function pushBgFaceFeed(rec, addedFaces = 0) {
+  if (!rec) return;
+  state.bgFaceFeed.unshift({
+    id: rec.id,
+    name: rec.name,
+    folder: rec.folder || '/',
+    addedFaces,
+    ts: Date.now()
+  });
+  if (state.bgFaceFeed.length > 60) state.bgFaceFeed.length = 60;
+  if (state.scanFeedOpen && state.scanFeedMode === 'face') scheduleScanFeedRefresh();
+}
+
+function scheduleScanFeedRefresh() {
+  if (!state.scanFeedOpen || state.scanFeedTimer) return;
+  state.scanFeedTimer = setTimeout(() => {
+    state.scanFeedTimer = null;
+    if (state.scanFeedOpen) renderScanFeedModalBody();
+  }, 240);
+}
+
+function openScanFeedModal(mode = 'folder') {
+  state.scanFeedMode = mode;
+  state.scanFeedOpen = true;
+  openModal(
+    mode === 'face' ? 'Recently Face-Scanned Photos' : 'Indexing Progress & Thumbnails',
+    `<div id="scanFeedMount"></div>`,
+    [
+      { label: 'Go to Timeline', cls: 'btn-outline', onClick: () => { closeModal(); setView('timeline'); } },
+      { label: 'Close', cls: 'btn-primary', onClick: closeModal }
+    ],
+    { xl: true }
+  );
+  renderScanFeedModalBody();
+}
+
+function renderScanFeedModalBody() {
+  const mount = $('scanFeedMount');
+  if (!mount) return;
+  if (state.scanFeedMode === 'face') {
+    const list = state.bgFaceFeed;
+    const st = getFaceScanProgressStats();
+    mount.innerHTML = `
+      <div class="row-flex" style="justify-content:space-between;margin-bottom:8px;">
+        <span style="font-size:12.5px;color:var(--text-muted);">
+          <strong>${st.scanned.toLocaleString()}</strong> / ${st.total.toLocaleString()} supported photos face-scanned · <strong>+${state.bgSessionNewFaces}</strong> face(s) found this session
+        </span>
+      </div>
+      <div class="scan-feed-grid" id="sfGrid"></div>
+    `;
+    const grid = $('sfGrid');
+    if (!list.length) {
+      grid.innerHTML = `<div style="grid-column:1/-1;padding:28px;text-align:center;color:var(--text-muted);font-size:13px;">Waiting for the next photo to finish face detection…</div>`;
+      return;
+    }
+    for (const item of list) {
+      const tile = document.createElement('div');
+      tile.className = 'scan-feed-tile';
+      tile.innerHTML = `<div class="scan-feed-img-wrap"><img loading="lazy" decoding="async" alt="" /><span class="scan-feed-badge ${item.addedFaces ? 'new' : ''}">${item.addedFaces ? `+${item.addedFaces} face${item.addedFaces===1?'':'s'}` : '0 faces'}</span></div>
+        <div class="scan-feed-meta"><strong title="${escHtml(item.name)}">${escHtml(item.name)}</strong><span>${escHtml(item.folder)}</span></div>`;
+      getThumbUrl(item.id).then(u => { if (u) tile.querySelector('img').src = u; });
+      tile.onclick = () => {
+        const rec = state.filesById.get(item.id);
+        if (rec) { closeModal(); state.filteredItems = [rec]; openLightboxById(rec.id); }
+      };
+      grid.appendChild(tile);
+    }
+    return;
+  }
+
+  const ls = state.scanLiveStats;
+  const pct = ls.total ? Math.round((ls.processed / ls.total) * 100) : (ls.active ? 5 : 100);
+  const filtered = state.scanFeed.filter(x => state.scanFeedFilter === 'all' || x.status === state.scanFeedFilter);
+
+  mount.innerHTML = `
+    <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:10px;">
+      <div class="row-flex" style="justify-content:space-between;">
+        <span style="font-size:13px;">
+          <strong>${ls.active ? `Indexing ${escHtml(ls.rootName || 'folder')}…` : `Last scan: ${escHtml(ls.rootName || 'Idle')}`}</strong>
+          <span style="color:var(--text-muted);font-size:12px;"> · ${ls.processed.toLocaleString()} / ${ls.total.toLocaleString()} (${pct}%)</span>
+        </span>
+        ${ls.active ? `<button type="button" class="btn btn-sm btn-danger-outline" id="sfStopBtn">Stop Scan</button>` : ''}
+      </div>
+      <div class="progress-bar"><div class="progress-fill" style="width:${pct}%"></div></div>
+      <div class="row-flex" style="justify-content:space-between;">
+        <span style="font-size:12px;color:var(--text-muted);">
+          <strong style="color:var(--success)">+${ls.added}</strong> new ·
+          <strong style="color:var(--warn)">${ls.updated}</strong> updated ·
+          <strong>${ls.skipped}</strong> unchanged ·
+          Timeline total: <strong>${getActiveFiles().length.toLocaleString()}</strong>
+        </span>
+        <div class="chip-row" style="margin:0;" id="sfFilterChips">
+          <button type="button" class="chip ${state.scanFeedFilter==='all'?'active':''}" data-sf="all">All (${state.scanFeed.length})</button>
+          <button type="button" class="chip ${state.scanFeedFilter==='new'?'active':''}" data-sf="new">New</button>
+          <button type="button" class="chip ${state.scanFeedFilter==='updated'?'active':''}" data-sf="updated">Updated</button>
+          <button type="button" class="chip ${state.scanFeedFilter==='unchanged'?'active':''}" data-sf="unchanged">Unchanged</button>
+        </div>
+      </div>
+    </div>
+    <div class="scan-feed-grid" id="sfGrid"></div>
+  `;
+
+  if ($('sfStopBtn')) $('sfStopBtn').onclick = () => { state.scanAbort = true; renderScanFeedModalBody(); };
+  $('sfFilterChips').querySelectorAll('.chip').forEach(ch => ch.onclick = () => {
+    state.scanFeedFilter = ch.dataset.sf;
+    renderScanFeedModalBody();
+  });
+
+  const grid = $('sfGrid');
+  if (!filtered.length) {
+    grid.innerHTML = `<div style="grid-column:1/-1;padding:28px;text-align:center;color:var(--text-muted);font-size:13px;">${ls.active ? (ls.phase || 'Generating thumbnails…') : 'No thumbnails captured yet for this filter.'}</div>`;
+    return;
+  }
+  const recsForLb = filtered.map(it => state.filesById.get(it.id)).filter(Boolean);
+  for (const item of filtered) {
+    const tile = document.createElement('div');
+    tile.className = 'scan-feed-tile';
+    const bCls = item.status === 'new' ? 'new' : (item.status === 'updated' ? 'upd' : '');
+    const bTxt = item.status === 'new' ? 'NEW' : (item.status === 'updated' ? 'UPD' : 'OK');
+    tile.innerHTML = `
+      <div class="scan-feed-img-wrap">
+        <img loading="lazy" decoding="async" alt="${escHtml(item.name)}" />
+        <span class="scan-feed-badge ${bCls}">${bTxt}</span>
+      </div>
+      <div class="scan-feed-meta">
+        <strong title="${escHtml(item.name)}">${escHtml(item.name)}</strong>
+        <span>${escHtml(item.placeCity || item.folder)}</span>
+        <span>${item.dateTaken ? fmtDate(item.dateTaken) : ''}</span>
+      </div>`;
+    getThumbUrl(item.id).then(u => { if (u) tile.querySelector('img').src = u; });
+    tile.onclick = () => {
+      const rec = state.filesById.get(item.id);
+      if (rec) { closeModal(); state.filteredItems = recsForLb.length ? recsForLb : [rec]; openLightboxById(rec.id); }
+    };
+    grid.appendChild(tile);
+  }
+}
+
+function updateLiveScanHeaderCount() {
+  const activeCount = getActiveFiles().length;
+  if (state.view === 'timeline') {
+    const ls = state.scanLiveStats;
+    const suffix = state.scanActive ? ` · scanning ${ls.processed}/${ls.total} (+${ls.added} new)` : '';
+    const baseSub = `${applySearchAndFilters(getActiveFiles()).length.toLocaleString()} items across ${state.rootsById.size} folder(s)${suffix}`;
+    $('viewSub').textContent = baseSub;
+    if (state.scanActive && state.scanNewSinceGridRender > 0 && !$('tlLiveRefreshBtn')) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.id = 'tlLiveRefreshBtn';
+      btn.className = 'tl-live-pill';
+      btn.textContent = `Refresh (+${state.scanNewSinceGridRender} new)`;
+      btn.onclick = () => { state.scanNewSinceGridRender = 0; refreshAllUI(false); };
+      $('viewTitle').parentElement.appendChild(btn);
+    } else if ($('tlLiveRefreshBtn')) {
+      $('tlLiveRefreshBtn').textContent = `Refresh (+${state.scanNewSinceGridRender} new)`;
+    }
+  } else if (state.view === 'folders' && state.scanActive) {
+    $('viewSub').textContent = `${state.rootsById.size} source folder(s) · ${activeCount.toLocaleString()} items indexed`;
+  }
 }
 
 /* ==================== DATE / EXIF / XMP PARSERS ==================== */
@@ -1314,7 +1633,7 @@ async function extractMediaMetadata(file, ext, type) {
       meta.lat = parsed.lat;
       meta.lon = parsed.lon;
       meta.exif = parsed.exif;
-      if (parsed.xmpPlace) meta.place = parsed.xmpPlace;
+      if (parsed.xmpPlace) meta.place = applyCityAlias(parsed.xmpPlace);
     } catch (_) {}
   }
   if (!meta.dateTaken) {
@@ -1386,6 +1705,332 @@ function buildGeoIndex(citiesRaw, admin1Raw) {
   return { grid, admin1: admin1Map, cityCount: count };
 }
 
+
+function applyCityAlias(place) {
+  if (!place || !place.city || !state.cityAliases) return place;
+  let curCity = place.city;
+  let curAdmin1 = place.admin1 || '';
+  let curCountry = place.country || '';
+  let curCC = place.countryCode || '';
+  let changed = false;
+  const origCity = place.originalCity || place.city;
+  const origAdmin1 = place.originalAdmin1 !== undefined ? place.originalAdmin1 : (place.admin1 || '');
+  const origCountry = place.originalCountry !== undefined ? place.originalCountry : (place.country || '');
+  const origCC = place.originalCountryCode !== undefined ? place.originalCountryCode : (place.countryCode || '');
+  const origSource = place.originalSource || place.source || 'geonames';
+  const origLabel = place.originalLabel || place.label || '';
+
+  const seen = new Set();
+  for (let hop = 0; hop < 6; hop++) {
+    const key = curCity.trim().toLowerCase();
+    if (seen.has(key)) break;
+    seen.add(key);
+    const rule = state.cityAliases[key];
+    if (!rule || !rule.targetCity) break;
+    if (rule.targetCity.trim().toLowerCase() === key && (!rule.admin1 || rule.admin1 === curAdmin1) && (!rule.country || rule.country === curCountry)) break;
+    curCity = rule.targetCity.trim();
+    if (rule.admin1) curAdmin1 = rule.admin1;
+    if (rule.country) curCountry = rule.country;
+    if (rule.countryCode) curCC = rule.countryCode;
+    changed = true;
+  }
+  if (!changed) return place;
+  return {
+    ...place,
+    city: curCity,
+    admin1: curAdmin1,
+    country: curCountry,
+    countryCode: curCC,
+    source: place.source === 'pin' ? 'pin' : (origSource === 'xmp' ? 'xmp-merged' : 'merged'),
+    originalCity: origCity,
+    originalAdmin1: origAdmin1,
+    originalCountry: origCountry,
+    originalCountryCode: origCC,
+    originalSource: origSource,
+    originalLabel: origLabel,
+    label: [curCity, curAdmin1, curCountry].filter(Boolean).join(', ')
+  };
+}
+
+async function mergeCities(sourceCities, targetCity, { admin1 = '', country = '', countryCode = '', saveRule = true } = {}) {
+  const targetClean = (targetCity || '').trim();
+  if (!targetClean) return;
+  const targetLower = targetClean.toLowerCase();
+  const srcList = Array.from(new Set(sourceCities.map(s => (s || '').trim()).filter(Boolean)));
+  const srcLowerSet = new Set(srcList.map(s => s.toLowerCase()));
+  if (!srcList.length) return;
+
+  const prevAliases = JSON.parse(JSON.stringify(state.cityAliases || {}));
+  const prevPlaces = [];
+  const updatedFiles = [];
+
+  for (const rec of state.filesById.values()) {
+    if (!rec.place || !rec.place.city) continue;
+    const cLow = rec.place.city.trim().toLowerCase();
+    const oLow = (rec.place.originalCity || '').trim().toLowerCase();
+    if (!srcLowerSet.has(cLow) && !(oLow && srcLowerSet.has(oLow) && targetLower !== cLow)) continue;
+    if (!srcLowerSet.has(cLow)) continue;
+
+    // Avoid no-op if already exact target with same admin1/country
+    const nextAdmin1 = admin1 || rec.place.admin1 || '';
+    const nextCountry = country || rec.place.country || '';
+    const nextCC = countryCode || rec.place.countryCode || '';
+    if (rec.place.city === targetClean && (rec.place.admin1 || '') === nextAdmin1 && (rec.place.country || '') === nextCountry) continue;
+
+    prevPlaces.push({ id: rec.id, place: { ...rec.place } });
+    const origCity = rec.place.originalCity || rec.place.city;
+    const origAdmin1 = rec.place.originalAdmin1 !== undefined ? rec.place.originalAdmin1 : (rec.place.admin1 || '');
+    const origCountry = rec.place.originalCountry !== undefined ? rec.place.originalCountry : (rec.place.country || '');
+    const origCC = rec.place.originalCountryCode !== undefined ? rec.place.originalCountryCode : (rec.place.countryCode || '');
+    const origSource = rec.place.originalSource || rec.place.source || 'geonames';
+    const origLabel = rec.place.originalLabel || rec.place.label || '';
+
+    rec.place = {
+      ...rec.place,
+      city: targetClean,
+      admin1: nextAdmin1,
+      country: nextCountry,
+      countryCode: nextCC,
+      source: rec.place.source === 'pin' ? 'pin' : (origSource === 'xmp' ? 'xmp-merged' : 'merged'),
+      originalCity: origCity,
+      originalAdmin1: origAdmin1,
+      originalCountry: origCountry,
+      originalCountryCode: origCC,
+      originalSource: origSource,
+      originalLabel: origLabel,
+      label: [targetClean, nextAdmin1, nextCountry].filter(Boolean).join(', ')
+    };
+    updatedFiles.push(rec);
+  }
+
+  if (saveRule) {
+    // Flatten existing chains pointing into any merged source city
+    for (const [k, rule] of Object.entries(state.cityAliases)) {
+      if (srcLowerSet.has((rule.targetCity || '').trim().toLowerCase()) && k !== targetLower) {
+        rule.targetCity = targetClean;
+        if (admin1) rule.admin1 = admin1;
+        if (country) rule.country = country;
+        if (countryCode) rule.countryCode = countryCode;
+      }
+    }
+    for (const fromCity of srcList) {
+      const fLow = fromCity.toLowerCase();
+      if (fLow === targetLower) continue;
+      state.cityAliases[fLow] = { fromCity, targetCity: targetClean, admin1: admin1 || '', country: country || '', countryCode: countryCode || '' };
+    }
+    // Remove self-alias if target was previously redirected
+    if (state.cityAliases[targetLower]) delete state.cityAliases[targetLower];
+    await DB.put('settings', { key: 'cityAliases', value: state.cityAliases });
+  }
+
+  if (updatedFiles.length) await DB.putMany('files', updatedFiles);
+
+  state.lastCityMergeUndo = { prevAliases, prevPlaces, targetCity: targetClean };
+  state.selectedCityKeys.clear();
+  state.placeMergeMode = false;
+  updatePlaceFilterOptions();
+  updateNavCounts();
+
+  toastWithAction(
+    `Merged ${updatedFiles.length} photo(s) into "${targetClean}"${saveRule ? ' (rule saved)' : ''}.`,
+    'Undo',
+    undoLastCityMerge,
+    10000
+  );
+}
+
+async function undoLastCityMerge() {
+  const snap = state.lastCityMergeUndo;
+  if (!snap) return;
+  state.lastCityMergeUndo = null;
+  state.cityAliases = snap.prevAliases || {};
+  await DB.put('settings', { key: 'cityAliases', value: state.cityAliases });
+  const restored = [];
+  for (const pp of snap.prevPlaces) {
+    const rec = state.filesById.get(pp.id);
+    if (rec) { rec.place = pp.place; restored.push(rec); }
+  }
+  if (restored.length) await DB.putMany('files', restored);
+  updatePlaceFilterOptions();
+  refreshAllUI(false);
+  toast('Undid last city merge.');
+}
+
+async function removeCityAliasRule(fromCityLower) {
+  const rule = state.cityAliases[fromCityLower];
+  if (!rule) return;
+  delete state.cityAliases[fromCityLower];
+  await DB.put('settings', { key: 'cityAliases', value: state.cityAliases });
+
+  // Restore affected photos whose originalCity matches this rule
+  const affected = [];
+  for (const r of state.filesById.values()) {
+    if (r.place && r.place.originalCity && r.place.originalCity.trim().toLowerCase() === fromCityLower) {
+      affected.push(r);
+    }
+  }
+  if (affected.length) {
+    const restore = await confirmModal(
+      'Restore Original City Name?',
+      `Rule "${rule.fromCity} → ${rule.targetCity}" removed. Restore ${affected.length} photo(s) back to "${rule.fromCity}"?`,
+      'Restore Photos'
+    );
+    if (restore) {
+      for (const r of affected) {
+        const p = r.place;
+        const origCity = p.originalCity;
+        const origA1 = p.originalAdmin1 || '';
+        const origC = p.originalCountry || '';
+        const origCC = p.originalCountryCode || '';
+        const origSrc = p.originalSource || 'geonames';
+        r.place = {
+          city: origCity,
+          admin1: origA1,
+          country: origC,
+          countryCode: origCC,
+          distKm: p.distKm || 0,
+          source: origSrc,
+          label: p.originalLabel || [origCity, origA1, origC].filter(Boolean).join(', ')
+        };
+      }
+      await DB.putMany('files', affected);
+      updatePlaceFilterOptions();
+      toast(`Restored ${affected.length} photo(s) to "${rule.fromCity}".`);
+    }
+  } else {
+    toast(`Removed city merge rule "${rule.fromCity} → ${rule.targetCity}".`);
+  }
+  refreshAllUI(false);
+}
+
+function getCityGroupEntries() {
+  const map = new Map();
+  for (const r of getActiveFiles()) {
+    if (!r.place || !r.place.city) continue;
+    const key = r.place.city;
+    let g = map.get(key);
+    if (!g) { g = { key, photos: [], admin1: r.place.admin1 || '', country: r.place.country || '', countryCode: r.place.countryCode || '', originals: new Set() }; map.set(key, g); }
+    g.photos.push(r);
+    if (!g.admin1 && r.place.admin1) g.admin1 = r.place.admin1;
+    if (!g.country && r.place.country) g.country = r.place.country;
+    if (!g.countryCode && r.place.countryCode) g.countryCode = r.place.countryCode;
+    if (r.place.originalCity && r.place.originalCity !== key) g.originals.add(r.place.originalCity);
+  }
+  return Array.from(map.values()).sort((a, b) => b.photos.length - a.photos.length || a.key.localeCompare(b.key));
+}
+
+function openMergeCitiesModal(preselectedCities = [], { singleRename = false } = {}) {
+  const allCities = getCityGroupEntries();
+  if (!allCities.length) return toast('No resolved cities yet.');
+
+  const selSet = new Set(preselectedCities.filter(c => allCities.some(g => g.key === c)));
+  let chosenTarget = preselectedCities[0] || (allCities[0]?.key || '');
+  let query = '';
+  if (!singleRename && selSet.size === 1) {
+    // Allow picking another target city right away
+    chosenTarget = Array.from(selSet)[0];
+  }
+  const initialObj = allCities.find(c => c.key === chosenTarget) || allCities[0];
+
+  openModal(
+    singleRename ? `Rename / Fix City "${chosenTarget}"` : (selSet.size >= 2 ? `Merge ${selSet.size} Cities` : 'Merge Incorrect Cities'),
+    `
+      <div style="font-size:12.5px;color:var(--text-muted);line-height:1.45;">
+        ${singleRename
+          ? 'Fix a misspelled or wrong suburb/city name from EXIF/GeoNames. All photos in this city update together.'
+          : 'Check all wrong/duplicate city names to merge, then pick or type the single corrected city name to keep (e.g. <em>Electronic City Phase I → Bengaluru</em>).'}
+      </div>
+      ${!singleRename ? `<input id="cmSearch" class="text-input" placeholder="Filter cities…" autocomplete="off" />` : ''}
+      ${!singleRename ? `<div class="picker-list" id="cmCityList" style="max-height:220px;"></div>` : ''}
+      <div style="display:flex;flex-direction:column;gap:6px;padding-top:4px;border-top:1px solid var(--border);">
+        <label style="font-size:12px;color:var(--text-muted);">Target city name to keep</label>
+        <input id="cmTargetName" class="text-input" value="${escHtml(chosenTarget)}" placeholder="e.g. Bengaluru, Palakkad" />
+        <div class="row-flex">
+          <input id="cmAdmin1" class="text-input" style="flex:1;" value="${escHtml(initialObj?.admin1 || '')}" placeholder="State / Region (optional)" />
+          <input id="cmCountry" class="text-input" style="flex:1;" value="${escHtml(initialObj?.country || '')}" placeholder="Country (optional)" />
+        </div>
+        <label class="row-flex" style="font-size:12.5px;cursor:pointer;margin-top:2px;">
+          <input type="checkbox" id="cmSaveRule" checked style="accent-color:var(--primary)" />
+          <span>Remember merge rule for future scans &amp; re-resolves</span>
+        </label>
+      </div>
+    `,
+    [
+      { label: 'Cancel', cls: 'btn-outline', onClick: closeModal },
+      { label: singleRename ? 'Save City Name' : 'Merge Selected Cities', cls: 'btn-primary', onClick: async () => {
+        const tgt = $('cmTargetName').value.trim();
+        if (!tgt) return toast('Enter a target city name.');
+        const sources = singleRename ? [preselectedCities[0]] : Array.from(selSet);
+        if (!sources.length) return toast('Select at least one city to merge.');
+        if (!singleRename && sources.length === 1 && sources[0].toLowerCase() === tgt.toLowerCase()) {
+          return toast('Select another city or type a different target city name.');
+        }
+        const a1 = $('cmAdmin1').value.trim();
+        const co = $('cmCountry').value.trim();
+        const tgtEntry = allCities.find(c => c.key.toLowerCase() === tgt.toLowerCase());
+        const saveRule = $('cmSaveRule').checked;
+        closeModal();
+        await mergeCities(sources, tgt, {
+          admin1: a1,
+          country: co,
+          countryCode: tgtEntry?.countryCode || initialObj?.countryCode || '',
+          saveRule
+        });
+        if (state.view === 'placeDetail' && state.placeGroupBy === 'city' && sources.includes(state.activePlaceKey)) {
+          state.activePlaceKey = tgt;
+        }
+        refreshAllUI(false);
+      }}
+    ],
+    { wide: true }
+  );
+
+  if (!singleRename && $('cmCityList')) {
+    const draw = () => {
+      const q = query.trim().toLowerCase();
+      const vis = allCities.filter(g => !q || g.key.toLowerCase().includes(q) || g.admin1.toLowerCase().includes(q) || g.country.toLowerCase().includes(q));
+      const listEl = $('cmCityList');
+      listEl.innerHTML = vis.map(g => {
+        const isChk = selSet.has(g.key);
+        const isTgt = g.key === chosenTarget;
+        return `<div class="picker-row ${isChk ? 'selected' : ''}" data-city="${escHtml(g.key)}">
+          <input type="checkbox" ${isChk ? 'checked' : ''} />
+          <div class="pr-info">
+            <div class="pr-name">${escHtml(g.key)}${isTgt ? ' <span class="pill-badge ok">Keep</span>' : ''}</div>
+            <div class="pr-sub">${g.photos.length} photo(s)${[g.admin1, g.country].filter(Boolean).length ? ` · ${escHtml([g.admin1, g.country].filter(Boolean).join(', '))}` : ''}</div>
+          </div>
+          <button type="button" class="btn btn-sm btn-outline" style="height:24px;font-size:11px;" data-use-tgt>Keep this</button>
+        </div>`;
+      }).join('');
+
+      listEl.querySelectorAll('.picker-row[data-city]').forEach(row => {
+        const ck = row.dataset.city;
+        const cb = row.querySelector('input[type="checkbox"]');
+        cb.onclick = e => {
+          e.stopPropagation();
+          if (cb.checked) selSet.add(ck); else selSet.delete(ck);
+          draw();
+        };
+        row.onclick = () => {
+          if (selSet.has(ck)) selSet.delete(ck); else selSet.add(ck);
+          draw();
+        };
+        row.querySelector('[data-use-tgt]').onclick = e => {
+          e.stopPropagation();
+          chosenTarget = ck;
+          selSet.add(ck);
+          const obj = allCities.find(c => c.key === ck);
+          $('cmTargetName').value = ck;
+          if (obj) { $('cmAdmin1').value = obj.admin1 || ''; $('cmCountry').value = obj.country || ''; }
+          draw();
+        };
+      });
+    };
+    $('cmSearch').oninput = e => { query = e.target.value; draw(); };
+    draw();
+  }
+}
+
 function resolvePlaceOffline(lat, lon) {
   const pinMatch = resolveSavedPin(lat, lon);
   if (pinMatch) return pinMatch;
@@ -1405,7 +2050,7 @@ function resolvePlaceOffline(lat, lon) {
   if (!best || bestDist > 120) return null;
   const admin1Name = state.geoIndex.admin1.get(best.a1) || '';
   const cName = countryName(best.cc);
-  return {
+  return applyCityAlias({
     city: best.n,
     admin1: admin1Name,
     country: cName,
@@ -1413,7 +2058,7 @@ function resolvePlaceOffline(lat, lon) {
     distKm: Math.round(bestDist * 10) / 10,
     source: 'geonames',
     label: [best.n, admin1Name, cName].filter(Boolean).join(', ')
-  };
+  });
 }
 
 async function loadCachedGeoNames() {
@@ -1500,7 +2145,13 @@ async function resolveAllPlaces(overwriteNonPin = true) {
   const updated = [];
   for (const rec of state.filesById.values()) {
     if (rec.trashed) continue;
-    if (rec.lat === null || rec.lon === null || rec.lat === undefined || rec.lon === undefined) continue;
+    if (rec.lat === null || rec.lon === null || rec.lat === undefined || rec.lon === undefined) {
+      if (rec.place && rec.place.source !== 'pin') {
+        const aliased = applyCityAlias(rec.place);
+        if (aliased.label !== rec.place.label) { rec.place = aliased; updated.push(rec); }
+      }
+      continue;
+    }
     if (!overwriteNonPin && rec.place) continue;
     const pin = resolveSavedPin(rec.lat, rec.lon);
     if (pin) {
@@ -1510,9 +2161,13 @@ async function resolveAllPlaces(overwriteNonPin = true) {
       }
       continue;
     }
-    if (rec.place && rec.place.source === 'xmp') continue;
+    if (rec.place && (rec.place.source === 'xmp' || rec.place.source === 'xmp-merged')) {
+      const aliased = applyCityAlias(rec.place);
+      if (aliased.label !== rec.place.label) { rec.place = aliased; updated.push(rec); }
+      continue;
+    }
     const found = resolvePlaceOffline(rec.lat, rec.lon);
-    if (found && (!rec.place || rec.place.label !== found.label)) {
+    if (found && (!rec.place || rec.place.label !== found.label || rec.place.city !== found.city)) {
       rec.place = found;
       updated.push(rec);
     }
@@ -2048,6 +2703,13 @@ async function scanRoot(rootId, silentAutoCheck = false) {
   state.scanActive = true;
   state.scanAbort = false;
   state.dupGroups = null;
+  state.scanFeed = [];
+  state.scanFeedFilter = 'all';
+  state.scanNewSinceGridRender = 0;
+  state.scanLiveStats = { rootName: root.name, processed: 0, total: 0, added: 0, updated: 0, skipped: 0, active: true, phase: 'Listing files…' };
+  const initialActiveCount = getActiveFiles().length;
+  let autoPopulatedFirstBatch = false;
+  let lastLiveUiTs = 0;
   clearBgFaceTimers();
   updateBgFaceDock();
   let added = 0, updated = 0, skipped = 0, moved = 0, removed = 0;
@@ -2078,14 +2740,32 @@ async function scanRoot(rootId, silentAutoCheck = false) {
     const batchFiles = [];
     const batchThumbs = [];
 
+    state.scanLiveStats.total = found.length;
+    state.scanLiveStats.phase = 'Indexing photos & generating thumbnails…';
+    scheduleScanFeedRefresh();
+
     for (let i = 0; i < found.length; i++) {
       if (state.scanAbort) break;
       const item = found[i];
       const id = makeFileId(rootId, item.relPath);
       seenIds.add(id);
+      state.scanLiveStats.processed = i + 1;
 
-      if (i % 15 === 0 || i === found.length - 1) {
-        setTaskDock(true, `Scanning ${root.name}`, `${i + 1} / ${found.length} · ${item.name}`, 5 + (i / Math.max(1, found.length)) * 85, () => { state.scanAbort = true; });
+      const nowTs = Date.now();
+      if (i % 10 === 0 || i === found.length - 1 || nowTs - lastLiveUiTs >= 250) {
+        lastLiveUiTs = nowTs;
+        setTaskDock(
+          true,
+          `Scanning ${root.name}`,
+          `${i + 1} / ${found.length} · +${added} new · ${item.name}`,
+          5 + (i / Math.max(1, found.length)) * 85,
+          () => { state.scanAbort = true; },
+          state.scanFeed[0]?.id || null
+        );
+        updateNavCounts();
+        renderSidebarSources();
+        updateLiveScanHeaderCount();
+        scheduleScanFeedRefresh();
         await new Promise(r => setTimeout(r, 0));
       }
 
@@ -2112,6 +2792,8 @@ async function scanRoot(rootId, silentAutoCheck = false) {
           if (pl) { existing.place = pl; batchFiles.push(existing); }
         }
         skipped++;
+        state.scanLiveStats.skipped = skipped;
+        if (state.scanFeed.length < 24 || i % 25 === 0) pushScanFeed(existing, 'unchanged');
         continue;
       }
 
@@ -2157,11 +2839,30 @@ async function scanRoot(rootId, silentAutoCheck = false) {
       };
       state.filesById.set(id, rec);
       batchFiles.push(rec);
-      if (existing) updated++; else { added++; addedIds.add(id); }
+      if (existing) { updated++; state.scanLiveStats.updated = updated; pushScanFeed(rec, 'updated'); }
+      else { added++; state.scanLiveStats.added = added; state.scanNewSinceGridRender++; addedIds.add(id); pushScanFeed(rec, 'new'); }
+
+      setTaskDock(
+        true,
+        `Scanning ${root.name}`,
+        `${i + 1} / ${found.length} · +${added} new · ${item.name}`,
+        5 + ((i + 1) / Math.max(1, found.length)) * 85,
+        () => { state.scanAbort = true; },
+        rec.id
+      );
 
       if (batchFiles.length >= 60) {
         await DB.putMany('files', batchFiles.splice(0));
         await DB.putMany('thumbs', batchThumbs.splice(0));
+        updateNavCounts();
+        renderSidebarSources();
+        updateLiveScanHeaderCount();
+        // If Timeline started completely empty, populate once so user sees photos right away
+        if (initialActiveCount === 0 && !autoPopulatedFirstBatch && state.view === 'timeline') {
+          autoPopulatedFirstBatch = true;
+          state.scanNewSinceGridRender = 0;
+          refreshAllUI(false);
+        }
       }
     }
 
@@ -2267,7 +2968,14 @@ async function scanRoot(rootId, silentAutoCheck = false) {
     }
   } finally {
     state.scanActive = false;
+    state.scanLiveStats.active = false;
+    state.scanLiveStats.added = added;
+    state.scanLiveStats.updated = updated;
+    state.scanLiveStats.skipped = skipped;
+    state.scanNewSinceGridRender = 0;
+    if ($('tlLiveRefreshBtn')) $('tlLiveRefreshBtn').remove();
     setTaskDock(false);
+    scheduleScanFeedRefresh();
     updateSourceFilterOptions();
     updatePlaceFilterOptions();
     renderSidebarSources();
@@ -2975,6 +3683,7 @@ async function pumpFaceQueue() {
         flushImmediately: true
       });
       state.faceStatusMap.set(rec.id, res.error ? 'error' : 'done');
+      pushBgFaceFeed(rec, res.added || 0);
       if (res.added > 0) {
         state.bgSessionNewFaces += res.added;
         state.bgNewFacesSincePeopleRender += res.added;
@@ -3023,6 +3732,7 @@ async function pumpFaceQueue() {
     const res = await processSingleFaceFile(nextRec, { flushImmediately: false });
     state.faceStatusMap.set(nextRec.id, res.error ? 'error' : 'done');
     state.bgSessionProcessed++;
+    pushBgFaceFeed(nextRec, res.added || 0);
     if (res.added > 0) {
       state.bgSessionNewFaces += res.added;
       state.bgNewFacesSincePeopleRender += res.added;
@@ -4306,6 +5016,10 @@ function toggleTileSelect(id, idx, shiftKey, list) {
 function renderGroupedTimeline(items, container) {
   const rail = $('yearRail');
   rail.innerHTML = '';
+  const mode = state.timelineGroupBy || 'month';
+  state._activeTimelineItems = items;
+  state._activeTimelineContainer = container;
+
   if (!items.length) {
     container.innerHTML = state.rootsById.size === 0
       ? `<div class="empty-state">
@@ -4321,27 +5035,69 @@ function renderGroupedTimeline(items, container) {
     return;
   }
 
+  // Exact total counts per group across ALL items (not just the rendered slice!)
+  const totalByGroup = new Map();
+  for (const r of items) {
+    const gk = tlGroupKey(r.dateTaken, mode);
+    totalByGroup.set(gk, (totalByGroup.get(gk) || 0) + 1);
+  }
+
   const slice = items.slice(0, state.renderLimit);
   const groups = new Map();
-  const years = new Set();
   for (let i = 0; i < slice.length; i++) {
     const r = slice[i];
-    const mk = monthKey(r.dateTaken);
-    if (mk !== '0000-00') years.add(mk.slice(0, 4));
-    let g = groups.get(mk);
-    if (!g) { g = []; groups.set(mk, g); }
+    const gk = tlGroupKey(r.dateTaken, mode);
+    let g = groups.get(gk);
+    if (!g) { g = []; groups.set(gk, g); }
     g.push({ rec: r, idx: i });
   }
 
   container.style.setProperty('--tile-size', `${state.tileSize}px`);
   container.innerHTML = '';
-  for (const [mk, entries] of groups.entries()) {
+
+  for (const [gk, entries] of groups.entries()) {
+    const totalInGrp = totalByGroup.get(gk) || entries.length;
     const sec = document.createElement('section');
     sec.className = 'timeline-group';
-    sec.dataset.year = mk.slice(0, 4);
+    sec.dataset.group = gk;
+    sec.dataset.year = gk.slice(0, 4);
+    sec.dataset.month = gk.length >= 7 ? gk.slice(0, 7) : '';
+
     const hd = document.createElement('div');
     hd.className = 'timeline-head';
-    hd.innerHTML = `${escHtml(monthLabel(mk))}<span>${entries.length} ${entries.length === 1 ? 'item' : 'items'}</span>`;
+    const labelTxt = tlGroupLabel(gk, mode);
+    const countTxt = entries.length < totalInGrp ? `${entries.length} of ${totalInGrp.toLocaleString()} shown` : `${totalInGrp.toLocaleString()} ${totalInGrp === 1 ? 'item' : 'items'}`;
+
+    const canDrill = (mode === 'year' || mode === 'month') && !gk.startsWith('0000');
+    const drillTitle = mode === 'year' ? 'Click to zoom into months in this year' : (mode === 'month' ? 'Click to zoom into days in this month' : '');
+    const mainHtml = canDrill
+      ? `<button type="button" class="timeline-head-btn" data-drill="${escHtml(gk)}" title="${drillTitle}">${escHtml(labelTxt)} <span style="font-size:11px;color:var(--primary);font-weight:600;">${mode === 'year' ? '↓ Months' : '↓ Days'}</span></button>`
+      : `<strong style="font-size:14.5px;">${escHtml(labelTxt)}</strong>`;
+
+    let rightBtns = '';
+    if (mode === 'day' && !gk.startsWith('0000')) {
+      rightBtns += `<button type="button" class="tl-level-chip" data-up="month" data-target="${escHtml(gk.slice(0,7))}" title="Zoom out to Month view">↑ Month</button>`;
+      rightBtns += `<button type="button" class="tl-level-chip" data-up="year" data-target="${escHtml(gk.slice(0,4))}" title="Zoom out to Year view">↑ Year</button>`;
+    } else if (mode === 'month' && !gk.startsWith('0000')) {
+      rightBtns += `<button type="button" class="tl-level-chip" data-up="year" data-target="${escHtml(gk.slice(0,4))}" title="Zoom out to Year view">↑ Year</button>`;
+    }
+
+    hd.innerHTML = `<div class="timeline-head-main">${mainHtml}</div>
+      <div class="timeline-head-right">
+        ${rightBtns}
+        <span style="font-size:12px;font-weight:500;color:var(--text-muted);">${countTxt}</span>
+      </div>`;
+
+    if (hd.querySelector('[data-drill]')) {
+      hd.querySelector('[data-drill]').onclick = () => {
+        const nextMode = mode === 'year' ? 'month' : 'day';
+        setTimelineGroupBy(nextMode, { jumpTo: gk });
+      };
+    }
+    hd.querySelectorAll('[data-up]').forEach(btn => btn.onclick = () => {
+      setTimelineGroupBy(btn.dataset.up, { jumpTo: btn.dataset.target });
+    });
+
     const grid = document.createElement('div');
     grid.className = 'photo-grid';
     for (const { rec, idx } of entries) grid.appendChild(buildPhotoTile(rec, idx, items));
@@ -4360,28 +5116,207 @@ function renderGroupedTimeline(items, container) {
     container.appendChild(more);
   }
 
-  // Year scrubber rail
-  const allYears = Array.from(new Set(items.map(r => monthKey(r.dateTaken).slice(0, 4)).filter(y => y !== '0000'))).sort((a, b) => b.localeCompare(a));
-  if (allYears.length >= 2) {
+  // Enhanced right-side scrubber rail: Years (+ months for Day mode!)
+  const yearCounts = new Map();
+  const monthsByYear = new Map();
+  for (const r of items) {
+    const mk = monthKey(r.dateTaken);
+    if (mk === '0000-00') continue;
+    const y = mk.slice(0, 4);
+    yearCounts.set(y, (yearCounts.get(y) || 0) + 1);
+    let ms = monthsByYear.get(y);
+    if (!ms) { ms = new Set(); monthsByYear.set(y, ms); }
+    ms.add(mk);
+  }
+  const allYears = Array.from(yearCounts.keys()).sort((a, b) => b.localeCompare(a));
+  if (allYears.length >= 1 && (allYears.length >= 2 || mode === 'day')) {
     for (const y of allYears) {
       const b = document.createElement('button');
       b.className = 'year-btn';
+      b.dataset.yr = y;
       b.textContent = y;
-      b.onclick = () => {
-        let el = container.querySelector(`section[data-year="${y}"]`);
-        if (!el) {
-          const targetIdx = items.findIndex(r => monthKey(r.dateTaken).startsWith(y));
-          if (targetIdx >= 0) {
-            state.renderLimit = Math.max(state.renderLimit, targetIdx + 120);
-            renderGroupedTimeline(items, container);
-            el = container.querySelector(`section[data-year="${y}"]`);
-          }
-        }
-        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      };
+      b.title = `${y} (${yearCounts.get(y)} items)`;
+      b.onclick = () => jumpTimelineToPrefix(y, items, container);
       rail.appendChild(b);
+
+      if (mode === 'day' && allYears.length <= 8) {
+        const ms = Array.from(monthsByYear.get(y) || []).sort((a, b) => b.localeCompare(a));
+        for (const mk of ms.slice(0, 12)) {
+          const [yy, mm] = mk.split('-').map(Number);
+          const mb = document.createElement('button');
+          mb.className = 'year-btn sub';
+          mb.textContent = new Date(yy, mm - 1, 1).toLocaleDateString(undefined, { month: 'short' });
+          mb.title = monthLabel(mk);
+          mb.onclick = () => jumpTimelineToPrefix(mk, items, container);
+          rail.appendChild(mb);
+        }
+      }
     }
   }
+
+  // Honor queued zoom/jump target after switching granularity
+  if (state.pendingJumpGroup) {
+    const tgt = state.pendingJumpGroup;
+    state.pendingJumpGroup = null;
+    setTimeout(() => jumpTimelineToPrefix(tgt, items, container), 20);
+  }
+}
+
+function jumpTimelineToPrefix(prefix, items = state._activeTimelineItems, container = state._activeTimelineContainer) {
+  if (!items || !items.length || !container) return false;
+  const mode = state.timelineGroupBy || 'month';
+  // Find exact match first, otherwise nearest item date!
+  let targetIdx = items.findIndex(r => dayKey(r.dateTaken).startsWith(prefix));
+  if (targetIdx < 0 && prefix.length === 10) {
+    // Nearest date fallback when user picks a date without photos
+    const wantTs = new Date(prefix + 'T12:00:00').getTime();
+    let bestDist = Infinity;
+    for (let i = 0; i < items.length; i++) {
+      const d = Math.abs((items[i].dateTaken || 0) - wantTs);
+      if (d < bestDist) { bestDist = d; targetIdx = i; }
+    }
+    if (targetIdx >= 0) {
+      toast(`No photos on ${dayLabel(prefix)} — jumped to nearest date (${dayLabel(dayKey(items[targetIdx].dateTaken))}).`, 4000);
+    }
+  }
+  if (targetIdx < 0) return false;
+
+  const targetGroupKey = tlGroupKey(items[targetIdx].dateTaken, mode);
+  if (targetIdx >= state.renderLimit - 20) {
+    state.renderLimit = Math.min(items.length, targetIdx + 160);
+    renderGroupedTimeline(items, container);
+  }
+  const el = container.querySelector(`section[data-group="${targetGroupKey}"]`)
+    || container.querySelector(`section[data-month="${prefix}"]`)
+    || container.querySelector(`section[data-year="${prefix.slice(0,4)}"]`);
+  if (el) {
+    el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    el.classList.remove('jump-flash');
+    void el.offsetWidth;
+    el.classList.add('jump-flash');
+    return true;
+  }
+  return false;
+}
+
+function showTimelineLevelToast(txt) {
+  let el = document.getElementById('tlLevelToast');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'tlLevelToast';
+    el.className = 'tl-level-toast';
+    document.body.appendChild(el);
+  }
+  el.textContent = txt;
+  el.style.opacity = '1';
+  clearTimeout(showTimelineLevelToast._t);
+  showTimelineLevelToast._t = setTimeout(() => { el.style.opacity = '0'; }, 1100);
+}
+
+function setTimelineGroupBy(nextMode, { jumpTo = null, tileSize = null, toastHint = false } = {}) {
+  if (!['year', 'month', 'day'].includes(nextMode)) return;
+  state.timelineGroupBy = nextMode;
+  try { localStorage.setItem('photoshelf-tl-group', nextMode); } catch (_) {}
+  if (tileSize !== null) {
+    state.tileSize = Math.max(64, Math.min(340, tileSize));
+    try { localStorage.setItem('photoshelf-tile-size', String(state.tileSize)); } catch (_) {}
+  }
+  if (jumpTo) state.pendingJumpGroup = jumpTo;
+  if (toastHint) showTimelineLevelToast(`Zoom level: ${nextMode[0].toUpperCase() + nextMode.slice(1)}`);
+  refreshAllUI(false);
+}
+
+function openJumpDateModal(items) {
+  if (!items || !items.length) return toast('No photos to jump to.');
+  const yearCounts = new Map();
+  const monthCounts = new Map();
+  let minDay = '9999-99-99', maxDay = '0000-00-00';
+  for (const r of items) {
+    const dk = dayKey(r.dateTaken);
+    if (dk.startsWith('0000')) continue;
+    if (dk < minDay) minDay = dk;
+    if (dk > maxDay) maxDay = dk;
+    const y = dk.slice(0, 4), mk = dk.slice(0, 7);
+    yearCounts.set(y, (yearCounts.get(y) || 0) + 1);
+    monthCounts.set(mk, (monthCounts.get(mk) || 0) + 1);
+  }
+  const years = Array.from(yearCounts.keys()).sort((a, b) => b.localeCompare(a));
+  if (!years.length) return toast('No dated photos found.');
+  let selYear = years[0];
+
+  openModal(
+    'Zoom / Jump to Date, Month, or Year',
+    `
+      <div style="display:flex;flex-direction:column;gap:8px;">
+        <strong style="font-size:12px;text-transform:uppercase;letter-spacing:0.04em;color:var(--text-muted);">Jump to Exact Date (opens Day view)</strong>
+        <div class="row-flex">
+          <input type="date" id="jpDateInp" class="text-input" style="flex:1;" value="${maxDay}" min="${minDay}" max="${maxDay}" />
+          <button type="button" class="btn btn-sm btn-primary" id="jpGoDate">Go to Date</button>
+          <button type="button" class="btn btn-sm btn-outline" id="jpLatest">Latest</button>
+          <button type="button" class="btn btn-sm btn-outline" id="jpOldest">Oldest</button>
+        </div>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:8px;padding-top:10px;border-top:1px solid var(--border);">
+        <strong style="font-size:12px;text-transform:uppercase;letter-spacing:0.04em;color:var(--text-muted);">Jump to Year</strong>
+        <div class="chip-row" id="jpYearRow" style="margin:0;"></div>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:8px;padding-top:10px;border-top:1px solid var(--border);">
+        <div class="row-flex" style="justify-content:space-between;">
+          <strong style="font-size:12px;text-transform:uppercase;letter-spacing:0.04em;color:var(--text-muted);">Jump to Month</strong>
+          <select id="jpMonthYear" class="select-pill">${years.map(y => `<option value="${y}">${y} (${yearCounts.get(y)})</option>`).join('')}</select>
+        </div>
+        <div class="jump-month-grid" id="jpMonthGrid"></div>
+      </div>
+    `,
+    [{ label: 'Close', cls: 'btn-outline', onClick: closeModal }],
+    { wide: true }
+  );
+
+  $('jpGoDate').onclick = () => {
+    const dk = $('jpDateInp').value;
+    if (!dk) return;
+    closeModal();
+    setTimelineGroupBy('day', { jumpTo: dk, toastHint: true });
+  };
+  $('jpLatest').onclick = () => { closeModal(); setTimelineGroupBy('day', { jumpTo: maxDay }); };
+  $('jpOldest').onclick = () => { closeModal(); setTimelineGroupBy('day', { jumpTo: minDay }); };
+
+  const yRow = $('jpYearRow');
+  for (const y of years) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'chip';
+    b.textContent = `${y} (${yearCounts.get(y)})`;
+    b.onclick = () => {
+      closeModal();
+      setTimelineGroupBy('year', { jumpTo: y, toastHint: true });
+    };
+    yRow.appendChild(b);
+  }
+
+  const drawMonths = () => {
+    const mg = $('jpMonthGrid');
+    mg.innerHTML = '';
+    for (let m = 1; m <= 12; m++) {
+      const mk = `${selYear}-${String(m).padStart(2, '0')}`;
+      const cnt = monthCounts.get(mk) || 0;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'jump-pill';
+      btn.disabled = cnt === 0;
+      const nm = new Date(+selYear, m - 1, 1).toLocaleDateString(undefined, { month: 'short' });
+      btn.innerHTML = `${nm}<span>${cnt ? `${cnt} pic${cnt===1?'':'s'}` : '–'}</span>`;
+      btn.onclick = () => {
+        closeModal();
+        setTimelineGroupBy('month', { jumpTo: mk, toastHint: true });
+      };
+      mg.appendChild(btn);
+    }
+  };
+  $('jpMonthYear').onchange = e => { selYear = e.target.value; drawMonths(); };
+  drawMonths();
 }
 
 /* ==================== MAIN VIEW DISPATCHER ==================== */
@@ -4392,24 +5327,61 @@ function refreshAllUI(resetScroll = false) {
   const prevScroll = cs.scrollTop;
   const tools = $('viewTools');
   tools.innerHTML = '';
+  if ($('tlLiveRefreshBtn')) $('tlLiveRefreshBtn').remove();
   $('yearRail').innerHTML = '';
 
   const addTileSlider = () => {
-    const lbl = document.createElement('label');
-    lbl.style.cssText = 'display:flex;align-items:center;gap:6px;font-size:12px;color:var(--text-muted);';
-    lbl.innerHTML = `Size <input type="range" min="110" max="260" step="10" value="${state.tileSize}" style="width:76px;accent-color:var(--primary)" />`;
-    lbl.querySelector('input').oninput = e => {
-      state.tileSize = +e.target.value;
+    const seg = document.createElement('div');
+    seg.className = 'seg-group';
+    seg.title = 'Timeline granularity (or hold Ctrl + scroll wheel over grid to zoom)';
+    seg.innerHTML = `
+      <button type="button" class="seg-btn ${state.timelineGroupBy==='year'?'active':''}" data-tlg="year">Year</button>
+      <button type="button" class="seg-btn ${state.timelineGroupBy==='month'?'active':''}" data-tlg="month">Month</button>
+      <button type="button" class="seg-btn ${state.timelineGroupBy==='day'?'active':''}" data-tlg="day">Day</button>
+    `;
+    seg.querySelectorAll('[data-tlg]').forEach(b => b.onclick = () => setTimelineGroupBy(b.dataset.tlg));
+    tools.appendChild(seg);
+
+    const jumpBtn = document.createElement('button');
+    jumpBtn.type = 'button';
+    jumpBtn.className = 'btn btn-sm btn-outline';
+    jumpBtn.textContent = 'Jump…';
+    jumpBtn.title = 'Jump / zoom directly to a date, month, or year';
+    jumpBtn.onclick = () => openJumpDateModal(state.filteredItems);
+    tools.appendChild(jumpBtn);
+
+    const wrap = document.createElement('div');
+    wrap.className = 'tl-zoom-wrap';
+    wrap.title = 'Timeline thumbnail zoom (Ctrl + Mouse Wheel)';
+    wrap.innerHTML = `
+      <button type="button" class="tl-zoom-btn" id="tlZoomOut" title="Zoom out (smaller tiles)">−</button>
+      <input type="range" id="tlZoomRange" min="64" max="340" step="8" value="${state.tileSize}" style="width:78px;accent-color:var(--primary)" />
+      <button type="button" class="tl-zoom-btn" id="tlZoomIn" title="Zoom in (larger tiles)">+</button>
+      <span class="tl-zoom-lbl" id="tlZoomLbl">${state.tileSize}px</span>
+    `;
+    const applyZoom = val => {
+      state.tileSize = Math.max(64, Math.min(340, val));
+      try { localStorage.setItem('photoshelf-tile-size', String(state.tileSize)); } catch (_) {}
       cs.style.setProperty('--tile-size', `${state.tileSize}px`);
+      const bodyMount = $('pdBodyMount');
+      if (bodyMount) bodyMount.style.setProperty('--tile-size', `${state.tileSize}px`);
+      const r = wrap.querySelector('#tlZoomRange');
+      const l = wrap.querySelector('#tlZoomLbl');
+      if (r) r.value = String(state.tileSize);
+      if (l) l.textContent = `${state.tileSize}px`;
     };
-    tools.appendChild(lbl);
+    wrap.querySelector('#tlZoomRange').oninput = e => applyZoom(+e.target.value);
+    wrap.querySelector('#tlZoomOut').onclick = () => applyZoom(state.tileSize - 24);
+    wrap.querySelector('#tlZoomIn').onclick = () => applyZoom(state.tileSize + 24);
+    tools.appendChild(wrap);
   };
 
   if (state.view === 'timeline') {
     const items = applySearchAndFilters(getActiveFiles()).sort((a, b) => (b.dateTaken || 0) - (a.dateTaken || 0));
     state.filteredItems = items;
     $('viewTitle').textContent = 'Timeline';
-    $('viewSub').textContent = `${items.length.toLocaleString()} items across ${state.rootsById.size} folder(s)`;
+    const scanSuffix = state.scanActive ? ` · scanning ${state.scanLiveStats.processed}/${state.scanLiveStats.total} (+${state.scanLiveStats.added} new)` : '';
+    $('viewSub').textContent = `${items.length.toLocaleString()} items across ${state.rootsById.size} folder(s)${scanSuffix}`;
     addTileSlider();
     renderGroupedTimeline(items, cs);
   } else if (state.view === 'favourites') {
@@ -4574,12 +5546,28 @@ function refreshAllUI(resetScroll = false) {
     $('viewSub').textContent = state.geoIndex
       ? `Offline GeoNames active (${state.geoIndex.cityCount.toLocaleString()} cities) + XMP + Saved Pins`
       : 'Embedded XMP & Saved Pins (download GeoNames for GPS lookup)';
-    tools.innerHTML = `<div class="seg-group">
-      <button class="seg-btn ${state.placeGroupBy==='city'?'active':''}" data-pg="city">Cities</button>
-      <button class="seg-btn ${state.placeGroupBy==='state'?'active':''}" data-pg="state">States</button>
-      <button class="seg-btn ${state.placeGroupBy==='country'?'active':''}" data-pg="country">Countries</button>
-    </div>`;
-    tools.querySelectorAll('[data-pg]').forEach(b => b.onclick = () => { state.placeGroupBy = b.dataset.pg; refreshAllUI(true); });
+    tools.innerHTML = `
+      ${state.lastCityMergeUndo ? `<button class="btn btn-sm btn-outline" id="plUndoMerge">Undo Merge</button>` : ''}
+      ${state.placeGroupBy==='city' ? `<button class="btn btn-sm ${state.placeMergeMode?'btn-primary':'btn-tonal'}" id="plMergeMode">${state.placeMergeMode ? 'Done' : 'Select / Merge'}</button>` : ''}
+      ${state.placeGroupBy==='city' ? `<button class="btn btn-sm btn-outline" id="plMergeModal">Merge Cities…</button>` : ''}
+      <div class="seg-group">
+        <button class="seg-btn ${state.placeGroupBy==='city'?'active':''}" data-pg="city">Cities</button>
+        <button class="seg-btn ${state.placeGroupBy==='state'?'active':''}" data-pg="state">States</button>
+        <button class="seg-btn ${state.placeGroupBy==='country'?'active':''}" data-pg="country">Countries</button>
+      </div>`;
+    tools.querySelectorAll('[data-pg]').forEach(b => b.onclick = () => {
+      state.placeGroupBy = b.dataset.pg;
+      state.selectedCityKeys.clear();
+      state.placeMergeMode = false;
+      refreshAllUI(true);
+    });
+    if ($('plUndoMerge')) $('plUndoMerge').onclick = undoLastCityMerge;
+    if ($('plMergeMode')) $('plMergeMode').onclick = () => {
+      state.placeMergeMode = !state.placeMergeMode;
+      if (!state.placeMergeMode) state.selectedCityKeys.clear();
+      refreshAllUI(false);
+    };
+    if ($('plMergeModal')) $('plMergeModal').onclick = () => openMergeCitiesModal(Array.from(state.selectedCityKeys));
     renderPlacesView(cs);
   } else if (state.view === 'placeDetail') {
     const k = state.activePlaceKey;
@@ -4593,9 +5581,15 @@ function refreshAllUI(resetScroll = false) {
     state.filteredItems = items;
     $('viewTitle').textContent = k;
     $('viewSub').textContent = `${items.length} items`;
-    tools.innerHTML = `<button class="btn btn-sm btn-outline" id="plBack">← Places</button>`;
+    tools.innerHTML = `<button class="btn btn-sm btn-outline" id="plBack">← Places</button>` +
+      (state.placeGroupBy === 'city'
+        ? `<button class="btn btn-sm btn-outline" id="plRenameCity">Rename</button>
+           <button class="btn btn-sm btn-tonal" id="plMergeCityInto">Merge Into…</button>`
+        : '');
     addTileSlider();
     $('plBack').onclick = () => setView('places');
+    if ($('plRenameCity')) $('plRenameCity').onclick = () => openMergeCitiesModal([k], { singleRename: true });
+    if ($('plMergeCityInto')) $('plMergeCityInto').onclick = () => openMergeCitiesModal([k], { singleRename: false });
     renderGroupedTimeline(items, cs);
   } else if (state.view === 'folders') {
     $('viewTitle').textContent = 'Folders & Sources';
@@ -5579,6 +6573,9 @@ async function renderPlacesView(cs) {
   const stats = await getOfflineModelCacheStats();
   const withGps = getActiveFiles().filter(r => r.lat !== null && r.lon !== null && r.lat !== undefined).length;
   const withPlace = getActiveFiles().filter(r => r.place && r.place.city).length;
+  const aliasRules = Object.entries(state.cityAliases || {}).sort((a, b) => a[1].fromCity.localeCompare(b[1].fromCity));
+  const selCities = Array.from(state.selectedCityKeys);
+  const mergeActive = state.placeGroupBy === 'city' && (state.placeMergeMode || selCities.length > 0);
 
   cs.innerHTML = `
     <div class="panel">
@@ -5587,6 +6584,7 @@ async function renderPlacesView(cs) {
         <span>
           ${withPlace.toLocaleString()} photos placed · ${withGps.toLocaleString()} with GPS coordinates ·
           DB: ${stats.geoCount ? `Cached offline (v${escHtml(stats.geoVersion || 'local')}, ${fmtBytes(stats.geoBytes)})` : 'Not downloaded yet'}
+          ${state.placeGroupBy === 'city' ? ' · Drag one city card onto another to merge wrong suburb/EXIF names.' : ''}
         </span>
       </div>
       <div class="row-flex">
@@ -5597,6 +6595,16 @@ async function renderPlacesView(cs) {
       </div>
     </div>
     ${state.savedPins.length ? `<div class="chip-row">${state.savedPins.map(pin => `<span class="chip active" title="${pin.lat.toFixed(4)}, ${pin.lon.toFixed(4)} (${pin.radiusKm} km)">📍 ${escHtml(pin.label)} · ${pin.radiusKm}km <button class="chip-x" data-delpin="${escHtml(pin.id)}">×</button></span>`).join('')}</div>` : ''}
+    ${aliasRules.length ? `<div class="chip-row" title="Saved city merge rules (click × to remove rule)"><span style="font-size:11.5px;color:var(--text-muted);font-weight:600;">Merge rules:</span>${aliasRules.map(([k, rule]) => `<span class="chip">${escHtml(rule.fromCity)} → <strong>${escHtml(rule.targetCity)}</strong> <button class="chip-x" data-delalias="${escHtml(k)}">×</button></span>`).join('')}</div>` : ''}
+    ${mergeActive ? `
+    <div class="merge-bar">
+      <span style="font-size:13px;"><strong>${selCities.length}</strong> city/cities selected ${selCities.length < 2 ? '— select 2+ cities or click Rename' : ''}</span>
+      <div class="row-flex">
+        <button class="btn btn-sm btn-primary" id="btnMergeSelCities" ${selCities.length >= 2 ? '' : 'disabled'}>Merge Selected (${selCities.length})</button>
+        <button class="btn btn-sm btn-outline" id="btnRenameOneCity" ${selCities.length === 1 ? '' : 'disabled'}>Rename</button>
+        <button class="btn btn-sm btn-outline" id="btnCancelCitySel">Cancel</button>
+      </div>
+    </div>` : ''}
     <div id="placesGridMount"></div>
   `;
 
@@ -5614,6 +6622,14 @@ async function renderPlacesView(cs) {
     await DB.put('settings', { key: 'savedPins', value: state.savedPins });
     renderPlacesView(cs);
   });
+  cs.querySelectorAll('[data-delalias]').forEach(b => b.onclick = () => removeCityAliasRule(b.dataset.delalias));
+  if ($('btnMergeSelCities')) $('btnMergeSelCities').onclick = () => openMergeCitiesModal(selCities);
+  if ($('btnRenameOneCity')) $('btnRenameOneCity').onclick = () => openMergeCitiesModal(selCities, { singleRename: true });
+  if ($('btnCancelCitySel')) $('btnCancelCitySel').onclick = () => {
+    state.selectedCityKeys.clear();
+    state.placeMergeMode = false;
+    refreshAllUI(false);
+  };
 
   const groups = new Map();
   for (const r of getActiveFiles()) {
@@ -5621,10 +6637,11 @@ async function renderPlacesView(cs) {
     const key = state.placeGroupBy === 'country' ? (r.place.country || 'Unknown')
       : (state.placeGroupBy === 'state' ? (r.place.admin1 || r.place.country || 'Unknown') : r.place.city);
     let g = groups.get(key);
-    if (!g) { g = { key, photos: [], sub: new Set(), avgDist: 0, distCnt: 0 }; groups.set(key, g); }
+    if (!g) { g = { key, photos: [], sub: new Set(), avgDist: 0, distCnt: 0, mergedFrom: new Set() }; groups.set(key, g); }
     g.photos.push(r);
     if (state.placeGroupBy === 'city' && r.place.admin1) g.sub.add(r.place.admin1);
     if (state.placeGroupBy === 'city' && r.place.country) g.sub.add(r.place.country);
+    if (state.placeGroupBy === 'city' && r.place.originalCity && r.place.originalCity !== key) g.mergedFrom.add(r.place.originalCity);
     if (r.place.distKm > 0) { g.avgDist += r.place.distKm; g.distCnt++; }
   }
   const mount = $('placesGridMount');
@@ -5634,14 +6651,58 @@ async function renderPlacesView(cs) {
   }
   const list = Array.from(groups.values()).sort((a, b) => b.photos.length - a.photos.length || a.key.localeCompare(b.key));
   const grid = document.createElement('div');
-  grid.className = 'card-grid';
+  grid.className = 'card-grid' + (mergeActive ? ' merge-mode' : '');
   for (const g of list) {
     const dist = g.distCnt ? ` · ~${(g.avgDist / g.distCnt).toFixed(0)} km` : '';
+    const isSel = state.selectedCityKeys.has(g.key);
+    const mergedHint = g.mergedFrom.size ? ` · merged ${g.mergedFrom.size}` : '';
     const card = document.createElement('div');
-    card.className = 'col-card';
-    card.innerHTML = `<div class="col-cover"></div><div class="col-meta"><div class="col-name">${escHtml(g.key)}</div><div class="col-sub">${g.photos.length} photos${g.sub.size ? ` · ${escHtml(Array.from(g.sub).slice(0,2).join(', '))}` : ''}${dist}</div></div>`;
+    card.className = 'col-card' + (state.placeGroupBy === 'city' ? ' place-card' : '') + (isSel ? ' selected' : '');
+    if (state.placeGroupBy === 'city') {
+      card.draggable = true;
+      card.title = 'Drag onto another city card to merge';
+    }
+    card.innerHTML = `
+      ${state.placeGroupBy === 'city' ? `<input type="checkbox" class="place-cb" ${isSel ? 'checked' : ''} title="Select city to merge" />` : ''}
+      <div class="col-cover"></div>
+      <div class="col-meta">
+        <div class="col-name">${escHtml(g.key)}</div>
+        <div class="col-sub">${g.photos.length} photos${g.sub.size ? ` · ${escHtml(Array.from(g.sub).slice(0,2).join(', '))}` : ''}${dist}${mergedHint}</div>
+      </div>`;
     fillCoverEl(card.querySelector('.col-cover'), g.photos);
-    card.onclick = () => setView('placeDetail', { activePlaceKey: g.key });
+
+    if (state.placeGroupBy === 'city') {
+      const cb = card.querySelector('.place-cb');
+      cb.onclick = ev => {
+        ev.stopPropagation();
+        if (cb.checked) state.selectedCityKeys.add(g.key); else state.selectedCityKeys.delete(g.key);
+        refreshAllUI(false);
+      };
+      card.onclick = ev => {
+        if (state.placeMergeMode || state.selectedCityKeys.size > 0 || ev.ctrlKey || ev.metaKey || ev.shiftKey) {
+          if (state.selectedCityKeys.has(g.key)) state.selectedCityKeys.delete(g.key);
+          else state.selectedCityKeys.add(g.key);
+          refreshAllUI(false);
+        } else {
+          setView('placeDetail', { activePlaceKey: g.key });
+        }
+      };
+      card.ondragstart = ev => { state.dragCityKey = g.key; card.classList.add('dragging'); ev.dataTransfer?.setData('text/plain', g.key); };
+      card.ondragend = () => { state.dragCityKey = null; card.classList.remove('dragging'); grid.querySelectorAll('.drop-target').forEach(el => el.classList.remove('drop-target')); };
+      card.ondragover = ev => { if (state.dragCityKey && state.dragCityKey !== g.key) { ev.preventDefault(); card.classList.add('drop-target'); } };
+      card.ondragleave = () => card.classList.remove('drop-target');
+      card.ondrop = ev => {
+        ev.preventDefault();
+        card.classList.remove('drop-target');
+        const srcCity = state.dragCityKey || ev.dataTransfer?.getData('text/plain');
+        state.dragCityKey = null;
+        if (srcCity && srcCity !== g.key) {
+          openMergeCitiesModal([g.key, srcCity]);
+        }
+      };
+    } else {
+      card.onclick = () => setView('placeDetail', { activePlaceKey: g.key });
+    }
     grid.appendChild(card);
   }
   mount.appendChild(grid);
@@ -6205,13 +7266,14 @@ function exportBackupJson() {
   }
   const payload = {
     app: 'PhotoShelf',
-    version: 4,
+    version: 5,
     exportedAt: new Date().toISOString(),
     roots: Array.from(state.rootsById.values()).map(r => ({ rootId: r.rootId, name: r.name })),
     albums: Array.from(state.albumsById.values()).map(normalizeAlbumObj).filter(Boolean),
     people: Array.from(state.peopleById.values()),
     customCategories: state.customCategories,
     savedPins: state.savedPins,
+    cityAliases: state.cityAliases,
     settings: {
       faceThreshold: state.faceThreshold,
       ignoreThreshold: state.ignoreThreshold,
@@ -6243,6 +7305,10 @@ async function importBackupJson(file) {
     if (Array.isArray(data.savedPins)) {
       state.savedPins = data.savedPins;
       await DB.put('settings', { key: 'savedPins', value: state.savedPins });
+    }
+    if (data.cityAliases && typeof data.cityAliases === 'object') {
+      state.cityAliases = { ...state.cityAliases, ...data.cityAliases };
+      await DB.put('settings', { key: 'cityAliases', value: state.cityAliases });
     }
     if (Array.isArray(data.albums)) {
       const normAlbs = data.albums.map(normalizeAlbumObj).filter(Boolean);
@@ -6399,6 +7465,9 @@ function openLightboxById(fileId) {
   if (idx < 0) return;
   state.lbIdx = idx;
   state.lbZoomed = false;
+  state.lbZoomScale = 1;
+  state.lbPanX = 0;
+  state.lbPanY = 0;
   $('lightbox').classList.add('open');
   $('lightbox').classList.toggle('show-info', state.lbShowInfo);
   renderLightbox();
@@ -6409,6 +7478,27 @@ function closeLightbox() {
   if (state.lbBlobUrl) { URL.revokeObjectURL(state.lbBlobUrl); state.lbBlobUrl = null; }
   $('lbMediaWrap').innerHTML = '';
   state.lbIdx = -1;
+}
+
+
+function applyLightboxTransform(img = $('lbMediaWrap')?.querySelector('img')) {
+  const pctEl = $('lbZoomPct');
+  if (pctEl) pctEl.textContent = `${Math.round((state.lbZoomScale || 1) * 100)}%`;
+  if (!img) return;
+  if (state.lbZoomScale <= 1.02) {
+    state.lbZoomScale = 1; state.lbPanX = 0; state.lbPanY = 0; state.lbZoomed = false;
+    img.classList.remove('zoomed');
+    img.style.transform = '';
+  } else {
+    state.lbZoomed = true;
+    img.classList.add('zoomed');
+    img.style.transform = `translate(${state.lbPanX}px, ${state.lbPanY}px) scale(${state.lbZoomScale.toFixed(2)})`;
+  }
+}
+function setLightboxZoom(nextScale) {
+  state.lbZoomScale = Math.max(1, Math.min(4, nextScale));
+  if (state.lbZoomScale <= 1.02) { state.lbPanX = 0; state.lbPanY = 0; }
+  applyLightboxTransform();
 }
 
 async function renderLightbox() {
@@ -6431,11 +7521,37 @@ async function renderLightbox() {
     const url = URL.createObjectURL(file);
     state.lbBlobUrl = url;
     if (rec.type === 'video') {
+      state.lbZoomScale = 1; state.lbPanX = 0; state.lbPanY = 0; state.lbZoomed = false;
+      applyLightboxTransform(null);
       wrap.innerHTML = `<video controls autoplay src="${url}"></video>`;
     } else {
       const img = document.createElement('img');
       img.src = url; img.alt = rec.name;
-      img.onclick = () => { state.lbZoomed = !state.lbZoomed; img.classList.toggle('zoomed', state.lbZoomed); };
+      img.draggable = false;
+      state.lbZoomScale = 1; state.lbPanX = 0; state.lbPanY = 0; state.lbZoomed = false;
+      applyLightboxTransform(img);
+      img.onclick = () => {
+        if (state.lbDragMoved) { state.lbDragMoved = false; return; }
+        setLightboxZoom(state.lbZoomScale > 1.05 ? 1 : 2.2);
+      };
+      let dragging = false, sx = 0, sy = 0, ox = 0, oy = 0;
+      img.onpointerdown = e => {
+        if (state.lbZoomScale <= 1.05) return;
+        dragging = true; state.lbDragMoved = false;
+        sx = e.clientX; sy = e.clientY; ox = state.lbPanX; oy = state.lbPanY;
+        img.classList.add('panning');
+        try { img.setPointerCapture(e.pointerId); } catch (_) {}
+      };
+      img.onpointermove = e => {
+        if (!dragging) return;
+        const dx = e.clientX - sx, dy = e.clientY - sy;
+        if (Math.abs(dx) > 4 || Math.abs(dy) > 4) state.lbDragMoved = true;
+        state.lbPanX = ox + dx; state.lbPanY = oy + dy;
+        applyLightboxTransform(img);
+      };
+      const endDrag = () => { dragging = false; img.classList.remove('panning'); };
+      img.onpointerup = endDrag;
+      img.onpointercancel = endDrag;
       wrap.innerHTML = ''; wrap.appendChild(img);
     }
   } else {
@@ -6493,7 +7609,7 @@ function renderLightboxInfo() {
 
     <div class="info-block">
       <div class="info-label"><span>Place</span>${rec.lat !== null && rec.lon !== null ? `<button class="btn-sm btn-outline" id="lbSetPin" style="height:22px;padding:0 7px;font-size:11px;">Set Pin</button>` : ''}</div>
-      ${rec.place ? `<button class="chip active" id="lbPlaceChip" style="width:fit-content;">📍 ${escHtml(rec.place.label)}${rec.place.distKm > 1 ? ` (~${rec.place.distKm} km)` : ''}</button>`
+      ${rec.place ? `<button class="chip active" id="lbPlaceChip" style="width:fit-content;">📍 ${escHtml(rec.place.label)}${rec.place.distKm > 1 ? ` (~${rec.place.distKm} km)` : ''}</button>${rec.place.originalCity && rec.place.originalCity !== rec.place.city ? `<span style="font-size:11px;color:var(--text-dim);">EXIF/GeoNames: ${escHtml(rec.place.originalCity)} (merged)</span>` : ''}`
         : `<span style="font-size:12px;color:var(--text-muted);">${rec.lat !== null && rec.lon !== null ? `${rec.lat.toFixed(4)}, ${rec.lon.toFixed(4)} (no city DB cached yet)` : 'No GPS / XMP location'}</span>`}
     </div>
 
@@ -6792,6 +7908,7 @@ async function loadStateFromDB() {
   if (typeof setMap.get('scanFaceOnOpen') === 'boolean') state.scanFaceOnOpen = setMap.get('scanFaceOnOpen');
   if (typeof setMap.get('bgScanPace') === 'string') state.bgScanPace = setMap.get('bgScanPace');
   if (Array.isArray(setMap.get('savedPins'))) state.savedPins = setMap.get('savedPins');
+  if (setMap.get('cityAliases') && typeof setMap.get('cityAliases') === 'object') state.cityAliases = setMap.get('cityAliases');
   if (Array.isArray(setMap.get('customCategories'))) state.customCategories = setMap.get('customCategories');
 
   // Migrate legacy single-folder rootHandle -> roots store automatically
@@ -6905,14 +8022,77 @@ function wireUI() {
   };
   $('selClear').onclick = () => { state.selectedIds.clear(); syncSelectionBar(); refreshAllUI(false); };
 
-  // Decoupled Background Face Dock controls
-  $('btnBgFaceToggle').onclick = () => {
+  // Clickable scanning docks -> live thumbnail feed modal
+  $('taskDock').onclick = () => openScanFeedModal('folder');
+  $('bgFaceDock').onclick = () => openScanFeedModal('face');
+
+  // Decoupled Background Face Dock controls (stopPropagation so dock modal doesn't open)
+  $('btnBgFaceToggle').onclick = e => {
+    e.stopPropagation();
     state.bgFacePaused = !state.bgFacePaused;
     if (!state.bgFacePaused) scheduleBgFaceTick(150);
     else { clearBgFaceTimers(); flushFaceSaveBuffer(); }
     updateBgFaceDock('');
   };
-  $('btnBgFaceStop').onclick = () => toggleBgFaceScan(false);
+  $('btnBgFaceStop').onclick = e => { e.stopPropagation(); toggleBgFaceScan(false); };
+
+  // Timeline Ctrl+Wheel / Trackpad pinch zoom (supports Year <-> Month <-> Day semantic zoom!)
+  const isTlView = () => ['timeline','favourites','albumDetail','catDetail','tagDetail','placeDetail'].includes(state.view) || (state.view === 'personDetail' && state.personDetailTab === 'photos');
+  $('contentScroll').addEventListener('wheel', e => {
+    if (!e.ctrlKey || !isTlView()) return;
+    e.preventDefault();
+    const cs = $('contentScroll');
+    const zoomIn = e.deltaY < 0;
+    const nextSize = state.tileSize + (zoomIn ? 18 : -18);
+    const now = Date.now();
+
+    if (now >= state.tlWheelLockUntil) {
+      if (!zoomIn && nextSize < 78 && state.timelineGroupBy === 'day') {
+        state.tlWheelLockUntil = now + 380;
+        return setTimelineGroupBy('month', { tileSize: 148, toastHint: true });
+      }
+      if (!zoomIn && nextSize < 78 && state.timelineGroupBy === 'month') {
+        state.tlWheelLockUntil = now + 380;
+        return setTimelineGroupBy('year', { tileSize: 112, toastHint: true });
+      }
+      if (zoomIn && nextSize > 292 && state.timelineGroupBy === 'year') {
+        state.tlWheelLockUntil = now + 380;
+        return setTimelineGroupBy('month', { tileSize: 156, toastHint: true });
+      }
+      if (zoomIn && nextSize > 292 && state.timelineGroupBy === 'month') {
+        state.tlWheelLockUntil = now + 380;
+        return setTimelineGroupBy('day', { tileSize: 204, toastHint: true });
+      }
+    }
+
+    state.tileSize = Math.max(64, Math.min(340, nextSize));
+    try { localStorage.setItem('photoshelf-tile-size', String(state.tileSize)); } catch (_) {}
+    cs.style.setProperty('--tile-size', `${state.tileSize}px`);
+    const bodyMount = $('pdBodyMount');
+    if (bodyMount) bodyMount.style.setProperty('--tile-size', `${state.tileSize}px`);
+    if ($('tlZoomRange')) $('tlZoomRange').value = String(state.tileSize);
+    if ($('tlZoomLbl')) $('tlZoomLbl').textContent = `${state.tileSize}px`;
+  }, { passive: false });
+
+  // Highlight active year on right-side scrubber rail while scrolling
+  let railTimer = null;
+  $('contentScroll').addEventListener('scroll', () => {
+    if (railTimer) return;
+    railTimer = setTimeout(() => {
+      railTimer = null;
+      const rail = $('yearRail');
+      if (!rail || !rail.children.length) return;
+      const secs = $('contentScroll').querySelectorAll('section.timeline-group');
+      const topLine = $('contentScroll').getBoundingClientRect().top + 90;
+      let curYr = '';
+      for (const s of secs) {
+        if (s.getBoundingClientRect().top <= topLine) curYr = s.dataset.year || '';
+        else break;
+      }
+      if (!curYr && secs.length) curYr = secs[0].dataset.year || '';
+      rail.querySelectorAll('.year-btn[data-yr]').forEach(b => b.classList.toggle('active', b.dataset.yr === curYr));
+    }, 90);
+  });
   $('lbFaceStatus').onclick = () => {
     if (!state.lbShowInfo) $('lbInfo').click();
     const rec = state.filteredItems[state.lbIdx];
@@ -6932,9 +8112,17 @@ function wireUI() {
 
   // Lightbox controls
   $('lbClose').onclick = closeLightbox;
-  $('lbPrev').onclick = () => { if (state.lbIdx > 0) { state.lbIdx--; state.lbZoomed = false; renderLightbox(); } };
-  $('lbNext').onclick = () => { if (state.lbIdx < state.filteredItems.length - 1) { state.lbIdx++; state.lbZoomed = false; renderLightbox(); } };
-  $('lbZoom').onclick = () => { const img = $('lbMediaWrap').querySelector('img'); if (img) { state.lbZoomed = !state.lbZoomed; img.classList.toggle('zoomed', state.lbZoomed); } };
+  $('lbPrev').onclick = () => { if (state.lbIdx > 0) { state.lbIdx--; setLightboxZoom(1); renderLightbox(); } };
+  $('lbNext').onclick = () => { if (state.lbIdx < state.filteredItems.length - 1) { state.lbIdx++; setLightboxZoom(1); renderLightbox(); } };
+  $('lbZoomIn').onclick = () => setLightboxZoom(state.lbZoomScale + 0.5);
+  $('lbZoomOut').onclick = () => setLightboxZoom(state.lbZoomScale - 0.5);
+  $('lbZoomPct').onclick = () => setLightboxZoom(1);
+  $('lbStage').addEventListener('wheel', e => {
+    const img = $('lbMediaWrap').querySelector('img');
+    if (!img) return;
+    e.preventDefault();
+    setLightboxZoom(state.lbZoomScale + (e.deltaY < 0 ? 0.35 : -0.35));
+  }, { passive: false });
   $('lbInfo').onclick = () => { state.lbShowInfo = !state.lbShowInfo; $('lightbox').classList.toggle('show-info', state.lbShowInfo); $('lbInfo').classList.toggle('active', state.lbShowInfo); if (state.lbShowInfo) renderLightboxInfo(); };
   $('lbFav').onclick = async () => {
     const rec = state.filteredItems[state.lbIdx];
@@ -6975,6 +8163,9 @@ function wireUI() {
       else if (e.key.toLowerCase() === 't') $('lbTags').click();
       else if (e.key.toLowerCase() === 'a') $('lbAlbums').click();
       else if (e.key === 'Delete') $('lbTrash').click();
+      else if (e.key === '+' || e.key === '=') $('lbZoomIn').click();
+      else if (e.key === '-' || e.key === '_') $('lbZoomOut').click();
+      else if (e.key === '0') $('lbZoomPct').click();
       return;
     }
     // Split-screen Matcher hotkeys (1-9)
