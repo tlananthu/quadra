@@ -5723,6 +5723,7 @@ function refreshAllUI(resetScroll = false) {
     $('viewSub').textContent = `${state.facesById.size.toLocaleString()} detected faces (${ignCount} ignored)`;
     tools.innerHTML = `<div class="seg-group">
       <button class="seg-btn ${state.peopleMode==='grid'?'active':''}" data-pm="grid">People Grid</button>
+      <button class="seg-btn ${state.peopleMode==='suggestions'?'active':''}" data-pm="suggestions">Merge Suggestions</button>
       <button class="seg-btn ${state.peopleMode==='match'?'active':''}" data-pm="match">Match Unnamed</button>
       <button class="seg-btn ${state.peopleMode==='ignored'?'active':''}" data-pm="ignored">Ignored (${ignCount})</button>
     </div>`;
@@ -6052,6 +6053,68 @@ async function renderPeopleView(cs = $('contentScroll')) {
     </div>
   `;
 
+  if (state.peopleMode === 'suggestions') {
+    const sugPairs = allEntries.length >= 2 ? findSuggestedMerges(allEntries, 24) : [];
+    cs.innerHTML = topPanel + `<div id="sugTabMount"></div>`;
+    wirePeoplePanelButtons();
+    const mount = $('sugTabMount');
+    if (!sugPairs.length) {
+      mount.innerHTML = `<div class="empty-state"><h2>No merge suggestions</h2><p>No close duplicate face groups were found above the current match threshold (${state.faceThreshold.toFixed(2)}).</p></div>`;
+      return;
+    }
+    mount.innerHTML = `<div class="suggest-panel">
+      <div class="suggest-head">
+        <span><strong>Merge Suggestions</strong> (${sugPairs.length} pair${sugPairs.length===1?'':'s'} · click avatar for photo)</span>
+      </div>
+      <div class="suggest-list" id="suggestTabList"></div>
+    </div>`;
+    const sl = $('suggestTabList');
+    const headSpan = mount.querySelector('.suggest-head span');
+    const updateSugCount = () => {
+      const rem = sl.querySelectorAll('.suggest-card').length;
+      if (headSpan) headSpan.innerHTML = `<strong>Merge Suggestions</strong> (${rem} pair${rem===1?'':'s'} · click avatar for photo)`;
+      if (rem === 0) mount.innerHTML = `<div class="empty-state"><h2>All caught up!</h2><p>No remaining merge suggestions.</p></div>`;
+    };
+    for (const s of sugPairs) {
+      let src = s.source, tgt = s.target;
+      const card = document.createElement('div');
+      card.className = 'suggest-card';
+      const draw = () => {
+        card.innerHTML = `
+          <div class="suggest-pair">
+            <div class="suggest-person">
+              <img data-inspect="src" src="${src.avatarUrl}" loading="lazy" decoding="async" alt="" title="Click to inspect full photo" />
+              <div class="sp-meta"><div class="sp-name" title="${escHtml(src.person.name)}">${escHtml(src.person.name)}</div><div class="sp-sub">${src.photoCount} pic${src.photoCount===1?'':'s'}</div></div>
+            </div>
+            <button type="button" class="suggest-arrow" title="Swap merge direction">→</button>
+            <div class="suggest-person">
+              <img data-inspect="tgt" src="${tgt.avatarUrl}" loading="lazy" decoding="async" alt="" title="Click to inspect full photo" />
+              <div class="sp-meta"><div class="sp-name" title="${escHtml(tgt.person.name)}">${escHtml(tgt.person.name)}</div><div class="sp-sub">${tgt.photoCount} · ${Math.round(s.sim*100)}%</div></div>
+            </div>
+          </div>
+          <div class="suggest-actions">
+            <button type="button" class="btn btn-sm btn-primary" data-m>Merge</button>
+            <button type="button" class="btn btn-sm btn-outline" data-sk>Skip</button>
+          </div>`;
+        card.querySelector('[data-inspect="src"]').onclick = () => inspectFacePhoto(src.coverFace);
+        card.querySelector('[data-inspect="tgt"]').onclick = () => inspectFacePhoto(tgt.coverFace);
+        card.querySelector('.suggest-arrow').onclick = () => { const tmp = src; src = tgt; tgt = tmp; draw(); };
+        card.querySelector('[data-m]').onclick = async () => {
+          card.remove();
+          updateSugCount();
+          await mergePeople([src.person.personId, tgt.person.personId], tgt.person.personId);
+        };
+        card.querySelector('[data-sk]').onclick = () => {
+          dismissMergePair(s.source.person.personId, s.target.person.personId);
+          card.remove();
+          updateSugCount();
+        };
+      };
+      draw();
+      sl.appendChild(card);
+    }
+    return;
+  }
   if (state.peopleMode === 'match') {
     cs.innerHTML = topPanel + `<div id="matcherMount"></div>`;
     wirePeoplePanelButtons();
@@ -6144,26 +6207,7 @@ async function renderPeopleView(cs = $('contentScroll')) {
       </div>
     </div>` : ''}
 
-    ${showDuo ? `
-    <div class="people-top-duo ${suggestions.length && recentFacesShown.length ? '' : 'single'}">
-      ${suggestions.length ? `
-      <div class="suggest-panel">
-        <div class="suggest-head">
-          <span><strong>Likely Duplicates Nearby</strong> (${suggestions.length} pairs · click avatar for photo)</span>
-          <button class="btn btn-sm btn-outline" id="btnToggleSug">${state.showSuggestions ? 'Hide' : 'Show'}</button>
-        </div>
-        ${state.showSuggestions ? `<div class="suggest-list" id="suggestList" style="grid-template-columns:repeat(auto-fill,minmax(250px,1fr));"></div>` : ''}
-      </div>` : ''}
 
-      ${recentFacesShown.length ? `
-      <div class="recent-panel">
-        <div class="suggest-head">
-          <span><strong>Recently Added Faces</strong> (${recentFacesShown.length}${recentMeta.isBatchSubset ? ` · ${recentMeta.active.filter(x => x.addedAt >= recentMeta.batchCutoff).length} new` : ''})</span>
-          <button class="btn btn-sm btn-outline" id="btnToggleRecent">${state.showRecentFaces ? 'Hide' : 'Show'}</button>
-        </div>
-        ${state.showRecentFaces ? `<div class="recent-strip" id="recentFacesStrip"></div>` : ''}
-      </div>` : ''}
-    </div>` : ''}
 
     <div id="peopleGridMount"></div>
   `;
