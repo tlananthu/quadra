@@ -144,6 +144,8 @@
   .dot.ok { background: var(--success); }
   .dot.warn { background: var(--warn); }
   .dot.off { background: var(--text-dim); }
+  .dot.ro { background: #60a5fa; }
+  .src-ro { font-size: 9.5px; font-weight: 700; padding: 1px 4px; border-radius: 4px; background: var(--warn-bg); color: var(--warn); flex-shrink: 0; }
   .sidebar-dock { margin-top: auto; padding: 10px; border-radius: var(--radius-md); background: var(--bg-surface-2); border: 1px solid var(--border); display: none; flex-direction: column; gap: 6px; font-size: 12px; }
   .sidebar-dock.open { display: flex; }
   .progress-bar { width: 100%; height: 6px; border-radius: 3px; background: var(--border); overflow: hidden; }
@@ -954,6 +956,7 @@ const state = {
 
   // Duplicates cache
   dupGroups: null,
+  dupAbort: false,
 
   // Lightbox
   lbIdx: -1,
@@ -1477,29 +1480,179 @@ async function resolveAllPlaces(overwriteNonPin = true) {
 }
 
 /* ==================== THUMBNAILS & FILE ACCESS ==================== */
-async function ensureRootPermission(root, request = false) {
+function isDeviceMissingError(err) {
+  if (!err) return false;
+  const nm = err.name || '';
+  return nm === 'NotFoundError' || nm === 'InvalidStateError' || nm === 'NotReadableError';
+}
+
+function clearBgSkippedForRoot(rootId) {
+  const prefix = `${rootId}::`;
+  for (const id of Array.from(state.bgSkippedSessionIds)) {
+    if (id.startsWith(prefix)) state.bgSkippedSessionIds.delete(id);
+  }
+}
+
+function clearDirCacheForRoot(rootId) {
+  const prefix = `${rootId}::`;
+  for (const k of Array.from(state.dirHandleCache.keys())) {
+    if (k.startsWith(prefix)) state.dirHandleCache.delete(k);
+  }
+}
+
+// Fast non-recursive reachability check to detect unplugged drives or changed Windows drive letters
+async function probeRootAccessible(root) {
   if (!root || !root.handle) return false;
   try {
-    let q = await root.handle.queryPermission({ mode: 'readwrite' });
-    if (q === 'granted') {
-      if (root.status !== 'connected') state.bgSkippedSessionIds.clear();
+    const it = root.handle.entries();
+    await it.next();
+    if (root.status !== 'connected') clearBgSkippedForRoot(root.rootId);
+    root.status = 'connected';
+    return true;
+  } catch (err) {
+    if (isDeviceMissingError(err)) {
+      root.status = 'missing';
+      root.accessMode = null;
+      clearDirCacheForRoot(root.rootId);
+      return false;
+    }
+    if (err && err.name === 'NotAllowedError') {
+      root.status = 'permission';
+      root.accessMode = null;
+      return false;
+    }
+    root.status = 'missing';
+    root.accessMode = null;
+    clearDirCacheForRoot(root.rootId);
+    return false;
+  }
+}
+
+async function ensureRootPermission(root, request = false, requireWrite = false) {
+  if (!root || !root.handle) return false;
+  try {
+    let rw = await root.handle.queryPermission({ mode: 'readwrite' });
+    if (rw === 'granted') {
+      if (root.status !== 'connected') clearBgSkippedForRoot(root.rootId);
       root.status = 'connected';
+      root.accessMode = 'readwrite';
       return true;
     }
-    if (request) {
-      q = await root.handle.requestPermission({ mode: 'readwrite' });
-      if (q === 'granted') {
-        if (root.status !== 'connected') state.bgSkippedSessionIds.clear();
+    if (!requireWrite) {
+      let rd = await root.handle.queryPermission({ mode: 'read' });
+      if (rd === 'granted') {
+        if (root.status !== 'connected') clearBgSkippedForRoot(root.rootId);
         root.status = 'connected';
+        root.accessMode = 'read';
         return true;
       }
     }
+    if (request) {
+      try {
+        rw = await root.handle.requestPermission({ mode: 'readwrite' });
+        if (rw === 'granted') {
+          if (root.status !== 'connected') clearBgSkippedForRoot(root.rootId);
+          root.status = 'connected';
+          root.accessMode = 'readwrite';
+          return true;
+        }
+      } catch (wErr) {
+        if (isDeviceMissingError(wErr)) {
+          root.status = 'missing';
+          root.accessMode = null;
+          clearDirCacheForRoot(root.rootId);
+          return false;
+        }
+      }
+      if (!requireWrite) {
+        try {
+          const rd = await root.handle.requestPermission({ mode: 'read' });
+          if (rd === 'granted') {
+            if (root.status !== 'connected') clearBgSkippedForRoot(root.rootId);
+            root.status = 'connected';
+            root.accessMode = 'read';
+            return true;
+          }
+        } catch (rErr) {
+          if (isDeviceMissingError(rErr)) {
+            root.status = 'missing';
+            root.accessMode = null;
+            clearDirCacheForRoot(root.rootId);
+            return false;
+          }
+        }
+      }
+    }
+    // If write was requested but root already has read-only access, preserve connected (read) state
+    if (requireWrite && root.accessMode === 'read' && root.status === 'connected') {
+      return false;
+    }
     root.status = 'permission';
+    root.accessMode = null;
     return false;
-  } catch (_) {
-    root.status = 'missing';
+  } catch (err) {
+    root.status = isDeviceMissingError(err) ? 'missing' : 'permission';
+    root.accessMode = null;
+    if (root.status === 'missing') clearDirCacheForRoot(root.rootId);
     return false;
   }
+}
+
+async function pickDirectoryWithFallback(forceReadOnly = false) {
+  if (forceReadOnly) {
+    const handle = await window.showDirectoryPicker({ mode: 'read' });
+    return { handle, accessMode: 'read' };
+  }
+  try {
+    const handle = await window.showDirectoryPicker({ mode: 'readwrite' });
+    let accessMode = 'readwrite';
+    try {
+      const rw = await handle.queryPermission({ mode: 'readwrite' });
+      if (rw !== 'granted') {
+        const rd = await handle.queryPermission({ mode: 'read' });
+        accessMode = rd === 'granted' ? 'read' : 'readwrite';
+      }
+    } catch (_) {}
+    return { handle, accessMode };
+  } catch (err) {
+    if (err && err.name === 'AbortError') throw err;
+    // Fallback for read-only / write-protected drives
+    try {
+      const handle = await window.showDirectoryPicker({ mode: 'read' });
+      return { handle, accessMode: 'read' };
+    } catch (err2) {
+      if (err2 && err2.name === 'AbortError') throw err2;
+      throw new Error('Write access unavailable. If this drive is read-only, click "+ Read-only" in Folders.');
+    }
+  }
+}
+
+async function reconnectRoot(rootId, silent = false) {
+  const root = state.rootsById.get(rootId);
+  if (!root) return false;
+  const permOk = await ensureRootPermission(root, true, false);
+  if (!permOk) {
+    renderSidebarSources();
+    if (state.view === 'folders') renderFoldersView($('contentScroll'));
+    if (!silent) toast(`Permission not granted for "${root.name}".`);
+    return false;
+  }
+  const alive = await probeRootAccessible(root);
+  renderSidebarSources();
+  updateBgFaceDock('');
+  if (state.view === 'folders') renderFoldersView($('contentScroll'));
+  if (!alive) {
+    if (!silent) toast(`"${root.name}" not found (drive unplugged or letter changed). Plug it in or click Relink Moved.`, 5500);
+    return false;
+  }
+  clearBgSkippedForRoot(root.rootId);
+  if (!silent) {
+    toast(`Reconnected "${root.name}"${root.accessMode === 'read' ? ' (read-only)' : ''} — no rescan needed.`);
+  }
+  if (state.bgFaceScanEnabled && !state.bgFacePaused && !state.scanActive) {
+    scheduleBgFaceTick(500);
+  }
+  return true;
 }
 
 async function getDirHandleFor(rootId, relFolder) {
@@ -1527,10 +1680,18 @@ async function getFileFromRec(rec, requestPerm = false) {
   const slash = relPath.lastIndexOf('/');
   const folder = slash >= 0 ? relPath.slice(0, slash) : '';
   const fname = slash >= 0 ? relPath.slice(slash + 1) : relPath;
-  const dir = await getDirHandleFor(rec.rootId, folder);
-  if (!dir) return null;
-  const fh = await dir.getFileHandle(fname);
-  return fh.getFile();
+  try {
+    const dir = await getDirHandleFor(rec.rootId, folder);
+    if (!dir) return null;
+    const fh = await dir.getFileHandle(fname);
+    return await fh.getFile();
+  } catch (err) {
+    if (isDeviceMissingError(err)) {
+      const alive = await probeRootAccessible(root);
+      if (!alive) { renderSidebarSources(); updateBgFaceDock(''); }
+    }
+    throw err;
+  }
 }
 
 function makePlaceholderBlob(label, bg1, bg2) {
@@ -1612,18 +1773,22 @@ async function getThumbUrl(fileId) {
 }
 
 /* ==================== MULTI-FOLDER MANAGEMENT & SCANNER ==================== */
-async function addNewFolder() {
+async function addNewFolder(forceReadOnly = false) {
   if (!window.showDirectoryPicker) {
     toast('File System Access API unavailable. Open PhotoShelf via HTTPS or http://localhost in Chrome or Edge.', 6000);
     return;
   }
+  const wantReadOnly = forceReadOnly === true;
   try {
-    const handle = await window.showDirectoryPicker({ mode: 'readwrite' });
+    const { handle, accessMode } = await pickDirectoryWithFallback(wantReadOnly);
 
     // Check if this exact handle is already added
     for (const r of state.rootsById.values()) {
       try {
         if (await r.handle.isSameEntry(handle)) {
+          r.accessMode = accessMode;
+          r.status = 'connected';
+          clearBgSkippedForRoot(r.rootId);
           toast(`"${r.name}" is already added — scanning it now.`);
           await scanRoot(r.rootId);
           return;
@@ -1631,18 +1796,21 @@ async function addNewFolder() {
       } catch (_) {}
     }
 
-    // If an existing root appears disconnected/moved, offer to relink instead of duplicating
+    // If an existing root has the same folder name, show its status clearly before deciding
     const existingRoots = Array.from(state.rootsById.values());
     const nameMatch = existingRoots.find(r => r.name.toLowerCase() === handle.name.toLowerCase());
     if (nameMatch) {
+      const matchCount = Array.from(state.filesById.values()).filter(f => !f.trashed && f.rootId === nameMatch.rootId).length;
+      const statusLabel = nameMatch.status === 'connected' ? 'Connected' : (nameMatch.status === 'permission' ? 'Needs Permission' : 'Disconnected');
       const choice = await new Promise(resolve => {
         openModal(
           'Folder Already Listed?',
           `<p style="line-height:1.5;color:var(--text-muted)">
-            You selected <strong>${escHtml(handle.name)}</strong>, which matches existing source <strong>${escHtml(nameMatch.name)}</strong>.
+            You selected <strong>${escHtml(handle.name)}</strong>, which matches existing source <strong>${escHtml(nameMatch.name)}</strong>
+            (${statusLabel}, ${matchCount.toLocaleString()} indexed items).
           </p>
           <p style="line-height:1.5;color:var(--text-muted)">
-            Choose <strong>Relink Existing</strong> if you moved that folder (keeps all thumbnails, albums, tags, and faces). Choose <strong>Add as Separate</strong> if it is a different folder with the same name.
+            Choose <strong>Add as Separate</strong> if this is a different external drive or folder with the same name. Choose <strong>Relink Existing</strong> only if you moved that same folder (keeps thumbnails, albums, tags, and faces).
           </p>`,
           [
             { label: 'Cancel', cls: 'btn-outline', onClick: () => { closeModal(); resolve('cancel'); } },
@@ -1653,70 +1821,70 @@ async function addNewFolder() {
       });
       if (choice === 'cancel') return;
       if (choice === 'relink') {
-        await applyRelinkRoot(nameMatch.rootId, handle, false);
+        await applyRelinkRoot(nameMatch.rootId, handle, false, accessMode);
         return;
       }
     }
 
     const rootId = uid('root');
-    const root = { rootId, name: handle.name, handle, addedAt: Date.now(), lastScannedAt: 0, status: 'connected' };
+    const root = { rootId, name: handle.name, handle, addedAt: Date.now(), lastScannedAt: 0, status: 'connected', accessMode };
     state.rootsById.set(rootId, root);
     await DB.put('roots', { rootId, name: root.name, handle, addedAt: root.addedAt, lastScannedAt: 0 });
     updateSourceFilterOptions();
     renderSidebarSources();
     updateNavCounts();
-    toast(`Added folder "${root.name}".`);
+    toast(`Added folder "${root.name}"${accessMode === 'read' ? ' (read-only)' : ''}.`);
     await scanRoot(rootId);
   } catch (e) {
-    if (e.name !== 'AbortError') toast(`Could not open folder: ${e.message}`);
+    if (e.name !== 'AbortError') toast(`Could not open folder: ${e.message}`, 5500);
   }
 }
 
-async function applyRelinkRoot(rootId, newHandle, clearIndex = false) {
+async function applyRelinkRoot(rootId, newHandle, clearIndex = false, accessMode = 'readwrite') {
   const root = state.rootsById.get(rootId);
   if (!root) return;
   if (clearIndex) {
     await purgeRootRecords(rootId, false);
   }
-  for (const k of Array.from(state.dirHandleCache.keys())) {
-    if (k.startsWith(`${rootId}::`)) state.dirHandleCache.delete(k);
-  }
+  clearDirCacheForRoot(rootId);
+  clearBgSkippedForRoot(rootId);
   root.handle = newHandle;
   root.name = newHandle.name;
   root.status = 'connected';
+  root.accessMode = accessMode;
   await DB.put('roots', { rootId: root.rootId, name: root.name, handle: newHandle, addedAt: root.addedAt, lastScannedAt: root.lastScannedAt });
   updateSourceFilterOptions();
   renderSidebarSources();
   await scanRoot(rootId);
 }
 
-async function relinkMovedRoot(rootId) {
+async function relinkMovedRoot(rootId, forceReadOnly = false) {
   const root = state.rootsById.get(rootId);
   if (!root || !window.showDirectoryPicker) return;
   try {
-    const handle = await window.showDirectoryPicker({ mode: 'readwrite' });
+    const { handle, accessMode } = await pickDirectoryWithFallback(forceReadOnly === true);
     let isSame = false;
     try { isSame = await root.handle.isSameEntry(handle); } catch (_) { isSame = false; }
     if (!isSame && Array.from(state.filesById.values()).some(f => f.rootId === rootId)) {
       openModal(
         'Relink Moved Folder',
         `<p style="line-height:1.5;color:var(--text-muted)">
-          Point <strong>${escHtml(root.name)}</strong> to <strong>${escHtml(handle.name)}</strong>?
+          Point <strong>${escHtml(root.name)}</strong> to <strong>${escHtml(handle.name)}</strong>${accessMode === 'read' ? ' (read-only)' : ''}?
         </p>
         <p style="line-height:1.5;color:var(--text-muted)">
           <strong>Relink Same Library</strong> preserves thumbnails, albums, tags, favourites, places, and faces. <strong>Start Fresh</strong> clears only this folder's indexed entries.
         </p>`,
         [
           { label: 'Cancel', cls: 'btn-outline', onClick: closeModal },
-          { label: 'Start Fresh', cls: 'btn-danger', onClick: async () => { closeModal(); await applyRelinkRoot(rootId, handle, true); } },
-          { label: 'Relink Same Library', cls: 'btn-primary', onClick: async () => { closeModal(); await applyRelinkRoot(rootId, handle, false); } }
+          { label: 'Start Fresh', cls: 'btn-danger', onClick: async () => { closeModal(); await applyRelinkRoot(rootId, handle, true, accessMode); } },
+          { label: 'Relink Same Library', cls: 'btn-primary', onClick: async () => { closeModal(); await applyRelinkRoot(rootId, handle, false, accessMode); } }
         ]
       );
       return;
     }
-    await applyRelinkRoot(rootId, handle, false);
+    await applyRelinkRoot(rootId, handle, false, accessMode);
   } catch (e) {
-    if (e.name !== 'AbortError') toast(`Relink cancelled: ${e.message}`);
+    if (e.name !== 'AbortError') toast(`Relink cancelled: ${e.message}`, 5500);
   }
 }
 
@@ -1738,9 +1906,8 @@ async function purgeRootRecords(rootId, removeRootEntry = true) {
       state.facesByFile.delete(rec.id);
     }
   }
-  for (const k of Array.from(state.dirHandleCache.keys())) {
-    if (k.startsWith(`${rootId}::`)) state.dirHandleCache.delete(k);
-  }
+  clearDirCacheForRoot(rootId);
+  clearBgSkippedForRoot(rootId);
   if (removeRootEntry) {
     state.rootsById.delete(rootId);
     await DB.del('roots', rootId);
@@ -1752,25 +1919,70 @@ async function purgeRootRecords(rootId, removeRootEntry = true) {
 async function scanAllConnectedRoots() {
   if (state.scanActive) return;
   const roots = Array.from(state.rootsById.values());
-  if (!roots.length) return addNewFolder();
-  let scannedAny = false;
+  if (!roots.length) return addNewFolder(false);
+
+  // Non-interactively detect which drives are already approved and physically reachable
+  const ready = [];
+  const skipped = [];
   for (const r of roots) {
-    const ok = await ensureRootPermission(r, true);
-    if (ok) {
-      scannedAny = true;
-      await scanRoot(r.rootId, true);
-      if (state.scanAbort) break;
-    }
+    const ok = await ensureRootPermission(r, false, false);
+    if (ok && await probeRootAccessible(r)) ready.push(r);
+    else skipped.push(r);
   }
-  if (!scannedAny) toast('No folders granted permission to scan.');
+  renderSidebarSources();
+
+  if (!ready.length) {
+    // Convenience: if there's only 1 saved folder, prompt once to reconnect & scan
+    if (roots.length === 1) {
+      await scanRoot(roots[0].rootId, false);
+      return;
+    }
+    setView('folders');
+    toast('No folders are currently connected — click Reconnect or Scan on the plugged-in drive(s).', 5500);
+    return;
+  }
+
+  let scannedCount = 0;
+  for (const r of ready) {
+    await scanRoot(r.rootId, true);
+    scannedCount++;
+    if (state.scanAbort) break;
+  }
+  if (skipped.length && !state.scanAbort) {
+    toast(`Refreshed ${scannedCount} connected folder(s); skipped ${skipped.length} disconnected/unapproved.`, 5000);
+  }
 }
 
-async function walkDirectory(dirHandle, relPrefix, outList) {
-  for await (const [name, entry] of dirHandle.entries()) {
+async function walkDirectory(dirHandle, relPrefix, outList, stats = { unreadableDirs: 0 }) {
+  const isRoot = !relPrefix;
+  let iterator;
+  try {
+    iterator = dirHandle.entries();
+  } catch (err) {
+    if (isRoot || isDeviceMissingError(err)) throw err;
+    stats.unreadableDirs++;
+    return;
+  }
+  while (true) {
     if (state.scanAbort) return;
+    let step;
+    try {
+      step = await iterator.next();
+    } catch (err) {
+      if (isRoot || isDeviceMissingError(err)) throw err;
+      stats.unreadableDirs++;
+      return;
+    }
+    if (step.done) break;
+    const [name, entry] = step.value;
     if (entry.kind === 'directory') {
       if (IGNORED_DIRS.has(name.toLowerCase()) || name.startsWith('.')) continue;
-      await walkDirectory(entry, relPrefix ? `${relPrefix}/${name}` : name, outList);
+      try {
+        await walkDirectory(entry, relPrefix ? `${relPrefix}/${name}` : name, outList, stats);
+      } catch (subErr) {
+        if (isDeviceMissingError(subErr)) throw subErr;
+        stats.unreadableDirs++;
+      }
     } else if (entry.kind === 'file') {
       const ext = getExt(name);
       if (!IMAGE_EXTS.has(ext) && !VIDEO_EXTS.has(ext)) continue;
@@ -1784,11 +1996,11 @@ async function scanRoot(rootId, silentAutoCheck = false) {
   if (state.scanActive) return;
   const root = state.rootsById.get(rootId);
   if (!root) return;
-  const ok = await ensureRootPermission(root, true);
-  if (!ok) {
+  const ok = await ensureRootPermission(root, !silentAutoCheck, false);
+  if (!ok || !(await probeRootAccessible(root))) {
     renderSidebarSources();
     if (state.view === 'folders') renderFoldersView($('contentScroll'));
-    return toast(`Cannot access "${root.name}". Click Reconnect or Relink if it moved.`);
+    return toast(`Cannot access "${root.name}". Plug the drive in, or click Reconnect / Relink Moved.`, 5000);
   }
 
   state.scanActive = true;
@@ -1797,11 +2009,26 @@ async function scanRoot(rootId, silentAutoCheck = false) {
   clearBgFaceTimers();
   updateBgFaceDock();
   let added = 0, updated = 0, skipped = 0, moved = 0, removed = 0;
+  let disconnectedMidScan = false;
+  let consecMissingErr = 0;
+  const walkStats = { unreadableDirs: 0 };
 
   try {
     setTaskDock(true, `Scanning ${root.name}`, 'Listing files…', 5, () => { state.scanAbort = true; });
     const found = [];
-    await walkDirectory(root.handle, '', found);
+    try {
+      await walkDirectory(root.handle, '', found, walkStats);
+    } catch (wErr) {
+      if (isDeviceMissingError(wErr)) {
+        disconnectedMidScan = true;
+        root.status = 'missing';
+        root.accessMode = null;
+        clearDirCacheForRoot(rootId);
+        toast(`Lost connection to "${root.name}" while listing files — existing index kept intact.`, 6000);
+        return;
+      }
+      throw wErr;
+    }
     if (state.scanAbort) { toast('Scan stopped.'); return; }
 
     const seenIds = new Set();
@@ -1821,7 +2048,19 @@ async function scanRoot(rootId, silentAutoCheck = false) {
       }
 
       let file;
-      try { file = await item.handle.getFile(); } catch (_) { continue; }
+      try {
+        file = await item.handle.getFile();
+        consecMissingErr = 0;
+      } catch (fErr) {
+        if (isDeviceMissingError(fErr)) {
+          consecMissingErr++;
+          if (consecMissingErr >= 3 && !(await probeRootAccessible(root))) {
+            disconnectedMidScan = true;
+            break;
+          }
+        }
+        continue;
+      }
       const existing = state.filesById.get(id);
 
       if (existing && !existing.trashed && existing.size === file.size && existing.lastModified === file.lastModified) {
@@ -1887,8 +2126,8 @@ async function scanRoot(rootId, silentAutoCheck = false) {
     if (batchFiles.length) await DB.putMany('files', batchFiles);
     if (batchThumbs.length) await DB.putMany('thumbs', batchThumbs);
 
-    // Re-link moved/renamed subfolders inside this root & guard against pruning on wrong-folder pick
-    if (!state.scanAbort) {
+    // Re-link moved/renamed subfolders inside this root & guard against pruning on wrong-folder pick or USB disconnect
+    if (!state.scanAbort && !disconnectedMidScan) {
       const missingRecs = Array.from(state.filesById.values()).filter(r => r.rootId === rootId && !r.trashed && !seenIds.has(r.id));
       const addedRecs = Array.from(addedIds).map(id => state.filesById.get(id)).filter(Boolean);
       const sigOf = r => `${r.name.toLowerCase()}|${r.size}|${r.lastModified}`;
@@ -1974,7 +2213,13 @@ async function scanRoot(rootId, silentAutoCheck = false) {
 
       root.lastScannedAt = Date.now();
       await DB.put('roots', { rootId: root.rootId, name: root.name, handle: root.handle, addedAt: root.addedAt, lastScannedAt: root.lastScannedAt });
-      toast(`${root.name}: ${added} new${moved ? ` (${moved} relinked)` : ''}, ${updated} updated, ${removed} removed, ${skipped} unchanged.`);
+      const extraNote = [
+        root.accessMode === 'read' ? 'read-only' : '',
+        walkStats.unreadableDirs ? `${walkStats.unreadableDirs} skipped dir(s)` : ''
+      ].filter(Boolean).join(', ');
+      toast(`${root.name}: ${added} new${moved ? ` (${moved} relinked)` : ''}, ${updated} updated, ${removed} removed, ${skipped} unchanged${extraNote ? ` (${extraNote})` : ''}.`);
+    } else if (disconnectedMidScan) {
+      toast(`Lost connection to "${root.name}" (${added} new saved — existing records preserved, nothing pruned).`, 6500);
     } else {
       toast(`Scan stopped (${added} new saved — resume anytime).`);
     }
@@ -1989,8 +2234,8 @@ async function scanRoot(rootId, silentAutoCheck = false) {
 
   // Folder refresh stays strictly decoupled from face scanning:
   // If Background Face Scan is enabled, gently nudge the idle queue after refresh ends.
-  if (added > 0 && state.bgFaceScanEnabled && !state.bgFacePaused && !state.scanAbort) {
-    state.bgSkippedSessionIds.clear();
+  if (added > 0 && state.bgFaceScanEnabled && !state.bgFacePaused && !state.scanAbort && !disconnectedMidScan) {
+    clearBgSkippedForRoot(rootId);
     scheduleBgFaceTick(1200);
   } else if (added > 0 && !silentAutoCheck) {
     // Remind unobtrusively without starting heavy work
@@ -3859,10 +4104,13 @@ function renderSidebarSources() {
   }
   wrap.innerHTML = roots.map(r => {
     const cnt = Array.from(state.filesById.values()).filter(f => !f.trashed && f.rootId === r.rootId).length;
-    const cls = r.status === 'connected' ? 'ok' : (r.status === 'permission' ? 'warn' : 'off');
-    return `<button class="source-chip ${state.sourceFilter === r.rootId ? 'active' : ''}" data-src="${escHtml(r.rootId)}" title="${escHtml(r.name)} (${r.status || 'saved'})">
+    const isRO = r.status === 'connected' && r.accessMode === 'read';
+    const cls = r.status === 'connected' ? (isRO ? 'ro' : 'ok') : (r.status === 'permission' ? 'warn' : 'off');
+    const stTip = r.status === 'connected' ? (isRO ? 'connected read-only' : 'connected') : (r.status === 'permission' ? 'needs permission' : 'disconnected');
+    return `<button class="source-chip ${state.sourceFilter === r.rootId ? 'active' : ''}" data-src="${escHtml(r.rootId)}" title="${escHtml(r.name)} (${stTip})">
       <span class="dot ${cls}"></span>
       <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;">${escHtml(r.name)}</span>
+      ${isRO ? `<span class="src-ro">RO</span>` : ''}
       <span style="font-size:11px;color:var(--text-dim);">${cnt}</span>
     </button>`;
   }).join('');
@@ -4028,7 +4276,7 @@ function renderGroupedTimeline(items, container) {
           ${!window.showDirectoryPicker ? `<div class="banner-warn" style="margin-top:12px;">Your browser context does not expose the File System Access API. Open this file via <strong>HTTPS</strong> or <strong>http://localhost</strong> in desktop Chrome or Edge.</div>` : ''}
         </div>`
       : `<div class="empty-state"><h2>No matching items</h2><p>Try clearing search or changing the folder, place, or media filter.</p></div>`;
-    if ($('esAddFolder')) $('esAddFolder').onclick = addNewFolder;
+    if ($('esAddFolder')) $('esAddFolder').onclick = () => addNewFolder(false);
     return;
   }
 
@@ -4316,8 +4564,14 @@ function refreshAllUI(resetScroll = false) {
     const bAdd = document.createElement('button');
     bAdd.className = 'btn btn-sm btn-primary';
     bAdd.textContent = '+ Add Folder';
-    bAdd.onclick = addNewFolder;
+    bAdd.onclick = () => addNewFolder(false);
     tools.appendChild(bAdd);
+    const bAddRO = document.createElement('button');
+    bAddRO.className = 'btn btn-sm btn-outline';
+    bAddRO.textContent = '+ Read-only';
+    bAddRO.title = 'Add a write-protected or archival folder for browsing, albums, tags, and faces (Trash disabled)';
+    bAddRO.onclick = () => addNewFolder(true);
+    tools.appendChild(bAddRO);
     if (state.rootsById.size > 0) {
       const bScanAll = document.createElement('button');
       bScanAll.className = 'btn btn-sm btn-tonal';
@@ -5393,7 +5647,7 @@ function renderFoldersView(cs = $('contentScroll')) {
   const roots = Array.from(state.rootsById.values());
   if (!roots.length) {
     cs.innerHTML = `<div class="empty-state"><h2>No folders connected</h2><p>Add multiple folders—such as your laptop Pictures folder and external hard disks. Cached thumbnails, tags, albums, and people remain browsable even when a drive is unplugged.</p><button class="btn btn-primary" id="fvAdd">+ Add First Folder</button></div>`;
-    $('fvAdd').onclick = addNewFolder;
+    $('fvAdd').onclick = () => addNewFolder(false);
     return;
   }
 
@@ -5406,8 +5660,9 @@ function renderFoldersView(cs = $('contentScroll')) {
     const files = getActiveFiles().filter(f => f.rootId === r.rootId);
     const bytes = files.reduce((s, f) => s + (f.size || 0), 0);
     const vids = files.filter(f => f.type === 'video').length;
-    const badgeCls = r.status === 'connected' ? 'ok' : (r.status === 'permission' ? 'warn' : '');
-    const badgeTxt = r.status === 'connected' ? 'Connected' : (r.status === 'permission' ? 'Needs Permission' : 'Disconnected');
+    const isRO = r.status === 'connected' && r.accessMode === 'read';
+    const badgeCls = r.status === 'connected' ? (isRO ? 'warn' : 'ok') : (r.status === 'permission' ? 'warn' : 'danger');
+    const badgeTxt = r.status === 'connected' ? (isRO ? 'Read-only' : 'Connected') : (r.status === 'permission' ? 'Needs Permission' : 'Disconnected');
     const card = document.createElement('div');
     card.className = 'panel-col';
     card.style.marginBottom = '0';
@@ -5418,15 +5673,28 @@ function renderFoldersView(cs = $('contentScroll')) {
       </div>
       <div style="font-size:12px;color:var(--text-muted);">
         ${files.length.toLocaleString()} items (${vids} videos) · ${fmtBytes(bytes)}<br>
-        Last scan: ${r.lastScannedAt ? fmtDateTime(r.lastScannedAt) : 'Never'}
+        Last scan: ${r.lastScannedAt ? fmtDateTime(r.lastScannedAt) : 'Never'}${isRO ? ' · Write actions (Trash/Restore) disabled' : ''}
       </div>
       <div class="row-flex">
-        <button class="btn btn-sm btn-primary" data-scan>Scan</button>
-        <button class="btn btn-sm btn-tonal" data-relink>Relink Moved</button>
+        ${r.status !== 'connected' ? `<button class="btn btn-sm btn-primary" data-reconnect title="Restore access without rescanning files">Reconnect</button>` : ''}
+        ${isRO ? `<button class="btn btn-sm btn-tonal" data-rw title="Request read/write access (needed for Trash/Restore)">Enable Write</button>` : ''}
+        <button class="btn btn-sm ${r.status === 'connected' ? 'btn-primary' : 'btn-tonal'}" data-scan>Scan</button>
+        <button class="btn btn-sm btn-outline" data-relink>Relink Moved</button>
         <button class="btn btn-sm btn-outline" data-rename>Label</button>
         <button class="btn btn-sm btn-outline" data-browse>Filter</button>
         <button class="btn btn-sm btn-danger-outline" data-rm>Remove</button>
       </div>`;
+    if (card.querySelector('[data-reconnect]')) {
+      card.querySelector('[data-reconnect]').onclick = () => reconnectRoot(r.rootId, false);
+    }
+    if (card.querySelector('[data-rw]')) {
+      card.querySelector('[data-rw]').onclick = async () => {
+        const wOk = await ensureRootPermission(r, true, true);
+        renderSidebarSources();
+        renderFoldersView(cs);
+        toast(wOk ? `Write access enabled for "${r.name}".` : `Keeping "${r.name}" read-only.`);
+      };
+    }
     card.querySelector('[data-scan]').onclick = () => scanRoot(r.rootId);
     card.querySelector('[data-relink]').onclick = () => relinkMovedRoot(r.rootId);
     card.querySelector('[data-rename]').onclick = async () => {
@@ -5471,19 +5739,25 @@ function renderFoldersView(cs = $('contentScroll')) {
 }
 
 /* ==================== DUPLICATES (CROSS-FOLDER SIZE -> SHA-256) ==================== */
+const MAX_HASH_BYTES = 512 * 1024 * 1024; // 512 MB cap prevents browser RAM crashes on huge videos
+
 async function computeFileSha256(rec) {
-  if (rec.sha256) return rec.sha256;
+  if (rec.sha256) return { hash: rec.sha256, status: 'ok' };
+  if (rec.size > MAX_HASH_BYTES) return { hash: null, status: 'large' };
+  const root = state.rootsById.get(rec.rootId);
+  if (!root || root.status !== 'connected') return { hash: null, status: 'offline' };
   const f = await getFileFromRec(rec, false);
-  if (!f) return null;
+  if (!f) return { hash: null, status: 'offline' };
   const buf = await f.arrayBuffer();
   const hash = await crypto.subtle.digest('SHA-256', buf);
   const hex = Array.from(new Uint8Array(hash)).map(b => b.toString(16).padStart(2, '0')).join('');
   rec.sha256 = hex;
   await DB.put('files', rec);
-  return hex;
+  return { hash: hex, status: 'ok' };
 }
 
 async function scanDuplicates() {
+  state.dupAbort = false;
   const files = applySearchAndFilters(getActiveFiles());
   const bySize = new Map();
   for (const r of files) {
@@ -5497,16 +5771,21 @@ async function scanDuplicates() {
   if (!candidates.length) { state.dupGroups = []; updateNavCounts(); renderDuplicatesView($('contentScroll')); return toast('No duplicate candidates found.'); }
 
   const byHash = new Map();
+  let skippedOffline = 0, skippedLarge = 0;
   for (let i = 0; i < candidates.length; i++) {
-    setTaskDock(true, 'Finding Duplicates', `Hashing ${i + 1} / ${candidates.length} · ${candidates[i].name}`, ((i + 1) / candidates.length) * 100);
+    if (state.dupAbort) break;
+    setTaskDock(true, 'Finding Duplicates', `Hashing ${i + 1} / ${candidates.length} · ${candidates[i].name}`, ((i + 1) / candidates.length) * 100, () => { state.dupAbort = true; });
     await new Promise(r => setTimeout(r, 0));
     try {
-      const h = await computeFileSha256(candidates[i]);
-      if (!h) continue;
-      let l = byHash.get(h);
-      if (!l) { l = []; byHash.set(h, l); }
+      const res = await computeFileSha256(candidates[i]);
+      if (res.status === 'large') { skippedLarge++; continue; }
+      if (!res.hash) { skippedOffline++; continue; }
+      let l = byHash.get(res.hash);
+      if (!l) { l = []; byHash.set(res.hash, l); }
       l.push(candidates[i]);
-    } catch (_) {}
+    } catch (_) {
+      skippedOffline++;
+    }
   }
   setTaskDock(false);
 
@@ -5527,7 +5806,10 @@ async function scanDuplicates() {
     .sort((a, b) => b.size * (b.list.length - 1) - a.size * (a.list.length - 1));
   updateNavCounts();
   renderDuplicatesView($('contentScroll'));
-  toast(`Found ${state.dupGroups.length} exact duplicate group(s).`);
+  const notes = [];
+  if (skippedOffline) notes.push(`${skippedOffline} offline/unreadable`);
+  if (skippedLarge) notes.push(`${skippedLarge} >512 MB skipped`);
+  toast(`${state.dupGroups.length} exact duplicate group(s)${notes.length ? ` (${notes.join(', ')})` : ''}.`, 5500);
 }
 
 function renderDuplicatesView(cs) {
@@ -5587,12 +5869,18 @@ function renderDuplicatesView(cs) {
 
 /* ==================== TRASH (VERIFIED MOVE) & EXPORT ==================== */
 async function moveFilesToTrash(recs) {
-  let moved = 0, failed = 0;
+  let moved = 0, failed = 0, readOnlySkipped = 0;
   for (const rec of recs) {
     if (rec.trashed) continue;
     try {
       const root = state.rootsById.get(rec.rootId);
-      if (!root || !(await ensureRootPermission(root, true))) { failed++; continue; }
+      if (!root) { failed++; continue; }
+      const writeOk = await ensureRootPermission(root, true, true);
+      if (!writeOk) {
+        if (root.status === 'connected' && root.accessMode === 'read') readOnlySkipped++;
+        else failed++;
+        continue;
+      }
       const trashDir = await root.handle.getDirectoryHandle('_Trash', { create: true });
       const safeName = `${Date.now().toString(36)}_${rec.name}`;
       const srcSlash = rec.relPath.lastIndexOf('/');
@@ -5623,16 +5911,23 @@ async function moveFilesToTrash(recs) {
   state.selectedIds.clear();
   syncSelectionBar();
   updateNavCounts();
-  toast(`Moved ${moved} item(s) to _Trash${failed ? ` (${failed} failed — check folder permission)` : ''}.`);
+  const notes = [];
+  if (readOnlySkipped) notes.push(`${readOnlySkipped} on read-only folder`);
+  if (failed) notes.push(`${failed} failed — check connection/permission`);
+  toast(`Moved ${moved} item(s) to _Trash${notes.length ? ` (${notes.join(', ')})` : ''}.`, notes.length ? 5500 : 3800);
 }
 
 async function restoreFromTrash(recs) {
-  let okCnt = 0;
+  let okCnt = 0, readOnlySkipped = 0;
   for (const rec of recs) {
     if (!rec.trashed || !rec.trashPath) continue;
     try {
       const root = state.rootsById.get(rec.rootId);
-      if (!root || !(await ensureRootPermission(root, true))) continue;
+      if (!root) continue;
+      if (!(await ensureRootPermission(root, true, true))) {
+        if (root.status === 'connected' && root.accessMode === 'read') readOnlySkipped++;
+        continue;
+      }
       const trashDir = await root.handle.getDirectoryHandle('_Trash');
       const tName = rec.trashPath.replace(/^_Trash\//, '');
       const tHandle = await trashDir.getFileHandle(tName);
@@ -5663,7 +5958,7 @@ async function restoreFromTrash(recs) {
   }
   updateNavCounts();
   refreshAllUI(false);
-  toast(`Restored ${okCnt} item(s).`);
+  toast(`Restored ${okCnt} item(s)${readOnlySkipped ? ` (${readOnlySkipped} skipped — read-only folder)` : ''}.`);
 }
 
 function renderTrashView(cs, trashed) {
@@ -5814,8 +6109,11 @@ function exportBackupJson() {
   for (const r of state.filesById.values()) {
     if (!r.fav && !(r.tags?.length) && !(r.albums?.length) && !(r.excludedGroups?.length) && !r.sha256 && !r.place) continue;
     fileMeta[r.id] = {
-      relPath: r.relPath,
+      rootId: r.rootId,
       rootName: state.rootsById.get(r.rootId)?.name || '',
+      relPath: r.relPath,
+      size: r.size || 0,
+      lastModified: r.lastModified || 0,
       fav: !!r.fav,
       tags: r.tags || [],
       albums: r.albums || [],
@@ -5827,8 +6125,15 @@ function exportBackupJson() {
   const faceAssignments = [];
   for (const f of state.facesById.values()) {
     const p = f.personId ? state.peopleById.get(f.personId) : null;
+    const rec = state.filesById.get(f.fileId);
+    const sp = splitFileId(f.fileId);
+    const rid = rec ? rec.rootId : sp.rootId;
     faceAssignments.push({
       fileId: f.fileId,
+      rootId: rid,
+      rootName: state.rootsById.get(rid)?.name || '',
+      relPath: rec ? rec.relPath : sp.relPath,
+      size: rec ? (rec.size || 0) : 0,
       box: f.box,
       personId: f.personId,
       personName: p ? p.name : null,
@@ -5838,7 +6143,7 @@ function exportBackupJson() {
   }
   const payload = {
     app: 'PhotoShelf',
-    version: 3,
+    version: 4,
     exportedAt: new Date().toISOString(),
     roots: Array.from(state.rootsById.values()).map(r => ({ rootId: r.rootId, name: r.name })),
     albums: Array.from(state.albumsById.values()),
@@ -5888,15 +6193,71 @@ async function importBackupJson(file) {
       }
       await DB.putMany('people', data.people);
     }
-    let matchedFiles = 0;
+    // Build root-aware lookup indices to prevent cross-matching identical relative paths across different drives
+    const currentRootNames = new Set(
+      Array.from(state.rootsById.values()).map(r => (r.name || '').trim().toLowerCase()).filter(Boolean)
+    );
+    const byRootNameRel = new Map();
+    const byRel = new Map();
+    for (const r of state.filesById.values()) {
+      const rName = (state.rootsById.get(r.rootId)?.name || '').trim().toLowerCase();
+      if (rName && r.relPath) {
+        const rk = `${rName}::${r.relPath}`;
+        let arr = byRootNameRel.get(rk);
+        if (!arr) { arr = []; byRootNameRel.set(rk, arr); }
+        arr.push(r);
+      }
+      if (r.relPath) {
+        let arr2 = byRel.get(r.relPath);
+        if (!arr2) { arr2 = []; byRel.set(r.relPath, arr2); }
+        arr2.push(r);
+      }
+    }
+    const resolveBackupRec = (idKey, rootName, relPath, size) => {
+      // 1. Exact rootId::relPath match
+      const exact = state.filesById.get(idKey);
+      if (exact) return { rec: exact, reason: 'exact' };
+
+      const rn = (rootName || '').trim().toLowerCase();
+      const rp = relPath || (idKey && !idKey.includes('::') ? idKey : splitFileId(idKey || '').relPath);
+
+      // 2. Same source label + same relative path (disambiguated by size if duplicate labels exist)
+      if (rn && rp) {
+        const sameRoot = byRootNameRel.get(`${rn}::${rp}`) || [];
+        if (sameRoot.length === 1) return { rec: sameRoot[0], reason: 'rootName' };
+        if (sameRoot.length > 1 && size > 0) {
+          const sized = sameRoot.filter(x => x.size === size);
+          if (sized.length === 1) return { rec: sized[0], reason: 'rootName+size' };
+          return { rec: null, reason: 'ambiguous' };
+        }
+        if (sameRoot.length > 1) return { rec: null, reason: 'ambiguous' };
+        // If that source label IS currently loaded and the file wasn't inside it, do not cross-match onto another drive
+        if (currentRootNames.has(rn)) return { rec: null, reason: 'missingInSource' };
+      }
+
+      // 3. Unique relPath fallback only when legacy (no rootName) or source label is absent (e.g. consolidated/renamed root)
+      if (rp) {
+        const pool = byRel.get(rp) || [];
+        if (pool.length === 1 && (!size || pool[0].size === size)) {
+          return { rec: pool[0], reason: 'uniqueRel' };
+        }
+        if (pool.length > 1 && size > 0) {
+          const sized = pool.filter(x => x.size === size);
+          if (sized.length === 1) return { rec: sized[0], reason: 'uniqueRel+size' };
+        }
+        if (pool.length > 0) return { rec: null, reason: 'ambiguous' };
+      }
+      return { rec: null, reason: 'missing' };
+    };
+
+    let matchedFiles = 0, skippedFiles = 0;
+    const remappedIds = new Map();
     const chgFiles = [];
     if (data.fileMeta) {
-      // Index current files by exact ID and fallback relPath
-      const byRel = new Map();
-      for (const r of state.filesById.values()) byRel.set(r.relPath, r);
       for (const [key, m] of Object.entries(data.fileMeta)) {
-        const rec = state.filesById.get(key) || (m.relPath ? byRel.get(m.relPath) : byRel.get(key));
-        if (!rec) continue;
+        const { rec } = resolveBackupRec(key, m.rootName, m.relPath, m.size || 0);
+        if (!rec) { skippedFiles++; continue; }
+        remappedIds.set(key, rec.id);
         rec.fav = !!m.fav;
         rec.tags = Array.from(new Set([...(rec.tags || []), ...(m.tags || [])]));
         rec.albums = Array.from(new Set([...(rec.albums || []), ...(m.albums || [])]));
@@ -5908,25 +6269,33 @@ async function importBackupJson(file) {
       }
       if (chgFiles.length) await DB.putMany('files', chgFiles);
     }
-    // Re-apply face names / ignore flags if faces already scanned
-    let matchedFaces = 0;
+    // Re-apply face names / ignore flags using root-aware resolution if faces already scanned
+    let matchedFaces = 0, skippedFaces = 0;
     if (Array.isArray(data.faceAssignments) && state.facesById.size) {
       const chgFaces = [];
       for (const fa of data.faceAssignments) {
-        const fset = state.facesByFile.get(fa.fileId);
-        if (!fset) continue;
+        let targetFileId = remappedIds.get(fa.fileId) || null;
+        if (!targetFileId) {
+          const resolved = resolveBackupRec(fa.fileId, fa.rootName, fa.relPath, fa.size || 0);
+          targetFileId = resolved.rec ? resolved.rec.id : null;
+        }
+        const fset = targetFileId ? state.facesByFile.get(targetFileId) : null;
+        if (!fset) { skippedFaces++; continue; }
+        let matchedThis = false;
         for (const fid of fset) {
           const f = state.facesById.get(fid);
           if (!f || !f.box || !fa.box) continue;
           const dist = Math.abs(f.box[0]-fa.box[0]) + Math.abs(f.box[1]-fa.box[1]);
           if (dist < 0.08) {
-            if (fa.ignored) { f.ignored = true; f.personId = null; f.ignoredReason = fa.ignoredReason || 'backup'; }
+            if (fa.ignored) { f.prevPersonId = f.personId || null; f.ignored = true; f.personId = null; f.ignoredReason = fa.ignoredReason || 'backup'; }
             else if (fa.personId && state.peopleById.has(fa.personId)) { f.ignored = false; f.personId = fa.personId; }
             chgFaces.push(f);
             matchedFaces++;
+            matchedThis = true;
             break;
           }
         }
+        if (!matchedThis) skippedFaces++;
       }
       if (chgFaces.length) { await DB.putMany('faces', chgFaces); markCentroidsDirty(); }
     }
@@ -5941,7 +6310,8 @@ async function importBackupJson(file) {
     }
     updatePlaceFilterOptions();
     refreshAllUI(false);
-    toast(`Backup imported: ${matchedFiles} file(s)${matchedFaces ? `, ${matchedFaces} face(s)` : ''} matched.`);
+    const skipMsg = (skippedFiles || skippedFaces) ? ` (${skippedFiles} file / ${skippedFaces} face skipped — missing or ambiguous source)` : '';
+    toast(`Backup imported: ${matchedFiles} file(s)${matchedFaces ? `, ${matchedFaces} face(s)` : ''} matched${skipMsg}.`, 5500);
   } catch (e) {
     toast(`Backup import failed: ${e.message}`, 6000);
   }
@@ -5994,10 +6364,19 @@ async function renderLightbox() {
     }
   } else {
     const tu = await getThumbUrl(rec.id);
-    wrap.innerHTML = `<div style="text-align:center;color:#d1d5db;">
-      ${tu ? `<img src="${tu}" style="max-height:60vh;border-radius:8px;margin-bottom:10px;" />` : ''}
-      <div style="font-size:13px;">${file ? `Preview unavailable for .${escHtml(rec.ext.toUpperCase())} in browser.` : 'Source folder disconnected — showing cached thumbnail.'}</div>
+    const lbRoot = state.rootsById.get(rec.rootId);
+    const canReconnect = !file && lbRoot;
+    wrap.innerHTML = `<div style="text-align:center;color:#d1d5db;display:flex;flex-direction:column;align-items:center;gap:10px;">
+      ${tu ? `<img src="${tu}" style="max-height:60vh;border-radius:8px;" />` : ''}
+      <div style="font-size:13px;">${file ? `Preview unavailable for .${escHtml(rec.ext.toUpperCase())} in browser.` : `Source "${escHtml(lbRoot?.name || 'folder')}" is ${lbRoot?.status === 'permission' ? 'awaiting permission' : 'disconnected'} — showing cached thumbnail.`}</div>
+      ${canReconnect ? `<button type="button" class="btn btn-sm btn-primary" id="lbReconnectRoot">Reconnect "${escHtml(lbRoot.name)}"</button>` : ''}
     </div>`;
+    if (canReconnect && $('lbReconnectRoot')) {
+      $('lbReconnectRoot').onclick = async () => {
+        const reOk = await reconnectRoot(lbRoot.rootId, false);
+        if (reOk && seq === state.lbKeySeq) renderLightbox();
+      };
+    }
   }
   updateLightboxFacePill(rec);
   if (state.lbShowInfo) renderLightboxInfo();
@@ -6165,8 +6544,14 @@ async function loadStateFromDB() {
 
   for (const r of roots) {
     r.status = 'permission';
+    r.accessMode = null;
     state.rootsById.set(r.rootId, r);
-    ensureRootPermission(r, false).then(() => renderSidebarSources());
+    ensureRootPermission(r, false, false).then(async ok => {
+      if (ok) await probeRootAccessible(r);
+      renderSidebarSources();
+      if (state.view === 'folders') renderFoldersView($('contentScroll'));
+      updateBgFaceDock('');
+    });
   }
   for (const f of files) {
     if (!f.rootId) f.rootId = 'legacy';
@@ -6196,8 +6581,8 @@ function wireUI() {
   });
 
   // Topbar actions
-  $('btnAddFolderTop').onclick = addNewFolder;
-  $('btnAddFolderSide').onclick = addNewFolder;
+  $('btnAddFolderTop').onclick = () => addNewFolder(false);
+  $('btnAddFolderSide').onclick = () => addNewFolder(false);
   $('btnScanAllTop').onclick = scanAllConnectedRoots;
   $('btnTheme').onclick = () => {
     const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
