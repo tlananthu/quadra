@@ -451,6 +451,24 @@
   .pd-match-swap { width: 26px; height: 26px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg-surface-2); color: var(--text-muted); font-size: 12px; font-weight: 700; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; }
   .pd-match-swap:hover { border-color: var(--primary); color: var(--primary); }
 
+
+  /* Decoupled Background Face Dock & Lightbox Live Face Status */
+  .bg-face-dock { margin-top: 6px; padding: 8px 10px; border-radius: var(--radius-md); background: var(--bg-surface-2); border: 1px solid var(--border); display: none; flex-direction: column; gap: 5px; font-size: 11.5px; }
+  .bg-face-dock.open { display: flex; }
+  .bg-face-dock.running { border-color: rgba(99, 145, 255, 0.55); }
+  .bg-face-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .bg-face-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--text-dim); flex-shrink: 0; }
+  .bg-face-dot.active { background: var(--success); animation: psPulse 1.4s ease-in-out infinite; }
+  .bg-face-dot.paused { background: var(--warn); }
+  @keyframes psPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+  .lb-face-pill { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px; border-radius: 14px; font-size: 11.5px; font-weight: 600; background: rgba(255,255,255,0.10); color: #e5e7eb; border: 1px solid rgba(255,255,255,0.16); cursor: pointer; white-space: nowrap; }
+  .lb-face-pill:hover { background: rgba(255,255,255,0.18); }
+  .lb-face-pill.scanning { border-color: var(--primary); color: #93c5fd; }
+  .people-bg-banner { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 9px 14px; margin-bottom: 12px; border-radius: var(--radius-md); background: rgba(99, 145, 255, 0.08); border: 1px solid rgba(99, 145, 255, 0.35); font-size: 12.5px; }
+  .toggle-pill { display: inline-flex; align-items: center; gap: 6px; height: 29px; padding: 0 10px; border-radius: 15px; border: 1px solid var(--border); background: var(--bg); font-size: 12px; font-weight: 500; cursor: pointer; user-select: none; }
+  .toggle-pill input { accent-color: var(--primary); cursor: pointer; }
+  .toggle-pill.on { border-color: var(--primary); background: var(--bg-active); color: var(--primary); }
+
   @media (max-width: 1120px) {
     .people-top-duo { grid-template-columns: 1fr; }
   }
@@ -496,7 +514,7 @@
 
     <div class="topbar-actions">
       <button class="btn btn-sm btn-outline" id="btnAddFolderTop">+ Folder</button>
-      <button class="btn btn-sm btn-primary" id="btnScanAllTop">Scan</button>
+      <button class="btn btn-sm btn-primary" id="btnScanAllTop" title="Refresh folders (files, EXIF/place &amp; thumbnails only — face scanning runs separately)">Scan</button>
       <button class="btn btn-icon" id="btnTheme" title="Toggle light/dark theme">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
       </button>
@@ -564,6 +582,21 @@
       <div class="progress-bar"><div class="progress-fill" id="taskFill"></div></div>
       <div id="taskDetail" style="color:var(--text-muted);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></div>
     </div>
+
+    <div class="bg-face-dock" id="bgFaceDock">
+      <div class="bg-face-head">
+        <span style="display:inline-flex;align-items:center;gap:6px;min-width:0;">
+          <span class="bg-face-dot" id="bgFaceDot"></span>
+          <strong id="bgFaceTitle" style="font-size:11.5px;white-space:nowrap;">BG Faces</strong>
+        </span>
+        <span style="display:inline-flex;gap:4px;flex-shrink:0;">
+          <button class="btn-sm btn-outline" id="btnBgFaceToggle" style="height:21px;padding:0 6px;font-size:10.5px;">Pause</button>
+          <button class="btn-sm btn-outline" id="btnBgFaceStop" style="height:21px;padding:0 6px;font-size:10.5px;" title="Disable background face scanning">Off</button>
+        </span>
+      </div>
+      <div class="progress-bar" style="height:5px;"><div class="progress-fill" id="bgFaceFill"></div></div>
+      <div id="bgFaceDetail" style="color:var(--text-muted);font-size:10.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></div>
+    </div>
   </aside>
 
   <!-- MAIN -->
@@ -601,6 +634,7 @@
       <span class="lb-title" id="lbTitle"></span>
     </div>
     <div class="lb-actions">
+      <button type="button" class="lb-face-pill" id="lbFaceStatus" style="display:none;" title="View detected faces (I)"></button>
       <button class="btn btn-icon" id="lbFav" title="Favourite (F)">♥</button>
       <button class="btn btn-sm btn-outline" id="lbTags" style="height:30px;color:#fff;border-color:rgba(255,255,255,0.22);background:transparent;">Tags</button>
       <button class="btn btn-sm btn-outline" id="lbAlbums" style="height:30px;color:#fff;border-color:rgba(255,255,255,0.22);background:transparent;">Albums</button>
@@ -883,15 +917,32 @@ const state = {
   faceThreshold: 0.58,
   ignoreThreshold: 0.78,
   autoIgnoreSimilar: false,
-  autoScanFaces: false,
+  bgFaceScanEnabled: false,     // Gentle idle background queue (decoupled from folder refresh)
+  scanFaceOnOpen: true,         // Priority scan when opening an unscanned photo in viewer
+  bgScanPace: 'gentle',         // gentle (300ms) | balanced (80ms) | fast (0ms)
   savedPins: [],                // [{ id, label, lat, lon, radiusKm }]
   customCategories: [],
 
   // Task / Worker state
   scanActive: false,
   scanAbort: false,
-  faceScanActive: false,
+  faceScanActive: false,        // True during manual full/batch foreground scan
   faceScanAbort: false,
+  bgFacePaused: false,          // User paused BG queue for this session
+  bgFaceTimer: null,
+  bgIdleId: null,
+  faceJobInFlight: false,       // Single-in-flight guard across all face detection modes
+  facePriorityQueue: [],        // [{ fileId, fileObj, forceDownload, rescan, source, resolvers }]
+  faceStatusMap: new Map(),     // fileId -> 'queued' | 'scanning' | 'done' | 'error'
+  bgSkippedSessionIds: new Set(),
+  bgSessionProcessed: 0,
+  bgSessionNewFaces: 0,
+  bgNewFacesSincePeopleRender: 0,
+  cachedModelReady: null,       // boolean | null (memoized offline check)
+  centroidCache: null,          // { peopleCentroids, ignoredDescriptors, nextNum }
+  centroidsDirty: true,
+  faceDirtySaveCount: 0,
+  faceSaveBuffer: { people: [], faces: [], files: [] },
   faceWorker: null,
   faceWorkerReady: false,
   useMainThreadHuman: false,
@@ -1430,10 +1481,18 @@ async function ensureRootPermission(root, request = false) {
   if (!root || !root.handle) return false;
   try {
     let q = await root.handle.queryPermission({ mode: 'readwrite' });
-    if (q === 'granted') { root.status = 'connected'; return true; }
+    if (q === 'granted') {
+      if (root.status !== 'connected') state.bgSkippedSessionIds.clear();
+      root.status = 'connected';
+      return true;
+    }
     if (request) {
       q = await root.handle.requestPermission({ mode: 'readwrite' });
-      if (q === 'granted') { root.status = 'connected'; return true; }
+      if (q === 'granted') {
+        if (root.status !== 'connected') state.bgSkippedSessionIds.clear();
+        root.status = 'connected';
+        return true;
+      }
     }
     root.status = 'permission';
     return false;
@@ -1735,6 +1794,8 @@ async function scanRoot(rootId, silentAutoCheck = false) {
   state.scanActive = true;
   state.scanAbort = false;
   state.dupGroups = null;
+  clearBgFaceTimers();
+  updateBgFaceDock();
   let added = 0, updated = 0, skipped = 0, moved = 0, removed = 0;
 
   try {
@@ -1926,9 +1987,14 @@ async function scanRoot(rootId, silentAutoCheck = false) {
     refreshAllUI(true);
   }
 
-  // Optional auto-scan faces for new images ONLY if models are already cached offline
-  if (added > 0 && state.autoScanFaces && !state.scanAbort && !state.faceScanActive && !silentAutoCheck) {
-    maybeTriggerAutoFaceScan();
+  // Folder refresh stays strictly decoupled from face scanning:
+  // If Background Face Scan is enabled, gently nudge the idle queue after refresh ends.
+  if (added > 0 && state.bgFaceScanEnabled && !state.bgFacePaused && !state.scanAbort) {
+    state.bgSkippedSessionIds.clear();
+    scheduleBgFaceTick(1200);
+  } else if (added > 0 && !silentAutoCheck) {
+    // Remind unobtrusively without starting heavy work
+    updateBgFaceDock();
   }
 }
 
@@ -2215,9 +2281,20 @@ async function ensureFaceWorker() {
 async function detectFacesForFile(file, fileId) {
   if (state.faceWorkerReady && state.faceWorker) {
     return new Promise((resolve) => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        state.faceWorker?.removeEventListener('message', handler);
+        console.warn('Face detect timed out for', fileId);
+        resolve([]);
+      }, 45000);
       const handler = ev => {
         if (ev.data.type === 'result' && ev.data.id === fileId) {
-          state.faceWorker.removeEventListener('message', handler);
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          state.faceWorker?.removeEventListener('message', handler);
           resolve(ev.data.faces || []);
         }
       };
@@ -2279,32 +2356,13 @@ function getNextPersonNumber() {
   return maxN + 1;
 }
 
-async function maybeTriggerAutoFaceScan() {
-  const stats = await getOfflineModelCacheStats();
-  if (!stats.count) return; // Never trigger an unexpected download
-  const pending = Array.from(state.filesById.values()).filter(r => !r.trashed && r.type === 'image' && NATIVE_IMG_EXTS.has(r.ext) && !r.faceScanned);
-  if (!pending.length) return;
-  if (pending.length >= 500) {
-    const ok = await confirmModal('Auto-Scan New Photos?', `${pending.length.toLocaleString()} new photos were found. Start local face detection now?`, 'Start Face Scan');
-    if (!ok) return;
-  }
-  startFaceScan(false);
+/* ==================== DECOUPLED FACE SCAN ENGINE (BG QUEUE + ON-OPEN + MANUAL) ==================== */
+function markCentroidsDirty() {
+  state.centroidsDirty = true;
 }
 
-async function startFaceScan(rescanAll = false) {
-  if (state.faceScanActive) return;
-  const targets = Array.from(state.filesById.values()).filter(r =>
-    !r.trashed && r.type === 'image' && NATIVE_IMG_EXTS.has(r.ext) && (rescanAll || !r.faceScanned)
-  );
-  if (!targets.length) return toast('All supported photos are already scanned for faces.');
-
-  state.faceScanActive = true;
-  state.faceScanAbort = false;
-  setTaskDock(true, 'Loading Face AI', 'Caching / loading @vladmandic/human…', 5, () => { state.faceScanAbort = true; });
-  const ok = await ensureFaceWorker();
-  if (!ok) { state.faceScanActive = false; setTaskDock(false); return; }
-
-  // Build centroids of current active people + ignored descriptors
+function getCentroidCache() {
+  if (!state.centroidsDirty && state.centroidCache) return state.centroidCache;
   const peopleCentroids = [];
   const facesByPid = new Map();
   const ignoredDescriptors = [];
@@ -2320,10 +2378,410 @@ async function startFaceScan(rescanAll = false) {
     const c = computeCentroid(fl);
     if (c) peopleCentroids.push({ personId: p.personId, named: isNamedPerson(p), centroid: c, count: fl.length });
   }
+  state.centroidCache = { peopleCentroids, ignoredDescriptors, nextNum: getNextPersonNumber() };
+  state.centroidsDirty = false;
+  return state.centroidCache;
+}
 
-  let newFaces = 0, newIgnored = 0, processed = 0, nextNum = getNextPersonNumber();
-  const saveFiles = [], saveFaces = [], savePeople = [];
+function getFaceScanProgressStats() {
+  let total = 0, scanned = 0, connectedUnscanned = 0;
+  for (const r of state.filesById.values()) {
+    if (r.trashed || r.type !== 'image' || !NATIVE_IMG_EXTS.has(r.ext)) continue;
+    total++;
+    if (r.faceScanned) scanned++;
+    else {
+      const root = state.rootsById.get(r.rootId);
+      if (root && root.status === 'connected' && !state.bgSkippedSessionIds.has(r.id)) connectedUnscanned++;
+    }
+  }
+  return { total, scanned, pending: total - scanned, connectedUnscanned };
+}
 
+function getBgPaceDelayMs() {
+  if (state.bgScanPace === 'fast') return 0;
+  if (state.bgScanPace === 'balanced') return 80;
+  return 300; // gentle default
+}
+
+async function isFaceModelCached() {
+  if (state.cachedModelReady === true) return true;
+  const stats = await getOfflineModelCacheStats();
+  state.cachedModelReady = stats.count > 0;
+  return state.cachedModelReady;
+}
+
+async function flushFaceSaveBuffer() {
+  const buf = state.faceSaveBuffer;
+  if (!buf.people.length && !buf.faces.length && !buf.files.length) return;
+  const p = buf.people.splice(0);
+  const f = buf.faces.splice(0);
+  const fl = buf.files.splice(0);
+  state.faceDirtySaveCount = 0;
+  if (p.length) await DB.putMany('people', p);
+  if (f.length) await DB.putMany('faces', f);
+  if (fl.length) await DB.putMany('files', fl);
+}
+
+function clearBgFaceTimers() {
+  if (state.bgFaceTimer) { clearTimeout(state.bgFaceTimer); state.bgFaceTimer = null; }
+  if (state.bgIdleId && typeof window.cancelIdleCallback === 'function') {
+    window.cancelIdleCallback(state.bgIdleId);
+    state.bgIdleId = null;
+  }
+}
+
+function updateBgFaceDock(activeName = '') {
+  const dock = $('bgFaceDock');
+  if (!dock) return;
+  const st = getFaceScanProgressStats();
+  const hasHigh = state.facePriorityQueue.length > 0;
+  const show = (state.bgFaceScanEnabled || hasHigh) && !state.faceScanActive && (st.pending > 0 || hasHigh || state.bgSessionNewFaces > 0);
+  dock.classList.toggle('open', show);
+  if (!show) return;
+
+  const isRunning = state.faceJobInFlight && !state.faceScanActive;
+  const isWaitingForRefresh = state.scanActive;
+  const dot = $('bgFaceDot');
+  dot.className = 'bg-face-dot' + (isRunning ? ' active' : ((state.bgFacePaused || isWaitingForRefresh) ? ' paused' : (state.bgFaceScanEnabled && st.connectedUnscanned > 0 ? ' active' : '')));
+  dock.classList.toggle('running', isRunning);
+
+  const pct = st.total ? (st.scanned / st.total) * 100 : 0;
+  $('bgFaceFill').style.width = `${Math.max(0, Math.min(100, pct))}%`;
+  if (hasHigh && isRunning) {
+    $('bgFaceTitle').textContent = 'Scanning photo…';
+  } else if (isWaitingForRefresh) {
+    $('bgFaceTitle').textContent = 'BG Faces (waiting)';
+  } else if (state.bgFacePaused) {
+    $('bgFaceTitle').textContent = 'BG Faces (paused)';
+  } else if (st.connectedUnscanned === 0 && st.pending > 0) {
+    $('bgFaceTitle').textContent = 'BG Faces (drive off)';
+  } else if (st.pending === 0) {
+    $('bgFaceTitle').textContent = 'Faces up to date';
+  } else {
+    $('bgFaceTitle').textContent = `BG Faces · ${st.scanned}/${st.total}`;
+  }
+
+  $('bgFaceDetail').textContent = activeName
+    ? `${activeName}${state.bgSessionNewFaces ? ` · +${state.bgSessionNewFaces} face(s)` : ''}`
+    : (st.pending === 0 ? `${state.bgSessionNewFaces ? `+${state.bgSessionNewFaces} new face(s)` : 'All photos scanned'}`
+      : (st.connectedUnscanned === 0 ? `${st.pending} unscanned (reconnect folder)` : `${st.connectedUnscanned} queued · ${state.bgScanPace}`));
+
+  const tog = $('btnBgFaceToggle');
+  tog.style.display = state.bgFaceScanEnabled && st.pending > 0 ? 'inline-flex' : 'none';
+  tog.textContent = state.bgFacePaused ? 'Resume' : 'Pause';
+
+  // Keep People view live banner text updated without re-rendering the entire People DOM
+  const pbTxt = $('peopleBgLiveText');
+  if (pbTxt) {
+    pbTxt.textContent = state.bgFacePaused
+      ? `Background paused (${st.scanned}/${st.total} scanned)`
+      : (st.connectedUnscanned === 0 && st.pending > 0
+        ? `${st.pending} unscanned (folder disconnected)`
+        : `Background scanning: ${st.scanned}/${st.total}${activeName ? ` · ${activeName}` : ''}${state.bgNewFacesSincePeopleRender ? ` · +${state.bgNewFacesSincePeopleRender} new` : ''}`);
+  }
+  const pbBtn = $('peopleBgLiveRefresh');
+  if (pbBtn) pbBtn.style.display = state.bgNewFacesSincePeopleRender > 0 ? 'inline-flex' : 'none';
+  const pbBanner = $('peopleBgLiveBar');
+  if (pbBanner) {
+    pbBanner.style.display = (state.bgFaceScanEnabled && (st.pending > 0 || state.bgNewFacesSincePeopleRender > 0)) ? 'flex' : 'none';
+  }
+  const pbPause = $('peopleBgPauseBtn');
+  if (pbPause) pbPause.textContent = state.bgFacePaused ? 'Resume BG' : 'Pause BG';
+}
+
+function updateLightboxFacePill(rec) {
+  const pill = $('lbFaceStatus');
+  if (!pill) return;
+  if (!rec || rec.type !== 'image' || !NATIVE_IMG_EXTS.has(rec.ext)) {
+    pill.style.display = 'none';
+    return;
+  }
+  const st = state.faceStatusMap.get(rec.id);
+  const faces = Array.from(state.facesByFile.get(rec.id) || []).map(id => state.facesById.get(id)).filter(f => f && !f.ignored);
+  pill.style.display = 'inline-flex';
+  pill.classList.toggle('scanning', st === 'scanning' || st === 'queued');
+  if (st === 'scanning') pill.textContent = 'Scanning faces…';
+  else if (st === 'queued') pill.textContent = 'Queued faces…';
+  else if (rec.faceScanned) pill.textContent = faces.length ? `${faces.length} face${faces.length === 1 ? '' : 's'}` : '0 faces';
+  else pill.textContent = 'Scan faces';
+}
+
+async function processSingleFaceFile(rec, { providedFile = null, rescan = false, forceDownload = false, flushImmediately = false } = {}) {
+  if (!rec || rec.trashed || rec.type !== 'image' || !NATIVE_IMG_EXTS.has(rec.ext)) return { added: 0, ignored: 0, skipped: true };
+
+  if (!forceDownload) {
+    const cached = await isFaceModelCached();
+    if (!cached) return { added: 0, ignored: 0, noModel: true };
+  }
+
+  let file = providedFile;
+  if (!file) {
+    try { file = await getFileFromRec(rec, false); } catch (_) { file = null; }
+  }
+  if (!file) {
+    state.bgSkippedSessionIds.add(rec.id);
+    return { added: 0, ignored: 0, skipped: true };
+  }
+
+  const ok = await ensureFaceWorker();
+  if (!ok) return { added: 0, ignored: 0, error: true };
+  state.cachedModelReady = true;
+
+  if (rescan) {
+    const oldSet = state.facesByFile.get(rec.id);
+    if (oldSet) {
+      for (const fid of oldSet) {
+        const oldF = state.facesById.get(fid);
+        if (oldF && !oldF.ignored) {
+          state.facesById.delete(fid);
+          faceURLCache.revoke(fid);
+          await DB.del('faces', fid);
+        }
+      }
+      state.facesByFile.set(rec.id, new Set(Array.from(oldSet).filter(fid => state.facesById.has(fid))));
+      markCentroidsDirty();
+    }
+  }
+
+  const detected = await detectFacesForFile(file, rec.id);
+  // Refresh centroids right before assigning in case user merged/renamed while worker was busy
+  const cc = getCentroidCache();
+  const fSet = state.facesByFile.get(rec.id) || new Set();
+  let activeCount = Array.from(fSet).filter(fid => { const xf = state.facesById.get(fid); return xf && !xf.ignored; }).length;
+  let newFaces = 0, newIgnored = 0;
+
+  for (const df of detected) {
+    const match = assignDescriptorToPerson(df.descriptor, cc.peopleCentroids, cc.ignoredDescriptors);
+    const faceId = uid('face');
+    if (match.ignored) {
+      const faceRec = { faceId, fileId: rec.id, personId: null, box: df.box, score: df.score, descriptor: df.descriptor, thumbBlob: df.thumbBlob, ignored: true, ignoredReason: 'auto', createdAt: Date.now() };
+      state.facesById.set(faceId, faceRec);
+      fSet.add(faceId);
+      state.faceSaveBuffer.faces.push(faceRec);
+      newIgnored++;
+      continue;
+    }
+    let pid = match.personId;
+    if (!pid) {
+      pid = uid('person');
+      const np = { personId: pid, name: `Person ${cc.nextNum++}`, coverFaceId: faceId, groups: [], createdAt: Date.now() };
+      state.peopleById.set(pid, np);
+      state.faceSaveBuffer.people.push(np);
+      cc.peopleCentroids.push({ personId: pid, named: false, centroid: df.descriptor.slice(), count: 1 });
+    } else {
+      const pc = cc.peopleCentroids.find(x => x.personId === pid);
+      if (pc) {
+        const n = pc.count;
+        for (let k = 0; k < pc.centroid.length; k++) pc.centroid[k] = (pc.centroid[k] * n + df.descriptor[k]) / (n + 1);
+        pc.count = n + 1;
+      }
+    }
+    const faceRec = { faceId, fileId: rec.id, personId: pid, box: df.box, score: df.score, descriptor: df.descriptor, thumbBlob: df.thumbBlob, ignored: false, createdAt: Date.now() };
+    state.facesById.set(faceId, faceRec);
+    fSet.add(faceId);
+    state.faceSaveBuffer.faces.push(faceRec);
+    newFaces++;
+    activeCount++;
+  }
+
+  state.facesByFile.set(rec.id, fSet);
+  rec.faceScanned = true;
+  rec.faceCount = activeCount;
+  state.faceSaveBuffer.files.push(rec);
+  state.faceDirtySaveCount++;
+
+  if (flushImmediately || state.faceDirtySaveCount >= 5) {
+    await flushFaceSaveBuffer();
+  }
+  return { added: newFaces, ignored: newIgnored, skipped: false };
+}
+
+function enqueueFacePhotoScan(rec, { fileObj = null, forceDownload = false, rescan = false, replaceAutoOpen = false } = {}) {
+  if (!rec || rec.trashed || rec.type !== 'image' || !NATIVE_IMG_EXTS.has(rec.ext)) return Promise.resolve({ skipped: true });
+  if (!rescan && rec.faceScanned) return Promise.resolve({ skipped: true, already: true });
+
+  // Deduplicate existing queued item
+  const existing = state.facePriorityQueue.find(j => j.fileId === rec.id);
+  if (existing) {
+    if (fileObj) existing.fileObj = fileObj;
+    if (forceDownload) existing.forceDownload = true;
+    if (rescan) existing.rescan = true;
+    return new Promise(resolve => existing.resolvers.push(resolve));
+  }
+
+  // Drop stale auto-on-open items when flipping rapidly through photos in Lightbox
+  if (replaceAutoOpen) {
+    for (let i = state.facePriorityQueue.length - 1; i >= 0; i--) {
+      const qj = state.facePriorityQueue[i];
+      if (qj.autoOpen) {
+        state.faceStatusMap.delete(qj.fileId);
+        qj.resolvers.forEach(r => r({ skipped: true, superseded: true }));
+        state.facePriorityQueue.splice(i, 1);
+      }
+    }
+  }
+
+  state.faceStatusMap.set(rec.id, 'queued');
+  return new Promise(resolve => {
+    state.facePriorityQueue.unshift({
+      fileId: rec.id,
+      fileObj,
+      forceDownload,
+      rescan,
+      autoOpen: !!replaceAutoOpen,
+      resolvers: [resolve]
+    });
+    updateLightboxFacePill(state.filteredItems[state.lbIdx]);
+    updateBgFaceDock(rec.name);
+    pumpFaceQueue();
+  });
+}
+
+function findNextBgFaceCandidate() {
+  for (const r of state.filesById.values()) {
+    if (r.trashed || r.type !== 'image' || !NATIVE_IMG_EXTS.has(r.ext) || r.faceScanned) continue;
+    if (state.bgSkippedSessionIds.has(r.id)) continue;
+    const root = state.rootsById.get(r.rootId);
+    if (!root || root.status !== 'connected') continue;
+    return r;
+  }
+  return null;
+}
+
+function scheduleBgFaceTick(delayMs = null) {
+  clearBgFaceTimers();
+  if (!state.bgFaceScanEnabled || state.bgFacePaused || state.faceScanActive || state.scanActive) return;
+  if (state.faceJobInFlight) return;
+  const wait = delayMs === null ? getBgPaceDelayMs() : delayMs;
+  state.bgFaceTimer = setTimeout(() => {
+    state.bgFaceTimer = null;
+    if (typeof window.requestIdleCallback === 'function' && state.bgScanPace !== 'fast') {
+      state.bgIdleId = window.requestIdleCallback(() => { state.bgIdleId = null; pumpFaceQueue(); }, { timeout: 2000 });
+    } else {
+      pumpFaceQueue();
+    }
+  }, wait);
+}
+
+async function pumpFaceQueue() {
+  if (state.faceJobInFlight || state.faceScanActive) return;
+
+  // Priority #1: interactive / on-open single photo scan
+  if (state.facePriorityQueue.length > 0) {
+    const job = state.facePriorityQueue.shift();
+    const rec = state.filesById.get(job.fileId);
+    if (!rec || rec.trashed) {
+      state.faceStatusMap.delete(job.fileId);
+      job.resolvers.forEach(r => r({ skipped: true }));
+      return scheduleBgFaceTick(20);
+    }
+    state.faceJobInFlight = true;
+    state.faceStatusMap.set(rec.id, 'scanning');
+    updateLightboxFacePill(state.filteredItems[state.lbIdx]);
+    updateBgFaceDock(rec.name);
+    let res = { added: 0, ignored: 0 };
+    try {
+      res = await processSingleFaceFile(rec, {
+        providedFile: job.fileObj,
+        rescan: job.rescan,
+        forceDownload: job.forceDownload,
+        flushImmediately: true
+      });
+      state.faceStatusMap.set(rec.id, res.error ? 'error' : 'done');
+      if (res.added > 0) {
+        state.bgSessionNewFaces += res.added;
+        state.bgNewFacesSincePeopleRender += res.added;
+        updateNavCounts();
+      }
+      if (job.forceDownload && res.noModel) toast('Face AI model unavailable offline.');
+    } catch (e) {
+      state.faceStatusMap.set(rec.id, 'error');
+      res = { added: 0, ignored: 0, error: true };
+    } finally {
+      state.faceJobInFlight = false;
+      job.resolvers.forEach(r => r(res));
+      // Refresh Lightbox UI ONLY for the currently open photo
+      const cur = state.filteredItems[state.lbIdx];
+      if (cur) updateLightboxFacePill(cur);
+      if (cur && cur.id === rec.id && state.lbShowInfo) renderLightboxInfo();
+      updateBgFaceDock('');
+      if (state.facePriorityQueue.length > 0) setTimeout(pumpFaceQueue, 0);
+      else if (state.bgFaceScanEnabled && !state.bgFacePaused && !state.scanActive) scheduleBgFaceTick();
+    }
+    return;
+  }
+
+  // Priority #2: gentle decoupled background queue
+  if (!state.bgFaceScanEnabled || state.bgFacePaused || state.scanActive) {
+    await flushFaceSaveBuffer();
+    updateBgFaceDock('');
+    return;
+  }
+  const modelReady = await isFaceModelCached();
+  if (!modelReady) {
+    updateBgFaceDock('');
+    return;
+  }
+  const nextRec = findNextBgFaceCandidate();
+  if (!nextRec) {
+    await flushFaceSaveBuffer();
+    updateBgFaceDock('');
+    return;
+  }
+
+  state.faceJobInFlight = true;
+  state.faceStatusMap.set(nextRec.id, 'scanning');
+  updateBgFaceDock(nextRec.name);
+  try {
+    const res = await processSingleFaceFile(nextRec, { flushImmediately: false });
+    state.faceStatusMap.set(nextRec.id, res.error ? 'error' : 'done');
+    state.bgSessionProcessed++;
+    if (res.added > 0) {
+      state.bgSessionNewFaces += res.added;
+      state.bgNewFacesSincePeopleRender += res.added;
+      updateNavCounts();
+    }
+  } catch (_) {
+    state.faceStatusMap.set(nextRec.id, 'error');
+    state.bgSkippedSessionIds.add(nextRec.id);
+  } finally {
+    state.faceJobInFlight = false;
+    const cur = state.filteredItems[state.lbIdx];
+    if (cur && cur.id === nextRec.id) {
+      updateLightboxFacePill(cur);
+      if (state.lbShowInfo) renderLightboxInfo();
+    }
+    updateBgFaceDock('');
+    scheduleBgFaceTick();
+  }
+}
+
+async function startFaceScan(rescanAll = false) {
+  if (state.faceScanActive) return;
+  if (rescanAll) state.bgSkippedSessionIds.clear();
+  const targets = Array.from(state.filesById.values()).filter(r =>
+    !r.trashed && r.type === 'image' && NATIVE_IMG_EXTS.has(r.ext) && (rescanAll || !r.faceScanned)
+  );
+  if (!targets.length) return toast('All supported photos are already scanned for faces.');
+
+  // Pause gentle BG loop cleanly and wait for any single in-flight detection to complete
+  clearBgFaceTimers();
+  state.faceScanActive = true;
+  state.faceScanAbort = false;
+  updateBgFaceDock('');
+  while (state.faceJobInFlight) await new Promise(r => setTimeout(r, 40));
+
+  setTaskDock(true, 'Loading Face AI', 'Caching / loading @vladmandic/human…', 5, () => { state.faceScanAbort = true; });
+  const ok = await ensureFaceWorker();
+  if (!ok) {
+    state.faceScanActive = false;
+    setTaskDock(false);
+    scheduleBgFaceTick(1200);
+    return;
+  }
+  state.cachedModelReady = true;
+
+  let newFaces = 0, newIgnored = 0, processed = 0;
   try {
     for (const rec of targets) {
       if (state.faceScanAbort) break;
@@ -2331,85 +2789,26 @@ async function startFaceScan(rescanAll = false) {
       setTaskDock(true, 'Scanning Faces', `${processed} / ${targets.length} · ${rec.name}`, (processed / targets.length) * 100, () => { state.faceScanAbort = true; });
       await new Promise(r => setTimeout(r, 0));
 
-      let file;
-      try { file = await getFileFromRec(rec, false); } catch (_) { continue; }
-      if (!file) continue;
-
-      if (rescanAll) {
-        const oldSet = state.facesByFile.get(rec.id);
-        if (oldSet) {
-          for (const fid of oldSet) {
-            const oldF = state.facesById.get(fid);
-            if (oldF && !oldF.ignored) {
-              state.facesById.delete(fid);
-              faceURLCache.revoke(fid);
-              await DB.del('faces', fid);
-            }
-          }
-          state.facesByFile.set(rec.id, new Set(Array.from(oldSet).filter(fid => state.facesById.has(fid))));
-        }
-      }
-
-      const detected = await detectFacesForFile(file, rec.id);
-      const fSet = state.facesByFile.get(rec.id) || new Set();
-      let activeCount = 0;
-
-      for (const df of detected) {
-        const match = assignDescriptorToPerson(df.descriptor, peopleCentroids, ignoredDescriptors);
-        const faceId = uid('face');
-        if (match.ignored) {
-          const faceRec = { faceId, fileId: rec.id, personId: null, box: df.box, score: df.score, descriptor: df.descriptor, thumbBlob: df.thumbBlob, ignored: true, ignoredReason: 'auto', createdAt: Date.now() };
-          state.facesById.set(faceId, faceRec);
-          fSet.add(faceId);
-          saveFaces.push(faceRec);
-          newIgnored++;
-          continue;
-        }
-        let pid = match.personId;
-        if (!pid) {
-          pid = uid('person');
-          const np = { personId: pid, name: `Person ${nextNum++}`, coverFaceId: faceId, groups: [], createdAt: Date.now() };
-          state.peopleById.set(pid, np);
-          savePeople.push(np);
-          peopleCentroids.push({ personId: pid, named: false, centroid: df.descriptor.slice(), count: 1 });
-        } else {
-          const pc = peopleCentroids.find(x => x.personId === pid);
-          if (pc) {
-            const n = pc.count;
-            for (let k = 0; k < pc.centroid.length; k++) pc.centroid[k] = (pc.centroid[k] * n + df.descriptor[k]) / (n + 1);
-            pc.count = n + 1;
-          }
-        }
-        const faceRec = { faceId, fileId: rec.id, personId: pid, box: df.box, score: df.score, descriptor: df.descriptor, thumbBlob: df.thumbBlob, ignored: false, createdAt: Date.now() };
-        state.facesById.set(faceId, faceRec);
-        fSet.add(faceId);
-        saveFaces.push(faceRec);
-        newFaces++;
-        activeCount++;
-      }
-
-      state.facesByFile.set(rec.id, fSet);
-      rec.faceScanned = true;
-      rec.faceCount = activeCount;
-      saveFiles.push(rec);
-
-      if (saveFiles.length >= 20) {
-        await DB.putMany('people', savePeople.splice(0));
-        await DB.putMany('faces', saveFaces.splice(0));
-        await DB.putMany('files', saveFiles.splice(0));
+      state.faceJobInFlight = true;
+      try {
+        const res = await processSingleFaceFile(rec, { rescan: rescanAll, forceDownload: true, flushImmediately: false });
+        newFaces += res.added || 0;
+        newIgnored += res.ignored || 0;
+        if (state.faceDirtySaveCount >= 10) await flushFaceSaveBuffer();
+      } finally {
+        state.faceJobInFlight = false;
       }
     }
-    if (savePeople.length) await DB.putMany('people', savePeople);
-    if (saveFaces.length) await DB.putMany('faces', saveFaces);
-    if (saveFiles.length) await DB.putMany('files', saveFiles);
-
+    await flushFaceSaveBuffer();
     toast(state.faceScanAbort
       ? `Face scan paused at ${processed} photos (${newFaces} faces saved).`
       : `Face scan finished: ${newFaces} faces added${newIgnored ? `, ${newIgnored} auto-ignored` : ''}.`);
   } finally {
     state.faceScanActive = false;
+    state.bgNewFacesSincePeopleRender = 0;
     setTaskDock(false);
     updateNavCounts();
+    updateBgFaceDock('');
     if (state.view === 'people' || state.view === 'personDetail') refreshAllUI(false);
   }
 }
@@ -2472,6 +2871,7 @@ async function reclusterUnnamedFaces() {
   }
   await DB.putMany('people', newPeople);
   await DB.putMany('faces', unnamedFaces);
+  markCentroidsDirty();
   updateNavCounts();
   renderPeopleView($('contentScroll'));
   toast(`Re-clustered ${unnamedFaces.length} unnamed face(s) into ${newPeople.length} group(s).`);
@@ -2488,6 +2888,9 @@ async function resetPeopleData() {
   state.selectedPeopleIds.clear();
   state.selectedFaceIds.clear();
   state.lastMergeUndo = null;
+  state.bgSessionNewFaces = 0;
+  state.bgNewFacesSincePeopleRender = 0;
+  markCentroidsDirty();
   faceURLCache.clearAll();
   await DB.clear('faces');
   await DB.clear('people');
@@ -2807,6 +3210,7 @@ async function mergePeople(sourceIds, targetId, { newName } = {}) {
   }
 
   state.lastMergeUndo = { targetId, prevTargetName, prevTargetCover, prevTargetGroups, prevPeople, movedFaces };
+  markCentroidsDirty();
   state.selectedPeopleIds.clear();
   state.personMergeMode = false;
   updateNavCounts();
@@ -2832,6 +3236,7 @@ async function undoLastMerge() {
     if (f) { f.personId = mf.prevPersonId; restore.push(f); }
   }
   await DB.putMany('faces', restore);
+  markCentroidsDirty();
   updateNavCounts();
   refreshAllUI(false);
   toast('Undid last merge.');
@@ -2867,6 +3272,7 @@ async function ignoreFacesByIds(faceIds, reason = 'manual') {
     }
   }
   state.selectedFaceIds.clear();
+  markCentroidsDirty();
   updateNavCounts();
   toastWithAction(`Marked ${updated.length} face(s) as not tracked.`, 'Undo', () => restoreIgnoredFaces(updated.map(x => x.faceId)), 8000);
 }
@@ -2907,6 +3313,7 @@ async function restoreIgnoredFaces(faceIds) {
   }
   if (newPeople.length) await DB.putMany('people', newPeople);
   if (updated.length) await DB.putMany('faces', updated);
+  markCentroidsDirty();
   updateNavCounts();
   refreshAllUI(false);
   toast(`Restored ${updated.length} face(s).`);
@@ -3196,6 +3603,7 @@ function openRenamePersonModal(personId, onDone) {
         p.name = name;
         p.groups = Array.from(selectedGroups);
         await DB.put('people', p);
+        markCentroidsDirty();
         closeModal();
         updateNavCounts();
         if (onDone) onDone();
@@ -3375,6 +3783,7 @@ async function moveFacesToPerson(faceIds, targetId, newName) {
     else if (!rem.some(x => x.faceId === op.coverFaceId)) { op.coverFaceId = rem[0].faceId; await DB.put('people', op); }
   }
   state.selectedFaceIds.clear();
+  markCentroidsDirty();
   updateNavCounts();
   const t = state.peopleById.get(tid);
   toast(`Moved ${updated.length} face(s) to "${t ? t.name : 'person'}".`);
@@ -4052,7 +4461,10 @@ async function renderPeopleView(cs = $('contentScroll')) {
   const recentMeta = getRecentFaceMeta();
   const recentPersonCount = allEntries.filter(e => e.isRecent).length;
 
-  // Top AI Control Panel
+  const pStats = getFaceScanProgressStats();
+  state.bgNewFacesSincePeopleRender = 0;
+
+  // Top AI Control Panel (decoupled from folder refresh)
   const topPanel = `
     <div class="panel">
       <div class="panel-info">
@@ -4064,13 +4476,26 @@ async function renderPeopleView(cs = $('contentScroll')) {
         </span>
       </div>
       <div class="row-flex">
+        <label class="toggle-pill ${state.bgFaceScanEnabled ? 'on' : ''}" title="Gently scan unscanned photos when idle (decoupled from folder Refresh; requires cached model)">
+          <input type="checkbox" id="chkBgFaceQuick" ${state.bgFaceScanEnabled ? 'checked' : ''} /> BG Auto
+        </label>
+        <label class="toggle-pill ${state.scanFaceOnOpen ? 'on' : ''}" title="Scan an unscanned photo right when you open it in the viewer">
+          <input type="checkbox" id="chkOnOpenQuick" ${state.scanFaceOnOpen ? 'checked' : ''} /> On Open
+        </label>
         <label style="display:flex;align-items:center;gap:5px;font-size:12px;color:var(--text-muted);" title="Higher = stricter face matching">
           Match <strong id="threshLbl">${state.faceThreshold.toFixed(2)}</strong>
-          <input type="range" id="faceThresh" min="0.45" max="0.82" step="0.01" value="${state.faceThreshold}" style="width:76px;accent-color:var(--primary)" />
+          <input type="range" id="faceThresh" min="0.45" max="0.82" step="0.01" value="${state.faceThreshold}" style="width:72px;accent-color:var(--primary)" />
         </label>
         ${state.lastMergeUndo ? `<button class="btn btn-sm btn-outline" id="btnUndoMerge">Undo Merge</button>` : ''}
         <button class="btn btn-sm btn-outline" id="btnRecluster" ${state.facesById.size ? '' : 'disabled'}>Re-cluster</button>
-        <button class="btn btn-sm btn-primary" id="btnScanFaces" ${state.faceScanActive ? 'disabled' : ''}>${scannedImages < totalImages ? 'Scan Faces' : 'Rescan'}</button>
+        <button class="btn btn-sm btn-primary" id="btnScanFaces" ${state.faceScanActive ? 'disabled' : ''}>${scannedImages < totalImages ? `Scan Now (${(totalImages - scannedImages).toLocaleString()})` : 'Rescan All'}</button>
+      </div>
+    </div>
+    <div class="people-bg-banner" id="peopleBgLiveBar" style="display:${(state.bgFaceScanEnabled && pStats.pending > 0) ? 'flex' : 'none'};">
+      <span id="peopleBgLiveText">${state.bgFacePaused ? `Background paused (${pStats.scanned}/${pStats.total} scanned)` : `Background scanning: ${pStats.scanned}/${pStats.total}`}</span>
+      <div class="row-flex" style="gap:6px;">
+        <button class="btn btn-sm btn-primary" id="peopleBgLiveRefresh" style="display:none;height:25px;font-size:11.5px;">Refresh People</button>
+        <button class="btn btn-sm btn-outline" id="peopleBgPauseBtn" style="height:25px;font-size:11.5px;">${state.bgFacePaused ? 'Resume BG' : 'Pause BG'}</button>
       </div>
     </div>
   `;
@@ -4530,7 +4955,45 @@ function renderPersonMatchesBar(mount, person, faces) {
   }
 }
 
+async function toggleBgFaceScan(enable) {
+  state.bgFaceScanEnabled = !!enable;
+  state.bgFacePaused = false;
+  await DB.put('settings', { key: 'bgFaceScanEnabled', value: state.bgFaceScanEnabled });
+  if (state.bgFaceScanEnabled) {
+    const ready = await isFaceModelCached();
+    if (!ready) {
+      toast('Model not cached yet — click "Scan Now" once to cache ~7 MB, then BG Auto runs offline.', 6000);
+    } else {
+      state.bgSkippedSessionIds.clear();
+      scheduleBgFaceTick(200);
+      toast('Background face scan enabled (runs gently when idle).');
+    }
+  } else {
+    clearBgFaceTimers();
+    await flushFaceSaveBuffer();
+    toast('Background face scan turned off.');
+  }
+  updateBgFaceDock('');
+}
+
 function wirePeoplePanelButtons() {
+  if ($('chkBgFaceQuick')) $('chkBgFaceQuick').onchange = async e => {
+    await toggleBgFaceScan(e.target.checked);
+    e.target.closest('.toggle-pill')?.classList.toggle('on', e.target.checked);
+  };
+  if ($('chkOnOpenQuick')) $('chkOnOpenQuick').onchange = async e => {
+    state.scanFaceOnOpen = e.target.checked;
+    await DB.put('settings', { key: 'scanFaceOnOpen', value: state.scanFaceOnOpen });
+    e.target.closest('.toggle-pill')?.classList.toggle('on', e.target.checked);
+    toast(state.scanFaceOnOpen ? 'Photos will scan for faces when opened (once model is cached).' : 'On-open face scan turned off.');
+  };
+  if ($('peopleBgLiveRefresh')) $('peopleBgLiveRefresh').onclick = () => renderPeopleView($('contentScroll'));
+  if ($('peopleBgPauseBtn')) $('peopleBgPauseBtn').onclick = () => {
+    state.bgFacePaused = !state.bgFacePaused;
+    if (!state.bgFacePaused) scheduleBgFaceTick(150);
+    else clearBgFaceTimers();
+    updateBgFaceDock('');
+  };
   if ($('faceThresh')) $('faceThresh').oninput = e => {
     state.faceThreshold = parseFloat(e.target.value);
     $('threshLbl').textContent = state.faceThreshold.toFixed(2);
@@ -5259,11 +5722,24 @@ async function renderSettingsView(cs) {
   const stats = await getOfflineModelCacheStats();
   cs.innerHTML = `
     <div class="panel-col">
-      <strong style="font-size:15px;">Face Recognition &amp; Auto-Scan</strong>
+      <strong style="font-size:15px;">Face Scanning Modes (Decoupled from Folder Refresh)</strong>
+      <span style="font-size:12px;color:var(--text-muted);line-height:1.45;">Refreshing folders (<strong>Scan</strong>) only updates files, dates, places, and thumbnails. Face detection runs independently below—never auto-downloading models without clicking <strong>Scan Now</strong> first.</span>
       <label class="row-flex" style="font-size:13px;cursor:pointer;">
-        <input type="checkbox" id="stAutoScan" ${state.autoScanFaces?'checked':''} style="accent-color:var(--primary)" />
-        <span>Auto-scan new photos for faces after folder scan (only runs if AI model is already cached offline; prompts for 500+ photos)</span>
+        <input type="checkbox" id="stOnOpenScan" ${state.scanFaceOnOpen?'checked':''} style="accent-color:var(--primary)" />
+        <span><strong>Scan when opening a picture</strong> — detects faces on-demand for the photo currently open in the viewer (prioritized over background queue)</span>
       </label>
+      <label class="row-flex" style="font-size:13px;cursor:pointer;">
+        <input type="checkbox" id="stBgFaceScan" ${state.bgFaceScanEnabled?'checked':''} style="accent-color:var(--primary)" />
+        <span><strong>Gentle background face scan</strong> — works through unscanned photos one at a time while idle without flickering your UI</span>
+      </label>
+      <div class="row-flex" style="font-size:13px;">
+        <span>Background pace:</span>
+        <select id="stBgPace" class="select-pill">
+          <option value="gentle" ${state.bgScanPace==='gentle'?'selected':''}>Gentle (300 ms idle pause — smoothest)</option>
+          <option value="balanced" ${state.bgScanPace==='balanced'?'selected':''}>Balanced (80 ms pause)</option>
+          <option value="fast" ${state.bgScanPace==='fast'?'selected':''}>Fast (continuous worker)</option>
+        </select>
+      </div>
       <label class="row-flex" style="font-size:13px;cursor:pointer;">
         <input type="checkbox" id="stAutoIgn" ${state.autoIgnoreSimilar?'checked':''} style="accent-color:var(--primary)" />
         <span>Auto-suppress new faces matching Ignored faces above strict threshold</span>
@@ -5302,7 +5778,9 @@ async function renderSettingsView(cs) {
     </div>
   `;
 
-  $('stAutoScan').onchange = e => { state.autoScanFaces = e.target.checked; DB.put('settings', { key: 'autoScanFaces', value: state.autoScanFaces }); };
+  $('stOnOpenScan').onchange = e => { state.scanFaceOnOpen = e.target.checked; DB.put('settings', { key: 'scanFaceOnOpen', value: state.scanFaceOnOpen }); };
+  $('stBgFaceScan').onchange = e => toggleBgFaceScan(e.target.checked);
+  $('stBgPace').onchange = e => { state.bgScanPace = e.target.value; DB.put('settings', { key: 'bgScanPace', value: state.bgScanPace }); updateBgFaceDock(''); };
   $('stAutoIgn').onchange = e => { state.autoIgnoreSimilar = e.target.checked; DB.put('settings', { key: 'autoIgnoreSimilar', value: state.autoIgnoreSimilar }); };
   $('stTh').oninput = e => { state.faceThreshold = +e.target.value; $('stThV').textContent = state.faceThreshold.toFixed(2); DB.put('settings', { key: 'faceThreshold', value: state.faceThreshold }); };
   $('stIg').oninput = e => { state.ignoreThreshold = +e.target.value; $('stIgV').textContent = state.ignoreThreshold.toFixed(2); DB.put('settings', { key: 'ignoreThreshold', value: state.ignoreThreshold }); };
@@ -5311,8 +5789,13 @@ async function renderSettingsView(cs) {
   $('btnClrHuman').onclick = async () => {
     const all = await DB.getAll('assetCache');
     for (const a of all) if (a.url && a.url.includes('@vladmandic/human')) await DB.del('assetCache', a.url);
+    clearBgFaceTimers();
+    state.bgFaceScanEnabled = false;
+    state.cachedModelReady = false;
+    DB.put('settings', { key: 'bgFaceScanEnabled', value: false });
     if (state.faceWorker) { state.faceWorker.terminate(); state.faceWorker = null; state.faceWorkerReady = false; }
     state.useMainThreadHuman = false;
+    updateBgFaceDock('');
     toast('Cleared Face AI model cache.');
     renderSettingsView(cs);
   };
@@ -5366,7 +5849,9 @@ function exportBackupJson() {
       faceThreshold: state.faceThreshold,
       ignoreThreshold: state.ignoreThreshold,
       autoIgnoreSimilar: state.autoIgnoreSimilar,
-      autoScanFaces: state.autoScanFaces
+      bgFaceScanEnabled: state.bgFaceScanEnabled,
+      scanFaceOnOpen: state.scanFaceOnOpen,
+      bgScanPace: state.bgScanPace
     },
     fileMeta,
     faceAssignments
@@ -5443,11 +5928,15 @@ async function importBackupJson(file) {
           }
         }
       }
-      if (chgFaces.length) await DB.putMany('faces', chgFaces);
+      if (chgFaces.length) { await DB.putMany('faces', chgFaces); markCentroidsDirty(); }
     }
     if (data.settings) {
-      for (const k of ['faceThreshold', 'ignoreThreshold', 'autoIgnoreSimilar', 'autoScanFaces']) {
+      for (const k of ['faceThreshold', 'ignoreThreshold', 'autoIgnoreSimilar', 'bgFaceScanEnabled', 'scanFaceOnOpen', 'bgScanPace']) {
         if (k in data.settings) { state[k] = data.settings[k]; await DB.put('settings', { key: k, value: data.settings[k] }); }
+      }
+      if ('autoScanFaces' in data.settings && !('bgFaceScanEnabled' in data.settings)) {
+        state.bgFaceScanEnabled = !!data.settings.autoScanFaces;
+        await DB.put('settings', { key: 'bgFaceScanEnabled', value: state.bgFaceScanEnabled });
       }
     }
     updatePlaceFilterOptions();
@@ -5510,7 +5999,18 @@ async function renderLightbox() {
       <div style="font-size:13px;">${file ? `Preview unavailable for .${escHtml(rec.ext.toUpperCase())} in browser.` : 'Source folder disconnected — showing cached thumbnail.'}</div>
     </div>`;
   }
+  updateLightboxFacePill(rec);
   if (state.lbShowInfo) renderLightboxInfo();
+
+  // Priority On-Open face scan: passes the already-opened File object (no double disk read!)
+  if (file && rec.type === 'image' && NATIVE_IMG_EXTS.has(rec.ext) && !rec.faceScanned && state.scanFaceOnOpen && !state.faceScanActive) {
+    isFaceModelCached().then(ready => {
+      if (!ready) return;
+      const cur = state.filteredItems[state.lbIdx];
+      if (!cur || cur.id !== rec.id || cur.faceScanned) return;
+      enqueueFacePhotoScan(rec, { fileObj: file, forceDownload: false, replaceAutoOpen: true });
+    });
+  }
 }
 
 function renderLightboxInfo() {
@@ -5553,12 +6053,19 @@ function renderLightboxInfo() {
     </div>
 
     <div class="info-block">
-      <div class="info-label"><span>People in Photo (${faces.length})</span></div>
-      ${faces.length ? `<div style="display:flex;flex-direction:column;gap:7px;" id="lbFaceList"></div>` : `<span style="font-size:12px;color:var(--text-muted);">${rec.faceScanned ? 'No faces detected' : 'Not scanned for faces yet'}</span>`}
+      <div class="info-label">
+        <span>People in Photo (${faces.length})</span>
+        ${rec.type === 'image' && NATIVE_IMG_EXTS.has(rec.ext) ? `<button class="btn-sm btn-outline" id="lbScanThis" style="height:22px;padding:0 7px;font-size:11px;" ${state.faceStatusMap.get(rec.id)==='scanning'?'disabled':''}>${state.faceStatusMap.get(rec.id)==='scanning' ? 'Scanning…' : (rec.faceScanned ? 'Rescan' : 'Scan photo')}</button>` : ''}
+      </div>
+      ${faces.length ? `<div style="display:flex;flex-direction:column;gap:7px;" id="lbFaceList"></div>` : `<span style="font-size:12px;color:var(--text-muted);">${state.faceStatusMap.get(rec.id)==='scanning' ? 'Detecting faces locally in Web Worker…' : (rec.faceScanned ? 'No faces detected' : 'Not scanned for faces yet')}</span>`}
     </div>
   `;
 
   if ($('lbSetPin')) $('lbSetPin').onclick = () => openAddPinModal(rec.lat.toFixed(5), rec.lon.toFixed(5));
+  if ($('lbScanThis')) $('lbScanThis').onclick = () => {
+    enqueueFacePhotoScan(rec, { forceDownload: true, rescan: !!rec.faceScanned });
+    renderLightboxInfo();
+  };
   if ($('lbPlaceChip')) $('lbPlaceChip').onclick = () => { closeLightbox(); setView('placeDetail', { placeGroupBy: 'city', activePlaceKey: rec.place.city }); };
   $('lbEditTags').onclick = () => openTagsModal([rec.id]);
   $('lbEditAlbums').onclick = () => openAlbumsModal([rec.id]);
@@ -5641,7 +6148,10 @@ async function loadStateFromDB() {
   if (typeof setMap.get('faceThreshold') === 'number') state.faceThreshold = setMap.get('faceThreshold');
   if (typeof setMap.get('ignoreThreshold') === 'number') state.ignoreThreshold = setMap.get('ignoreThreshold');
   if (typeof setMap.get('autoIgnoreSimilar') === 'boolean') state.autoIgnoreSimilar = setMap.get('autoIgnoreSimilar');
-  if (typeof setMap.get('autoScanFaces') === 'boolean') state.autoScanFaces = setMap.get('autoScanFaces');
+  if (typeof setMap.get('bgFaceScanEnabled') === 'boolean') state.bgFaceScanEnabled = setMap.get('bgFaceScanEnabled');
+  else if (typeof setMap.get('autoScanFaces') === 'boolean') state.bgFaceScanEnabled = setMap.get('autoScanFaces');
+  if (typeof setMap.get('scanFaceOnOpen') === 'boolean') state.scanFaceOnOpen = setMap.get('scanFaceOnOpen');
+  if (typeof setMap.get('bgScanPace') === 'string') state.bgScanPace = setMap.get('bgScanPace');
   if (Array.isArray(setMap.get('savedPins'))) state.savedPins = setMap.get('savedPins');
   if (Array.isArray(setMap.get('customCategories'))) state.customCategories = setMap.get('customCategories');
 
@@ -5746,6 +6256,23 @@ function wireUI() {
   };
   $('selClear').onclick = () => { state.selectedIds.clear(); syncSelectionBar(); refreshAllUI(false); };
 
+  // Decoupled Background Face Dock controls
+  $('btnBgFaceToggle').onclick = () => {
+    state.bgFacePaused = !state.bgFacePaused;
+    if (!state.bgFacePaused) scheduleBgFaceTick(150);
+    else { clearBgFaceTimers(); flushFaceSaveBuffer(); }
+    updateBgFaceDock('');
+  };
+  $('btnBgFaceStop').onclick = () => toggleBgFaceScan(false);
+  $('lbFaceStatus').onclick = () => {
+    if (!state.lbShowInfo) $('lbInfo').click();
+    const rec = state.filteredItems[state.lbIdx];
+    if (rec && !rec.faceScanned && state.faceStatusMap.get(rec.id) !== 'scanning' && state.faceStatusMap.get(rec.id) !== 'queued') {
+      enqueueFacePhotoScan(rec, { forceDownload: true });
+    }
+  };
+  window.addEventListener('pagehide', () => { flushFaceSaveBuffer(); });
+
   // Modal close
   $('modalClose').onclick = closeModal;
   $('modalBackdrop').onclick = e => { if (e.target === $('modalBackdrop')) closeModal(); };
@@ -5819,6 +6346,8 @@ function wireUI() {
     updateSourceFilterOptions();
     updatePlaceFilterOptions();
     refreshAllUI(true);
+    updateBgFaceDock('');
+    if (state.bgFaceScanEnabled) scheduleBgFaceTick(2500);
   } catch (e) {
     console.error('Boot error:', e);
     toast(`Startup error: ${e.message}`, 8000);
