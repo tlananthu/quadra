@@ -1147,6 +1147,22 @@ const state = {
   lbKeySeq: 0
 };
 
+
+/* ==================== OVERNIGHT WAKE LOCK ==================== */
+let _wakeLockSentinel = null;
+async function acquireWakeLock() {
+  if (!('wakeLock' in navigator) || _wakeLockSentinel) return;
+  try {
+    _wakeLockSentinel = await navigator.wakeLock.request('screen');
+    _wakeLockSentinel.addEventListener('release', () => { _wakeLockSentinel = null; });
+  } catch (_) {}
+}
+async function releaseWakeLock() {
+  if (!_wakeLockSentinel) return;
+  try { await _wakeLockSentinel.release(); } catch (_) {}
+  _wakeLockSentinel = null;
+}
+
 /* ==================== TOASTS & MODALS ==================== */
 function toast(msg, duration = 3800) {
   const el = document.createElement('div');
@@ -2781,6 +2797,7 @@ async function scanRoot(rootId, silentAutoCheck = false) {
   state.scanActive = true;
   state.activeScanningRootId = rootId;
   state.scanAbort = false;
+  acquireWakeLock();
   state.dupGroups = null;
   state.scanFeed = [];
   state.scanFeedFilter = 'all';
@@ -2831,7 +2848,7 @@ async function scanRoot(rootId, silentAutoCheck = false) {
       state.scanLiveStats.processed = i + 1;
 
       const nowTs = Date.now();
-      if (i % 10 === 0 || i === found.length - 1 || nowTs - lastLiveUiTs >= 250) {
+      if (i % 20 === 0 || i === found.length - 1 || nowTs - lastLiveUiTs >= 400) {
         lastLiveUiTs = nowTs;
         setTaskDock(
           true,
@@ -2930,7 +2947,7 @@ async function scanRoot(rootId, silentAutoCheck = false) {
         rec.id
       );
 
-      if (batchFiles.length >= 60) {
+      if (batchFiles.length >= 150) {
         await DB.putMany('files', batchFiles.splice(0));
         await DB.putMany('thumbs', batchThumbs.splice(0));
         updateNavCounts();
@@ -2944,7 +2961,7 @@ async function scanRoot(rootId, silentAutoCheck = false) {
         }
         // Kick background face & object tagging in parallel as soon as a batch is flushed
         if (state.bgFaceScanEnabled && !state.bgFacePaused && !state.faceScanActive) {
-          scheduleBgFaceTick(150);
+          scheduleBgFaceTick(80);
         }
       }
     }
@@ -3052,6 +3069,7 @@ async function scanRoot(rootId, silentAutoCheck = false) {
   } finally {
     state.scanActive = false;
     state.activeScanningRootId = null;
+    if (!state.faceScanActive) releaseWakeLock();
     state.scanLiveStats.active = false;
     state.scanLiveStats.added = added;
     state.scanLiveStats.updated = updated;
@@ -3740,7 +3758,7 @@ async function processSingleFaceFile(rec, { providedFile = null, rescan = false,
   state.faceSaveBuffer.files.push(rec);
   state.faceDirtySaveCount++;
 
-  if (flushImmediately || state.faceDirtySaveCount >= 5) {
+  if (flushImmediately || state.faceDirtySaveCount >= 10) {
     await flushFaceSaveBuffer();
   }
   return { added: newFaces, ignored: newIgnored, objTagsAdded: addedObjTags, skipped: false };
@@ -3920,6 +3938,7 @@ async function startFaceScan(rescanAll = false) {
   clearBgFaceTimers();
   state.faceScanActive = true;
   state.faceScanAbort = false;
+  acquireWakeLock();
   updateBgFaceDock('');
   while (state.faceJobInFlight) await new Promise(r => setTimeout(r, 40));
 
@@ -3958,6 +3977,7 @@ async function startFaceScan(rescanAll = false) {
   } finally {
     state.faceScanActive = false;
     state.bgNewFacesSincePeopleRender = 0;
+    if (!state.scanActive) releaseWakeLock();
     setTaskDock(false);
     updateNavCounts();
     updateBgFaceDock('');
