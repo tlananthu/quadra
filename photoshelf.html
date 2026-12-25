@@ -1071,6 +1071,7 @@ const state = {
   autoIgnoreSimilar: false,
   bgFaceScanEnabled: false,     // Gentle idle background queue (decoupled from folder refresh)
   scanFaceOnOpen: true,         // Priority scan when opening an unscanned photo in viewer
+  autoTagObjects: true,         // Auto-tag vehicles, flowers & animals via @vladmandic/human object model
   bgScanPace: 'gentle',         // gentle (300ms) | balanced (80ms) | fast (0ms)
   savedPins: [],                // [{ id, label, lat, lon, radiusKm }]
   cityAliases: {},              // { lowerFromCity: { fromCity, targetCity, admin1, country, countryCode } }
@@ -2710,7 +2711,7 @@ async function scanRoot(rootId, silentAutoCheck = false) {
   const initialActiveCount = getActiveFiles().length;
   let autoPopulatedFirstBatch = false;
   let lastLiveUiTs = 0;
-  clearBgFaceTimers();
+  // Keep background face tagging running in parallel while indexing new batches
   updateBgFaceDock();
   let added = 0, updated = 0, skipped = 0, moved = 0, removed = 0;
   let disconnectedMidScan = false;
@@ -2862,6 +2863,10 @@ async function scanRoot(rootId, silentAutoCheck = false) {
           autoPopulatedFirstBatch = true;
           state.scanNewSinceGridRender = 0;
           refreshAllUI(false);
+        }
+        // Kick background face & object tagging in parallel as soon as a batch is flushed
+        if (state.bgFaceScanEnabled && !state.bgFacePaused && !state.faceScanActive) {
+          scheduleBgFaceTick(150);
         }
       }
     }
@@ -3136,7 +3141,7 @@ function buildFaceWorkerCode() {
         filter: { enabled: false },
         body: { enabled: false },
         hand: { enabled: false },
-        object: { enabled: false },
+        object: { enabled: true, minConfidence: 0.38, maxDetected: 20, iouThreshold: 0.45 },
         gesture: { enabled: false },
         segmentation: { enabled: false },
         face: {
@@ -3205,9 +3210,10 @@ function buildFaceWorkerCode() {
               thumbBlob
             });
           }
-          self.postMessage({ type: 'result', id: msg.id, faces: facesOut });
+          const objsOut = (res.object || []).map(o => ({ label: o.label, score: o.score || 0 })).filter(o => o.label);
+          self.postMessage({ type: 'result', id: msg.id, faces: facesOut, objects: objsOut });
         } catch (err) {
-          self.postMessage({ type: 'result', id: msg.id, faces: [], error: err.message || String(err) });
+          self.postMessage({ type: 'result', id: msg.id, faces: [], objects: [], error: err.message || String(err) });
         }
       }
     };
@@ -3259,7 +3265,7 @@ async function ensureFaceWorker() {
       const human = new HumanCtor({
         backend: 'webgl', modelBasePath: HUMAN_MODEL_BASE, debug: false,
         filter: { enabled: false }, body: { enabled: false }, hand: { enabled: false },
-        object: { enabled: false }, gesture: { enabled: false }, segmentation: { enabled: false },
+        object: { enabled: true, minConfidence: 0.38, maxDetected: 20, iouThreshold: 0.45 }, gesture: { enabled: false }, segmentation: { enabled: false },
         face: { enabled: true, detector: { rotation: false, maxDetected: 25, minConfidence: 0.35 }, mesh: { enabled: true }, iris: { enabled: false }, emotion: { enabled: false }, description: { enabled: true } }
       });
       await human.load();
@@ -3282,7 +3288,7 @@ async function detectFacesForFile(file, fileId) {
         settled = true;
         state.faceWorker?.removeEventListener('message', handler);
         console.warn('Face detect timed out for', fileId);
-        resolve([]);
+        resolve({ faces: [], objects: [] });
       }, 45000);
       const handler = ev => {
         if (ev.data.type === 'result' && ev.data.id === fileId) {
@@ -3290,7 +3296,7 @@ async function detectFacesForFile(file, fileId) {
           settled = true;
           clearTimeout(timer);
           state.faceWorker?.removeEventListener('message', handler);
-          resolve(ev.data.faces || []);
+          resolve({ faces: ev.data.faces || [], objects: ev.data.objects || [] });
         }
       };
       state.faceWorker.addEventListener('message', handler);
@@ -3318,9 +3324,55 @@ async function detectFacesForFile(file, fileId) {
       if (!thumbBlob || !thumbBlob.size) continue;
       out.push({ box: [bx/w, by/h, bw/w, bh/h], score: f.faceScore || 0.5, descriptor: Array.from(f.embedding), thumbBlob });
     }
-    return out;
+    const objsOut = (res.object || []).map(o => ({ label: o.label, score: o.score || 0 })).filter(o => o.label);
+    return { faces: out, objects: objsOut };
   }
-  return [];
+  return { faces: [], objects: [] };
+}
+
+
+const AUTO_OBJECT_MAP = new Map([
+  // Vehicles
+  ['bicycle', 'vehicle:bicycle'],
+  ['car', 'vehicle:car'],
+  ['motorcycle', 'vehicle:motorcycle'],
+  ['airplane', 'vehicle:airplane'],
+  ['bus', 'vehicle:bus'],
+  ['train', 'vehicle:train'],
+  ['truck', 'vehicle:truck'],
+  ['boat', 'vehicle:boat'],
+  // Animals
+  ['bird', 'animal:bird'],
+  ['cat', 'animal:cat'],
+  ['dog', 'animal:dog'],
+  ['horse', 'animal:horse'],
+  ['sheep', 'animal:sheep'],
+  ['cow', 'animal:cow'],
+  ['elephant', 'animal:elephant'],
+  ['bear', 'animal:bear'],
+  ['zebra', 'animal:zebra'],
+  ['giraffe', 'animal:giraffe'],
+  // Flowers / plants
+  ['potted plant', 'flower:plant'],
+  ['vase', 'flower:vase'],
+  ['flower', 'flower']
+]);
+
+function mapDetectedObjectsToTags(objectsList) {
+  const tags = new Set();
+  for (const obj of (objectsList || [])) {
+    if (!obj || !obj.label) continue;
+    const score = typeof obj.score === 'number' ? obj.score : 0;
+    if (score < 0.42) continue;
+    const lbl = String(obj.label).trim().toLowerCase();
+    const mapped = AUTO_OBJECT_MAP.get(lbl);
+    if (!mapped) continue;
+    tags.add(mapped);
+    if (mapped.startsWith('vehicle:')) tags.add('vehicles');
+    else if (mapped.startsWith('animal:')) tags.add('animals');
+    else if (mapped.startsWith('flower')) tags.add('flowers');
+  }
+  return Array.from(tags);
 }
 
 function assignDescriptorToPerson(descriptor, peopleCentroids, ignoredDescriptors) {
@@ -3435,7 +3487,7 @@ function updateBgFaceDock(activeName = '') {
   if (!show) return;
 
   const isRunning = state.faceJobInFlight && !state.faceScanActive;
-  const isWaitingForRefresh = state.scanActive;
+  const isWaitingForRefresh = false; // parallel mode enabled
   const dot = $('bgFaceDot');
   dot.className = 'bg-face-dot' + (isRunning ? ' active' : ((state.bgFacePaused || isWaitingForRefresh) ? ' paused' : (state.bgFaceScanEnabled && st.connectedUnscanned > 0 ? ' active' : '')));
   dock.classList.toggle('running', isRunning);
@@ -3444,6 +3496,8 @@ function updateBgFaceDock(activeName = '') {
   $('bgFaceFill').style.width = `${Math.max(0, Math.min(100, pct))}%`;
   if (hasHigh && isRunning) {
     $('bgFaceTitle').textContent = 'Scanning photo…';
+  } else if (state.scanActive && isRunning) {
+    $('bgFaceTitle').textContent = `BG Faces (parallel) · ${st.scanned}/${st.total}`;
   } else if (isWaitingForRefresh) {
     $('bgFaceTitle').textContent = 'BG Faces (waiting)';
   } else if (state.bgFacePaused) {
@@ -3538,7 +3592,20 @@ async function processSingleFaceFile(rec, { providedFile = null, rescan = false,
     }
   }
 
-  const detected = await detectFacesForFile(file, rec.id);
+  const detRes = await detectFacesForFile(file, rec.id);
+  const detected = Array.isArray(detRes) ? detRes : (detRes?.faces || []);
+  const detectedObjects = Array.isArray(detRes?.objects) ? detRes.objects : [];
+  let addedObjTags = 0;
+  if (state.autoTagObjects && detectedObjects.length) {
+    const autoTags = mapDetectedObjectsToTags(detectedObjects);
+    if (autoTags.length) {
+      const mergedTags = new Set(rec.tags || []);
+      for (const t of autoTags) {
+        if (!mergedTags.has(t)) { mergedTags.add(t); addedObjTags++; }
+      }
+      rec.tags = Array.from(mergedTags);
+    }
+  }
   // Refresh centroids right before assigning in case user merged/renamed while worker was busy
   const cc = getCentroidCache();
   const fSet = state.facesByFile.get(rec.id) || new Set();
@@ -3588,7 +3655,7 @@ async function processSingleFaceFile(rec, { providedFile = null, rescan = false,
   if (flushImmediately || state.faceDirtySaveCount >= 5) {
     await flushFaceSaveBuffer();
   }
-  return { added: newFaces, ignored: newIgnored, skipped: false };
+  return { added: newFaces, ignored: newIgnored, objTagsAdded: addedObjTags, skipped: false };
 }
 
 function enqueueFacePhotoScan(rec, { fileObj = null, forceDownload = false, rescan = false, replaceAutoOpen = false } = {}) {
@@ -3645,7 +3712,7 @@ function findNextBgFaceCandidate() {
 
 function scheduleBgFaceTick(delayMs = null) {
   clearBgFaceTimers();
-  if (!state.bgFaceScanEnabled || state.bgFacePaused || state.faceScanActive || state.scanActive) return;
+  if (!state.bgFaceScanEnabled || state.bgFacePaused || state.faceScanActive) return;
   if (state.faceJobInFlight) return;
   const wait = delayMs === null ? getBgPaceDelayMs() : delayMs;
   state.bgFaceTimer = setTimeout(() => {
@@ -3702,13 +3769,13 @@ async function pumpFaceQueue() {
       if (cur && cur.id === rec.id && state.lbShowInfo) renderLightboxInfo();
       updateBgFaceDock('');
       if (state.facePriorityQueue.length > 0) setTimeout(pumpFaceQueue, 0);
-      else if (state.bgFaceScanEnabled && !state.bgFacePaused && !state.scanActive) scheduleBgFaceTick();
+      else if (state.bgFaceScanEnabled && !state.bgFacePaused) scheduleBgFaceTick();
     }
     return;
   }
 
-  // Priority #2: gentle decoupled background queue
-  if (!state.bgFaceScanEnabled || state.bgFacePaused || state.scanActive) {
+  // Priority #2: gentle decoupled background queue (runs in parallel with folder scan)
+  if (!state.bgFaceScanEnabled || state.bgFacePaused) {
     await flushFaceSaveBuffer();
     updateBgFaceDock('');
     return;
@@ -3983,19 +4050,50 @@ function getPersonEntries(excludeIds = [], sortCentroid = null) {
     let newestFaceAt = 0;
     let newestPhotoAt = 0;
     let latestWaveFaces = 0;
+    let minFacesInPhoto = Infinity;
+    let totalFacesInPhotos = 0;
+    let countedPhotos = 0;
+    const seenFiles = new Set();
+
     for (const f of faces) {
       const rec = state.filesById.get(f.fileId);
       const addedAt = f.createdAt || rec?.lastModified || 0;
       if (addedAt > newestFaceAt) newestFaceAt = addedAt;
       if (rec && (rec.dateTaken || 0) > newestPhotoAt) newestPhotoAt = rec.dateTaken || 0;
       if (addedAt >= batchCutoff) latestWaveFaces++;
+
+      if (!seenFiles.has(f.fileId)) {
+        seenFiles.add(f.fileId);
+        const fSet = state.facesByFile.get(f.fileId);
+        const activeInPic = fSet
+          ? Array.from(fSet).filter(fid => {
+              const xf = state.facesById.get(fid);
+              return xf && !xf.ignored;
+            }).length
+          : 1;
+        if (activeInPic < minFacesInPhoto) minFacesInPhoto = activeInPic;
+        totalFacesInPhotos += activeInPic;
+        countedPhotos++;
+      }
     }
+    if (!Number.isFinite(minFacesInPhoto)) minFacesInPhoto = 1;
+    const avgFacesInPhoto = countedPhotos ? (totalFacesInPhotos / countedPhotos) : 1;
+
+    // Sort face samples so solo / smaller-group shots show first in preview strips
+    faces.sort((fa, fb) => {
+      const ca = Array.from(state.facesByFile.get(fa.fileId) || []).filter(fid => !state.facesById.get(fid)?.ignored).length || 1;
+      const cb = Array.from(state.facesByFile.get(fb.fileId) || []).filter(fid => !state.facesById.get(fid)?.ignored).length || 1;
+      return ca - cb || (fb.score || 0) - (fa.score || 0);
+    });
+
     entries.push({
       person: p,
       faces,
       centroid,
       coverFace,
-      photoCount: new Set(faces.map(f => f.fileId)).size,
+      photoCount: seenFiles.size,
+      minFacesInPhoto,
+      avgFacesInPhoto,
       named: isNamedPerson(p),
       groups: Array.isArray(p.groups) ? p.groups : [],
       avatarUrl: getFaceThumbUrl(coverFace),
@@ -5825,7 +5923,8 @@ async function renderPeopleView(cs = $('contentScroll')) {
   }
   const sortSolos = list => {
     const arr = list.slice();
-    if (state.peopleSort === 'recent') arr.sort((a, b) => (b.newestFaceAt || 0) - (a.newestFaceAt || 0) || b.photoCount - a.photoCount);
+    if (state.peopleSort === 'solo') arr.sort((a, b) => (a.minFacesInPhoto - b.minFacesInPhoto) || (a.avgFacesInPhoto - b.avgFacesInPhoto) || (b.photoCount - a.photoCount));
+    else if (state.peopleSort === 'recent') arr.sort((a, b) => (b.newestFaceAt || 0) - (a.newestFaceAt || 0) || b.photoCount - a.photoCount);
     else if (state.peopleSort === 'name') arr.sort((a, b) => (a.person.name || '').localeCompare(b.person.name || ''));
     else arr.sort((a, b) => {
       if (a.named !== b.named) return a.named ? -1 : 1;
@@ -5853,6 +5952,7 @@ async function renderPeopleView(cs = $('contentScroll')) {
       <div class="row-flex">
         <select id="pSortSel" class="select-pill" title="Sort & group people">
           <option value="similar" ${state.peopleSort==='similar'?'selected':''}>Sort: Similar together</option>
+          <option value="solo" ${state.peopleSort==='solo'?'selected':''}>Sort: Solo / fewer people</option>
           <option value="recent" ${state.peopleSort==='recent'?'selected':''}>Sort: Recently added</option>
           <option value="count" ${state.peopleSort==='count'?'selected':''}>Sort: Most photos</option>
           <option value="name" ${state.peopleSort==='name'?'selected':''}>Sort: Name (A–Z)</option>
@@ -6303,7 +6403,15 @@ function inspectFacePhoto(face) {
 
 // Split-Screen Unnamed -> Matching Candidates with Drag & Drop + 1-9 Hotkeys!
 function renderSplitMatcher(mount, allEntries) {
-  const unnamed = allEntries.filter(e => !e.named);
+  const unnamed = allEntries
+    .filter(e => !e.named)
+    .sort((a, b) => {
+      const aSolo = a.minFacesInPhoto === 1 ? 0 : 1;
+      const bSolo = b.minFacesInPhoto === 1 ? 0 : 1;
+      if (aSolo !== bSolo) return aSolo - bSolo;
+      if (Math.abs(a.avgFacesInPhoto - b.avgFacesInPhoto) > 0.4) return a.avgFacesInPhoto - b.avgFacesInPhoto;
+      return b.photoCount - a.photoCount;
+    });
   if (!unnamed.length) {
     mount.innerHTML = `<div class="empty-state"><h2>All caught up!</h2><p>Every detected face group is already named (or ignored).</p></div>`;
     return;
@@ -6363,10 +6471,15 @@ function renderSplitMatcher(mount, allEntries) {
     card.className = 'unnamed-card' + (u.person.personId === active.person.personId ? ' active' : '');
     card.draggable = true;
     const samples = u.faces.slice(0, 4);
+    const grpBadge = u.minFacesInPhoto === 1
+      ? `<span class="pill-badge ok">Solo</span>`
+      : (u.avgFacesInPhoto <= 2.5
+          ? `<span class="pill-badge sim">~${Math.round(u.avgFacesInPhoto)} ppl</span>`
+          : `<span class="pill-badge warn">Crowd (~${Math.round(u.avgFacesInPhoto)})</span>`);
     card.innerHTML = `
       <div class="sample-strip">${samples.map(f => `<img src="${getFaceThumbUrl(f)}" loading="lazy" decoding="async" alt="" />`).join('')}</div>
       <div class="row-flex" style="justify-content:space-between;">
-        <span style="font-size:12.5px;font-weight:600;">${escHtml(u.person.name)} · ${u.photoCount} pic${u.photoCount===1?'':'s'}</span>
+        <span style="font-size:12.5px;font-weight:600;">${escHtml(u.person.name)} · ${u.photoCount} pic${u.photoCount===1?'':'s'} ${grpBadge}</span>
         <button class="btn btn-sm btn-outline" style="height:23px;font-size:11px;padding:0 7px;" data-peek>Photo</button>
       </div>`;
     card.querySelector('[data-peek]').onclick = ev => { ev.stopPropagation(); inspectFacePhoto(u.coverFace); };
@@ -7154,6 +7267,10 @@ async function renderSettingsView(cs) {
         </select>
       </div>
       <label class="row-flex" style="font-size:13px;cursor:pointer;">
+        <input type="checkbox" id="stAutoObj" ${state.autoTagObjects?'checked':''} style="accent-color:var(--primary)" />
+        <span><strong>Auto-tag vehicles, flowers &amp; animals</strong> — tags detected cars/bikes/boats/etc., birds/cats/dogs/etc., and plants/flowers automatically during face scans</span>
+      </label>
+      <label class="row-flex" style="font-size:13px;cursor:pointer;">
         <input type="checkbox" id="stAutoIgn" ${state.autoIgnoreSimilar?'checked':''} style="accent-color:var(--primary)" />
         <span>Auto-suppress new faces matching Ignored faces above strict threshold</span>
       </label>
@@ -7195,6 +7312,7 @@ async function renderSettingsView(cs) {
   $('stOnOpenScan').onchange = e => { state.scanFaceOnOpen = e.target.checked; DB.put('settings', { key: 'scanFaceOnOpen', value: state.scanFaceOnOpen }); };
   $('stBgFaceScan').onchange = e => toggleBgFaceScan(e.target.checked);
   $('stBgPace').onchange = e => { state.bgScanPace = e.target.value; DB.put('settings', { key: 'bgScanPace', value: state.bgScanPace }); updateBgFaceDock(''); };
+  $('stAutoObj').onchange = e => { state.autoTagObjects = e.target.checked; DB.put('settings', { key: 'autoTagObjects', value: state.autoTagObjects }); toast(state.autoTagObjects ? 'Auto-tagging enabled for vehicles, flowers & animals.' : 'Auto-tagging turned off.'); };
   $('stAutoIgn').onchange = e => { state.autoIgnoreSimilar = e.target.checked; DB.put('settings', { key: 'autoIgnoreSimilar', value: state.autoIgnoreSimilar }); };
   $('stTh').oninput = e => { state.faceThreshold = +e.target.value; $('stThV').textContent = state.faceThreshold.toFixed(2); DB.put('settings', { key: 'faceThreshold', value: state.faceThreshold }); };
   $('stIg').oninput = e => { state.ignoreThreshold = +e.target.value; $('stIgV').textContent = state.ignoreThreshold.toFixed(2); DB.put('settings', { key: 'ignoreThreshold', value: state.ignoreThreshold }); };
@@ -7280,6 +7398,7 @@ function exportBackupJson() {
       autoIgnoreSimilar: state.autoIgnoreSimilar,
       bgFaceScanEnabled: state.bgFaceScanEnabled,
       scanFaceOnOpen: state.scanFaceOnOpen,
+      autoTagObjects: state.autoTagObjects,
       bgScanPace: state.bgScanPace
     },
     fileMeta,
@@ -7442,7 +7561,7 @@ async function importBackupJson(file) {
       if (chgFaces.length) { await DB.putMany('faces', chgFaces); markCentroidsDirty(); }
     }
     if (data.settings) {
-      for (const k of ['faceThreshold', 'ignoreThreshold', 'autoIgnoreSimilar', 'bgFaceScanEnabled', 'scanFaceOnOpen', 'bgScanPace']) {
+      for (const k of ['faceThreshold', 'ignoreThreshold', 'autoIgnoreSimilar', 'bgFaceScanEnabled', 'scanFaceOnOpen', 'autoTagObjects', 'bgScanPace']) {
         if (k in data.settings) { state[k] = data.settings[k]; await DB.put('settings', { key: k, value: data.settings[k] }); }
       }
       if ('autoScanFaces' in data.settings && !('bgFaceScanEnabled' in data.settings)) {
@@ -7906,6 +8025,7 @@ async function loadStateFromDB() {
   if (typeof setMap.get('bgFaceScanEnabled') === 'boolean') state.bgFaceScanEnabled = setMap.get('bgFaceScanEnabled');
   else if (typeof setMap.get('autoScanFaces') === 'boolean') state.bgFaceScanEnabled = setMap.get('autoScanFaces');
   if (typeof setMap.get('scanFaceOnOpen') === 'boolean') state.scanFaceOnOpen = setMap.get('scanFaceOnOpen');
+  if (typeof setMap.get('autoTagObjects') === 'boolean') state.autoTagObjects = setMap.get('autoTagObjects');
   if (typeof setMap.get('bgScanPace') === 'string') state.bgScanPace = setMap.get('bgScanPace');
   if (Array.isArray(setMap.get('savedPins'))) state.savedPins = setMap.get('savedPins');
   if (setMap.get('cityAliases') && typeof setMap.get('cityAliases') === 'object') state.cityAliases = setMap.get('cityAliases');
