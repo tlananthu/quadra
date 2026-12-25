@@ -404,6 +404,57 @@
   .row-flex { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .banner-warn { background: var(--warn-bg); border: 1px solid var(--warn); color: var(--text); padding: 10px 14px; border-radius: 10px; margin-bottom: 14px; font-size: 12.5px; line-height: 1.45; }
 
+
+  /* Duplicate-Proximity Grouping, Recently Added Strip & Person Detail Top Matches */
+  .people-top-duo { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 14px; margin-bottom: 16px; align-items: stretch; }
+  .people-top-duo.single { grid-template-columns: 1fr; }
+  .recent-panel { background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 12px 14px; margin-bottom: 16px; min-width: 0; }
+  .people-top-duo .recent-panel, .people-top-duo .suggest-panel { margin-bottom: 0; display: flex; flex-direction: column; }
+  .recent-strip { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 6px; scrollbar-width: thin; }
+  .recent-face-card { flex: 0 0 108px; background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 8px 6px 7px; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 4px; position: relative; cursor: pointer; transition: border-color 0.12s, background 0.12s; }
+  .recent-face-card:hover { border-color: var(--primary); background: var(--bg-surface-2); }
+  .recent-face-card img { width: 68px; height: 68px; border-radius: 50%; object-fit: cover; background: var(--bg-surface-2); border: 2px solid var(--border); }
+  .recent-face-card .rf-name { font-size: 11.5px; font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .recent-face-card .rf-time { font-size: 10.5px; color: var(--text-muted); }
+  .recent-face-card .rf-new { position: absolute; top: 5px; left: 5px; font-size: 9px; font-weight: 700; padding: 1px 5px; border-radius: 8px; background: var(--success); color: #052e16; }
+  .recent-face-card .rf-actions { display: flex; gap: 3px; width: 100%; margin-top: 2px; }
+  .recent-face-card .rf-btn { flex: 1; font-size: 9.5px; font-weight: 600; padding: 3px 2px; border-radius: 5px; background: var(--bg-surface-2); color: var(--text-muted); border: 1px solid var(--border); }
+  .recent-face-card .rf-btn:hover { background: var(--primary); color: var(--primary-text); border-color: var(--primary); }
+  .recent-face-card .rf-btn.ign:hover { background: var(--danger); color: #fff; border-color: var(--danger); }
+
+  /* Grouped flow grid keeping likely duplicates physically side-by-side */
+  .people-smart-grid { display: flex; flex-wrap: wrap; gap: 14px; align-items: stretch; }
+  .people-smart-grid > .person-card { width: 158px; flex: 0 0 158px; }
+  .dup-cluster-box { display: flex; flex-direction: column; gap: 8px; padding: 9px 10px 10px; border-radius: 13px; border: 1.5px dashed rgba(99, 145, 255, 0.6); background: rgba(99, 145, 255, 0.06); max-width: 100%; }
+  [data-theme="light"] .dup-cluster-box { border-color: rgba(37, 99, 235, 0.45); background: rgba(37, 99, 235, 0.05); }
+  .dup-cluster-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11.5px; font-weight: 600; color: var(--primary); padding: 0 2px; flex-wrap: wrap; }
+  .dup-cluster-cards { display: flex; flex-wrap: wrap; gap: 10px; }
+  .dup-cluster-cards > .person-card { width: 152px; flex: 0 0 152px; }
+  .person-card .p-new-badge { position: absolute; bottom: 5px; right: 5px; font-size: 9px; font-weight: 700; padding: 1px 5px; border-radius: 8px; background: var(--success-bg); color: var(--success); border: 1px solid rgba(62, 207, 142, 0.4); }
+  .person-card .p-meta-row { display: flex; align-items: center; justify-content: center; gap: 4px; flex-wrap: wrap; }
+  .person-card .p-recency { font-size: 10px; color: var(--text-dim); }
+  .people-solo-divider { flex: 1 0 100%; font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-dim); padding-top: 8px; margin-top: 4px; border-top: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; }
+
+  /* Person Detail Top Likely Matches Section */
+  .pd-match-panel { background: var(--bg-surface); border: 1px solid rgba(99, 145, 255, 0.45); border-radius: var(--radius-md); padding: 12px 14px; margin-bottom: 16px; }
+  .pd-match-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; font-size: 13px; }
+  .pd-match-strip { display: flex; gap: 12px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: thin; }
+  .pd-match-card { flex: 0 0 168px; background: var(--bg); border: 1px solid var(--border); border-radius: 11px; padding: 11px 10px; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 5px; min-width: 0; }
+  .pd-match-card.high { border-color: var(--primary); background: rgba(99, 145, 255, 0.06); }
+  .pd-match-card img { width: 82px; height: 82px; border-radius: 50%; object-fit: cover; border: 2px solid var(--border); background: var(--bg-surface-2); cursor: zoom-in; }
+  .pd-match-card img:hover { border-color: var(--primary); }
+  .pd-match-name { font-size: 12.5px; font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+  .pd-match-name:hover { color: var(--primary); text-decoration: underline; }
+  .pd-match-sub { font-size: 11px; color: var(--text-muted); }
+  .pd-match-actions { display: flex; gap: 5px; width: 100%; margin-top: 4px; }
+  .pd-match-actions .btn { flex: 1; padding: 0 6px; font-size: 11px; height: 26px; }
+  .pd-match-swap { width: 26px; height: 26px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg-surface-2); color: var(--text-muted); font-size: 12px; font-weight: 700; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; }
+  .pd-match-swap:hover { border-color: var(--primary); color: var(--primary); }
+
+  @media (max-width: 1120px) {
+    .people-top-duo { grid-template-columns: 1fr; }
+  }
+
   @media (max-width: 960px) {
     .app-shell { grid-template-columns: 184px minmax(0, 1fr); }
     .brand { width: auto; }
@@ -621,6 +672,21 @@ function fmtDateTime(ts) {
   if (!ts) return 'Unknown';
   return new Date(ts).toLocaleString(undefined, { year:'numeric', month:'short', day:'numeric', hour:'2-digit', minute:'2-digit' });
 }
+
+function fmtRelativeTime(ts) {
+  if (!ts) return '';
+  const diff = Date.now() - ts;
+  if (diff < 0) return fmtDate(ts);
+  const mins = Math.floor(diff / 60000);
+  if (mins < 1) return 'Just now';
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  const days = Math.floor(hrs / 24);
+  if (days === 1) return 'Yesterday';
+  if (days < 7) return `${days}d ago`;
+  return new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
 function monthKey(ts) {
   const d = new Date(ts || 0);
   if (Number.isNaN(d.getTime())) return '0000-00';
@@ -793,7 +859,8 @@ const state = {
 
   // People UI state
   peopleMode: 'grid',           // grid|match|ignored
-  peopleCatFilter: 'all',       // all|named|unnamed|<category>
+  peopleCatFilter: 'all',       // all|named|unnamed|recent|<category>
+  peopleSort: localStorage.getItem('photoshelf-people-sort') || 'similar', // similar|recent|count|name
   peopleSearch: '',
   personDetailTab: 'photos',    // photos|manage
   personMergeMode: false,
@@ -803,6 +870,10 @@ const state = {
   dragPersonId: null,
   lastMergeUndo: null,
   showSuggestions: true,
+  showRecentFaces: localStorage.getItem('photoshelf-show-recent') !== '0',
+  showPersonMatches: true,
+  showLowPersonMatches: false,
+  showDismissedPersonMatches: false,
   forceScanSuggestions: false,
   matcherSelectedId: null,
   matcherShowAll: false,
@@ -1657,7 +1728,7 @@ async function scanRoot(rootId, silentAutoCheck = false) {
   const ok = await ensureRootPermission(root, true);
   if (!ok) {
     renderSidebarSources();
-    if (state.view === 'folders') renderFoldersView();
+    if (state.view === 'folders') renderFoldersView($('contentScroll'));
     return toast(`Cannot access "${root.name}". Click Reconnect or Relink if it moved.`);
   }
 
@@ -2402,7 +2473,7 @@ async function reclusterUnnamedFaces() {
   await DB.putMany('people', newPeople);
   await DB.putMany('faces', unnamedFaces);
   updateNavCounts();
-  renderPeopleView();
+  renderPeopleView($('contentScroll'));
   toast(`Re-clustered ${unnamedFaces.length} unnamed face(s) into ${newPeople.length} group(s).`);
 }
 
@@ -2464,17 +2535,43 @@ function getIgnoredFaces() {
   return out;
 }
 
+function getRecentFaceMeta() {
+  const active = [];
+  for (const f of state.facesById.values()) {
+    if (f.ignored || !f.personId) continue;
+    const rec = state.filesById.get(f.fileId);
+    if (!rec || rec.trashed) continue;
+    const addedAt = f.createdAt || rec.lastModified || 0;
+    active.push({ face: f, rec, addedAt });
+  }
+  active.sort((a, b) => b.addedAt - a.addedAt);
+  const maxTs = active[0]?.addedAt || 0;
+  const batchCutoff = maxTs > 0 ? maxTs - 60 * 60 * 1000 : 0; // last 1h scan wave
+  const batchCount = active.filter(x => x.addedAt >= batchCutoff).length;
+  // Mark faces as "New" only when there is a meaningful latest batch (not 100% of one initial scan) or within last 24h
+  const isBatchSubset = maxTs > 0 && batchCount > 0 && batchCount < active.length;
+  const dayCutoff = Date.now() - 24 * 60 * 60 * 1000;
+  return { active, maxTs, batchCutoff, isBatchSubset, dayCutoff };
+}
+
 function getPersonEntries(excludeIds = [], sortCentroid = null) {
   const excl = new Set(excludeIds);
   const grouped = new Map();
+  let maxFaceTs = 0;
+  let totalActiveFaces = 0;
   for (const f of state.facesById.values()) {
     if (f.ignored || !f.personId || excl.has(f.personId)) continue;
     const rec = state.filesById.get(f.fileId);
     if (!rec || rec.trashed) continue;
+    const addedAt = f.createdAt || rec.lastModified || 0;
+    if (addedAt > maxFaceTs) maxFaceTs = addedAt;
+    totalActiveFaces++;
     let l = grouped.get(f.personId);
     if (!l) { l = []; grouped.set(f.personId, l); }
     l.push(f);
   }
+  const batchCutoff = maxFaceTs > 0 ? maxFaceTs - 60 * 60 * 1000 : 0;
+  const dayCutoff = Date.now() - 24 * 60 * 60 * 1000;
   const entries = [];
   for (const p of state.peopleById.values()) {
     if (excl.has(p.personId)) continue;
@@ -2483,6 +2580,16 @@ function getPersonEntries(excludeIds = [], sortCentroid = null) {
     const coverFace = faces.find(f => f.faceId === p.coverFaceId) || faces[0];
     const centroid = computeCentroid(faces);
     const sim = (sortCentroid && centroid) ? bestClusterSimilarity(sortCentroid, faces, centroid) : null;
+    let newestFaceAt = 0;
+    let newestPhotoAt = 0;
+    let latestWaveFaces = 0;
+    for (const f of faces) {
+      const rec = state.filesById.get(f.fileId);
+      const addedAt = f.createdAt || rec?.lastModified || 0;
+      if (addedAt > newestFaceAt) newestFaceAt = addedAt;
+      if (rec && (rec.dateTaken || 0) > newestPhotoAt) newestPhotoAt = rec.dateTaken || 0;
+      if (addedAt >= batchCutoff) latestWaveFaces++;
+    }
     entries.push({
       person: p,
       faces,
@@ -2492,7 +2599,11 @@ function getPersonEntries(excludeIds = [], sortCentroid = null) {
       named: isNamedPerson(p),
       groups: Array.isArray(p.groups) ? p.groups : [],
       avatarUrl: getFaceThumbUrl(coverFace),
-      sim
+      sim,
+      newestFaceAt,
+      newestPhotoAt,
+      latestWaveFaces,
+      isRecent: (totalActiveFaces > latestWaveFaces && latestWaveFaces > 0) || (newestFaceAt >= dayCutoff && newestFaceAt > 0)
     });
   }
   entries.sort((a, b) => {
@@ -2501,6 +2612,111 @@ function getPersonEntries(excludeIds = [], sortCentroid = null) {
     return b.photoCount - a.photoCount || (a.person.name || '').localeCompare(b.person.name || '');
   });
   return entries;
+}
+
+// Group likely-duplicate people into compact visual clusters (max 4 per box) so they stay physically adjacent
+function groupLikelyDuplicateEntries(entries, maxGroupSize = 4) {
+  if (entries.length < 2) return { clusters: [], solos: entries.slice() };
+  const pool = [...entries].sort((a, b) => {
+    if (a.named !== b.named) return a.named ? -1 : 1;
+    if (a.isRecent !== b.isRecent) return a.isRecent ? -1 : 1;
+    return b.photoCount - a.photoCount;
+  }).slice(0, 260);
+  const poolIds = new Set(pool.map(e => e.person.personId));
+  const dismissed = loadDismissedMerges();
+  const minSim = Math.max(0.42, state.faceThreshold - 0.14);
+
+  const pairs = [];
+  for (let i = 0; i < pool.length; i++) {
+    const a = pool[i];
+    if (!a.centroid) continue;
+    for (let j = i + 1; j < pool.length; j++) {
+      const b = pool[j];
+      if (!b.centroid) continue;
+      const key = [a.person.personId, b.person.personId].sort().join('|');
+      if (dismissed.has(key)) continue;
+      const sim = cosineSim(a.centroid, b.centroid);
+      if (sim < minSim) continue;
+      pairs.push({ a, b, sim, key });
+    }
+  }
+  pairs.sort((x, y) => {
+    const xb = x.a.named !== x.b.named ? 1 : 0;
+    const yb = y.a.named !== y.b.named ? 1 : 0;
+    if (Math.abs(y.sim - x.sim) < 0.05 && xb !== yb) return yb - xb;
+    return y.sim - x.sim;
+  });
+
+  // Greedy anchor clustering avoids runaway transitive chains
+  const assignedCluster = new Map();
+  const clusters = [];
+  for (const pr of pairs) {
+    const idA = pr.a.person.personId, idB = pr.b.person.personId;
+    const cA = assignedCluster.get(idA), cB = assignedCluster.get(idB);
+    if (cA && cB) continue;
+    if (!cA && !cB) {
+      // Pick anchor: named first, then more photos
+      let anchor = pr.a, other = pr.b;
+      if ((!anchor.named && other.named) || (anchor.named === other.named && anchor.photoCount < other.photoCount)) {
+        anchor = pr.b; other = pr.a;
+      }
+      const cl = { anchor, members: [anchor, other], simById: new Map([[other.person.personId, pr.sim]]), topSim: pr.sim };
+      clusters.push(cl);
+      assignedCluster.set(idA, cl);
+      assignedCluster.set(idB, cl);
+    } else {
+      const cl = cA || cB;
+      const cand = cA ? pr.b : pr.a;
+      if (cl.members.length >= maxGroupSize) continue;
+      const simToAnchor = cosineSim(cl.anchor.centroid, cand.centroid);
+      if (simToAnchor < minSim) continue;
+      cl.members.push(cand);
+      cl.simById.set(cand.person.personId, simToAnchor);
+      if (simToAnchor > cl.topSim) cl.topSim = simToAnchor;
+      assignedCluster.set(cand.person.personId, cl);
+    }
+  }
+
+  for (const cl of clusters) {
+    const hasNamedBridge = cl.anchor.named && cl.members.some(m => !m.named);
+    cl.hasNamedBridge = hasNamedBridge;
+    cl.newestFaceAt = Math.max(...cl.members.map(m => m.newestFaceAt || 0));
+  }
+  clusters.sort((x, y) => {
+    if (x.hasNamedBridge !== y.hasNamedBridge && Math.abs(y.topSim - x.topSim) < 0.08) return y.hasNamedBridge - x.hasNamedBridge;
+    if (Math.abs(y.topSim - x.topSim) > 0.02) return y.topSim - x.topSim;
+    return y.newestFaceAt - x.newestFaceAt;
+  });
+
+  const clusteredIds = new Set(assignedCluster.keys());
+  const solos = entries.filter(e => !clusteredIds.has(e.person.personId) || !poolIds.has(e.person.personId));
+  return { clusters, solos };
+}
+
+function findLikelyMatchesForPerson(personId, { maxResults = 8, includeDismissed = false, lowerThreshold = false } = {}) {
+  const all = getPersonEntries();
+  const self = all.find(e => e.person.personId === personId);
+  if (!self || !self.centroid) return { self, matches: [], skippedCount: 0 };
+  const dismissed = loadDismissedMerges();
+  const minSim = lowerThreshold ? 0.20 : Math.max(0.40, state.faceThreshold - 0.16);
+  const matches = [];
+  let skippedCount = 0;
+
+  for (const cand of all) {
+    if (cand.person.personId === personId || !cand.centroid) continue;
+    const key = [personId, cand.person.personId].sort().join('|');
+    const isSkipped = dismissed.has(key);
+    const sim = bestClusterSimilarity(self.centroid, cand.faces, cand.centroid);
+    if (sim < minSim) continue;
+    if (isSkipped && !includeDismissed) { skippedCount++; continue; }
+    matches.push({ ...cand, sim, isSkipped, key });
+  }
+  matches.sort((a, b) => {
+    const scoreA = a.sim + (a.named ? 0.025 : 0);
+    const scoreB = b.sim + (b.named ? 0.025 : 0);
+    return scoreB - scoreA || b.photoCount - a.photoCount;
+  });
+  return { self, matches: matches.slice(0, maxResults), skippedCount };
 }
 
 function loadDismissedMerges() {
@@ -3288,6 +3504,10 @@ function setView(viewName, opts = {}) {
   state.selectedIds.clear();
   state.lastSelectedIdx = -1;
   state.renderLimit = 400;
+  if (opts.activePersonId && opts.activePersonId !== state.activePersonId) {
+    state.showDismissedPersonMatches = false;
+    state.showLowPersonMatches = false;
+  }
   Object.assign(state, opts);
 
   // Release People object URLs strictly after navigating away from People views
@@ -3649,8 +3869,10 @@ function refreshAllUI(resetScroll = false) {
       await ignorePeopleClusters([p.personId]);
       setView('people');
     };
-    if (state.personDetailTab === 'manage') renderPersonManageFaces(cs, p, faces);
-    else { addTileSlider(); renderGroupedTimeline(items, cs); }
+    cs.innerHTML = `<div id="pdMatchesMount"></div><div id="pdBodyMount"></div>`;
+    renderPersonMatchesBar($('pdMatchesMount'), p, faces);
+    if (state.personDetailTab === 'manage') renderPersonManageFaces($('pdBodyMount'), p, faces);
+    else { addTileSlider(); renderGroupedTimeline(items, $('pdBodyMount')); }
   } else if (state.view === 'places') {
     $('viewTitle').textContent = 'Places';
     $('viewSub').textContent = state.geoIndex
@@ -3822,11 +4044,13 @@ function renderTagsView(cs) {
 }
 
 /* ==================== PEOPLE VIEW (GRID / SPLIT-SCREEN MATCHER / IGNORED) ==================== */
-async function renderPeopleView(cs) {
+async function renderPeopleView(cs = $('contentScroll')) {
   const cacheStats = await getOfflineModelCacheStats();
   const totalImages = getActiveFiles().filter(r => r.type === 'image' && NATIVE_IMG_EXTS.has(r.ext)).length;
   const scannedImages = getActiveFiles().filter(r => r.type === 'image' && NATIVE_IMG_EXTS.has(r.ext) && r.faceScanned).length;
   const allEntries = getPersonEntries();
+  const recentMeta = getRecentFaceMeta();
+  const recentPersonCount = allEntries.filter(e => e.isRecent).length;
 
   // Top AI Control Panel
   const topPanel = `
@@ -3865,21 +4089,41 @@ async function renderPeopleView(cs) {
   }
 
   // GRID MODE
-  const shouldAutoSuggest = allEntries.length >= 2 && (allEntries.length <= 200 || state.forceScanSuggestions);
-  const suggestions = shouldAutoSuggest ? findSuggestedMerges(allEntries, 8) : [];
-
   const q = state.peopleSearch.trim().toLowerCase();
   const visible = allEntries.filter(e => {
     if (state.peopleCatFilter === 'named' && !e.named) return false;
     if (state.peopleCatFilter === 'unnamed' && e.named) return false;
-    if (!['all','named','unnamed'].includes(state.peopleCatFilter) && !e.groups.includes(state.peopleCatFilter)) return false;
+    if (state.peopleCatFilter === 'recent' && !e.isRecent) return false;
+    if (!['all','named','unnamed','recent'].includes(state.peopleCatFilter) && !e.groups.includes(state.peopleCatFilter)) return false;
     if (q && !(e.person.name || '').toLowerCase().includes(q) && !e.groups.some(g => g.toLowerCase().includes(q))) return false;
     return true;
   });
 
+  const shouldAutoSuggest = allEntries.length >= 2 && (allEntries.length <= 260 || state.forceScanSuggestions);
+  const suggestions = shouldAutoSuggest ? findSuggestedMerges(allEntries, 8) : [];
+  const recentFacesShown = recentMeta.active.slice(0, 20);
   const selectedEntries = allEntries.filter(e => state.selectedPeopleIds.has(e.person.personId));
   const mergeActive = state.personMergeMode || selectedEntries.length > 0;
   const usedCats = getAllCategories();
+
+  // Sort & group visible people so likely duplicates sit near each other by default
+  let dupGrouping = { clusters: [], solos: visible.slice() };
+  if (state.peopleSort === 'similar' && visible.length >= 2 && (visible.length <= 260 || state.forceScanSuggestions)) {
+    dupGrouping = groupLikelyDuplicateEntries(visible, 4);
+  }
+  const sortSolos = list => {
+    const arr = list.slice();
+    if (state.peopleSort === 'recent') arr.sort((a, b) => (b.newestFaceAt || 0) - (a.newestFaceAt || 0) || b.photoCount - a.photoCount);
+    else if (state.peopleSort === 'name') arr.sort((a, b) => (a.person.name || '').localeCompare(b.person.name || ''));
+    else arr.sort((a, b) => {
+      if (a.named !== b.named) return a.named ? -1 : 1;
+      if (state.peopleSort === 'similar' && a.isRecent !== b.isRecent) return a.isRecent ? -1 : 1;
+      return b.photoCount - a.photoCount || (a.person.name || '').localeCompare(b.person.name || '');
+    });
+    return arr;
+  };
+  const sortedSolos = sortSolos(dupGrouping.solos);
+  const showDuo = suggestions.length > 0 || recentFacesShown.length > 0;
 
   cs.innerHTML = `
     ${topPanel}
@@ -3888,13 +4132,20 @@ async function renderPeopleView(cs) {
         <button class="chip ${state.peopleCatFilter==='all'?'active':''}" data-cf="all">All (${allEntries.length})</button>
         <button class="chip ${state.peopleCatFilter==='named'?'active':''}" data-cf="named">Named (${allEntries.filter(e=>e.named).length})</button>
         <button class="chip ${state.peopleCatFilter==='unnamed'?'active':''}" data-cf="unnamed">Unnamed (${allEntries.filter(e=>!e.named).length})</button>
+        ${recentPersonCount ? `<button class="chip ${state.peopleCatFilter==='recent'?'active':''}" data-cf="recent">New / Recent (${recentPersonCount})</button>` : ''}
         ${usedCats.map(c => {
           const cnt = allEntries.filter(e => e.groups.includes(c)).length;
           return cnt || DEFAULT_CATEGORIES.includes(c) ? `<button class="chip ${state.peopleCatFilter===c?'active':''}" data-cf="${escHtml(c)}">${escHtml(c)}${cnt ? ` (${cnt})` : ''}</button>` : '';
         }).join('')}
       </div>
       <div class="row-flex">
-        <input id="pSearchInp" class="text-input" style="width:170px;height:30px;" placeholder="Filter people…" value="${escHtml(state.peopleSearch)}" />
+        <select id="pSortSel" class="select-pill" title="Sort & group people">
+          <option value="similar" ${state.peopleSort==='similar'?'selected':''}>Sort: Similar together</option>
+          <option value="recent" ${state.peopleSort==='recent'?'selected':''}>Sort: Recently added</option>
+          <option value="count" ${state.peopleSort==='count'?'selected':''}>Sort: Most photos</option>
+          <option value="name" ${state.peopleSort==='name'?'selected':''}>Sort: Name (A–Z)</option>
+        </select>
+        <input id="pSearchInp" class="text-input" style="width:155px;height:30px;" placeholder="Filter people…" value="${escHtml(state.peopleSearch)}" />
         ${allEntries.length >= 2 ? `<button class="btn btn-sm ${state.personMergeMode?'btn-primary':'btn-tonal'}" id="btnMergeMode">${state.personMergeMode ? 'Done' : 'Select / Merge'}</button>` : ''}
         ${!shouldAutoSuggest && allEntries.length >= 2 ? `<button class="btn btn-sm btn-outline" id="btnFindSim">Find Similar</button>` : ''}
       </div>
@@ -3914,13 +4165,25 @@ async function renderPeopleView(cs) {
       </div>
     </div>` : ''}
 
-    ${suggestions.length ? `
-    <div class="suggest-panel">
-      <div class="suggest-head">
-        <span><strong>Suggested Merges</strong> (${suggestions.length} look similar — click avatar to inspect full photo)</span>
-        <button class="btn btn-sm btn-outline" id="btnToggleSug">${state.showSuggestions ? 'Hide' : 'Show'}</button>
-      </div>
-      ${state.showSuggestions ? `<div class="suggest-list" id="suggestList"></div>` : ''}
+    ${showDuo ? `
+    <div class="people-top-duo ${suggestions.length && recentFacesShown.length ? '' : 'single'}">
+      ${suggestions.length ? `
+      <div class="suggest-panel">
+        <div class="suggest-head">
+          <span><strong>Likely Duplicates Nearby</strong> (${suggestions.length} pairs · click avatar for photo)</span>
+          <button class="btn btn-sm btn-outline" id="btnToggleSug">${state.showSuggestions ? 'Hide' : 'Show'}</button>
+        </div>
+        ${state.showSuggestions ? `<div class="suggest-list" id="suggestList" style="grid-template-columns:repeat(auto-fill,minmax(250px,1fr));"></div>` : ''}
+      </div>` : ''}
+
+      ${recentFacesShown.length ? `
+      <div class="recent-panel">
+        <div class="suggest-head">
+          <span><strong>Recently Added Faces</strong> (${recentFacesShown.length}${recentMeta.isBatchSubset ? ` · ${recentMeta.active.filter(x => x.addedAt >= recentMeta.batchCutoff).length} new` : ''})</span>
+          <button class="btn btn-sm btn-outline" id="btnToggleRecent">${state.showRecentFaces ? 'Hide' : 'Show'}</button>
+        </div>
+        ${state.showRecentFaces ? `<div class="recent-strip" id="recentFacesStrip"></div>` : ''}
+      </div>` : ''}
     </div>` : ''}
 
     <div id="peopleGridMount"></div>
@@ -3932,7 +4195,18 @@ async function renderPeopleView(cs) {
     state.peopleCatFilter = ch.dataset.cf;
     renderPeopleView(cs);
   });
-  $('pSearchInp').oninput = e => { state.peopleSearch = e.target.value; const pos = e.target.selectionStart; renderPeopleView(cs); const inp = $('pSearchInp'); if (inp) { inp.focus(); inp.setSelectionRange(pos, pos); } };
+  $('pSortSel').onchange = e => {
+    state.peopleSort = e.target.value;
+    try { localStorage.setItem('photoshelf-people-sort', state.peopleSort); } catch (_) {}
+    renderPeopleView(cs);
+  };
+  $('pSearchInp').oninput = e => {
+    state.peopleSearch = e.target.value;
+    const pos = e.target.selectionStart;
+    renderPeopleView(cs);
+    const inp = $('pSearchInp');
+    if (inp) { inp.focus(); inp.setSelectionRange(pos, pos); }
+  };
   if ($('btnMergeMode')) $('btnMergeMode').onclick = () => {
     state.personMergeMode = !state.personMergeMode;
     if (!state.personMergeMode) state.selectedPeopleIds.clear();
@@ -3949,6 +4223,11 @@ async function renderPeopleView(cs) {
   };
   if ($('btnClearPSel')) $('btnClearPSel').onclick = () => { state.selectedPeopleIds.clear(); state.personMergeMode = false; renderPeopleView(cs); };
   if ($('btnToggleSug')) $('btnToggleSug').onclick = () => { state.showSuggestions = !state.showSuggestions; renderPeopleView(cs); };
+  if ($('btnToggleRecent')) $('btnToggleRecent').onclick = () => {
+    state.showRecentFaces = !state.showRecentFaces;
+    try { localStorage.setItem('photoshelf-show-recent', state.showRecentFaces ? '1' : '0'); } catch (_) {}
+    renderPeopleView(cs);
+  };
 
   // Suggested merges with 96px avatars + click-to-inspect source photo
   if (suggestions.length && state.showSuggestions && $('suggestList')) {
@@ -3985,6 +4264,57 @@ async function renderPeopleView(cs) {
     }
   }
 
+  // Recently Added Faces strip (nearby at the top of People)
+  if (recentFacesShown.length && state.showRecentFaces && $('recentFacesStrip')) {
+    const strip = $('recentFacesStrip');
+    for (const item of recentFacesShown) {
+      const f = item.face;
+      const p = state.peopleById.get(f.personId);
+      if (!p) continue;
+      const isNewWave = (recentMeta.isBatchSubset && item.addedAt >= recentMeta.batchCutoff) || (item.addedAt >= recentMeta.dayCutoff && item.addedAt > 0);
+      const rc = document.createElement('div');
+      rc.className = 'recent-face-card';
+      rc.title = `${p.name} — added ${fmtDateTime(item.addedAt)}`;
+      rc.innerHTML = `
+        ${isNewWave ? `<span class="rf-new">NEW</span>` : ''}
+        <img src="${getFaceThumbUrl(f)}" loading="lazy" decoding="async" alt="${escHtml(p.name)}" />
+        <div class="rf-name">${escHtml(p.name)}</div>
+        <div class="rf-time">${escHtml(fmtRelativeTime(item.addedAt))}</div>
+        <div class="rf-actions">
+          <button type="button" class="rf-btn" data-rf-mv title="Move to Person">Move</button>
+          <button type="button" class="rf-btn ign" data-rf-ig title="Ignore face">Ign</button>
+          <button type="button" class="rf-btn" data-rf-pic title="Inspect full photo">Pic</button>
+        </div>
+      `;
+      rc.onclick = () => {
+        state.personDetailTab = 'photos';
+        setView('personDetail', { activePersonId: p.personId });
+      };
+      rc.querySelector('[data-rf-mv]').onclick = ev => {
+        ev.stopPropagation();
+        openPersonPickerModal({
+          title: 'Move recent face to…',
+          subtitle: 'Sorted by similarity. Unnamed groups are hidden by default.',
+          excludeIds: [p.personId],
+          sourceCentroid: f.descriptor,
+          confirmLabel: 'Move Face',
+          allowCreateNamed: true,
+          onPick: async (tid, newName) => { await moveFacesToPerson([f.faceId], tid, newName); renderPeopleView(cs); }
+        });
+      };
+      rc.querySelector('[data-rf-ig]').onclick = async ev => {
+        ev.stopPropagation();
+        await ignoreFacesByIds([f.faceId], 'manual');
+        renderPeopleView(cs);
+      };
+      rc.querySelector('[data-rf-pic]').onclick = ev => {
+        ev.stopPropagation();
+        inspectFacePhoto(f);
+      };
+      strip.appendChild(rc);
+    }
+  }
+
   const mount = $('peopleGridMount');
   if (!visible.length) {
     mount.innerHTML = allEntries.length
@@ -3993,15 +4323,13 @@ async function renderPeopleView(cs) {
     return;
   }
 
-  const grid = document.createElement('div');
-  grid.className = 'people-grid' + (mergeActive ? ' merge-mode' : '');
-  for (const e of visible) {
+  const makePersonCard = (e, simPct = null, hostGrid = null) => {
     const p = e.person;
     const isSel = state.selectedPeopleIds.has(p.personId);
     const card = document.createElement('div');
     card.className = 'person-card' + (isSel ? ' selected' : '');
     card.draggable = true;
-    card.title = 'Drag onto another person to merge';
+    card.title = 'Click to view & match · Drag onto another person to merge';
     card.innerHTML = `
       <input type="checkbox" class="person-select-cb" ${isSel ? 'checked' : ''} title="Select" />
       <button class="person-edit-btn" title="Rename & Categories">
@@ -4009,8 +4337,13 @@ async function renderPeopleView(cs) {
       </button>
       <img class="person-avatar" loading="lazy" decoding="async" src="${e.avatarUrl}" alt="${escHtml(p.name)}" />
       <div class="person-name" title="${escHtml(p.name)}">${escHtml(p.name)}</div>
-      <div class="person-count">${e.photoCount} ${e.photoCount===1?'photo':'photos'}</div>
+      <div class="p-meta-row">
+        <span class="person-count">${e.photoCount} ${e.photoCount===1?'photo':'photos'}</span>
+        ${simPct !== null ? `<span class="pill-badge sim">${simPct}%</span>` : ''}
+      </div>
+      ${state.peopleSort === 'recent' && e.newestFaceAt ? `<div class="p-recency">Added ${escHtml(fmtRelativeTime(e.newestFaceAt))}</div>` : ''}
       ${e.groups.length ? `<div class="cat-tags">${e.groups.slice(0,2).map(g => `<span class="pill-badge cat">${escHtml(g)}</span>`).join('')}</div>` : ''}
+      ${e.isRecent ? `<span class="p-new-badge" title="Has recently added face(s)">New</span>` : ''}
     `;
     card.querySelector('.person-select-cb').onclick = ev => {
       ev.stopPropagation();
@@ -4033,7 +4366,7 @@ async function renderPeopleView(cs) {
       }
     };
     card.ondragstart = ev => { state.dragPersonId = p.personId; card.classList.add('dragging'); ev.dataTransfer?.setData('text/plain', p.personId); };
-    card.ondragend = () => { state.dragPersonId = null; card.classList.remove('dragging'); grid.querySelectorAll('.drop-target').forEach(el => el.classList.remove('drop-target')); };
+    card.ondragend = () => { state.dragPersonId = null; card.classList.remove('dragging'); (hostGrid || mount).querySelectorAll('.drop-target').forEach(el => el.classList.remove('drop-target')); };
     card.ondragover = ev => { if (state.dragPersonId && state.dragPersonId !== p.personId) { ev.preventDefault(); card.classList.add('drop-target'); } };
     card.ondragleave = () => card.classList.remove('drop-target');
     card.ondrop = ev => {
@@ -4043,9 +4376,158 @@ async function renderPeopleView(cs) {
       state.dragPersonId = null;
       if (srcId && srcId !== p.personId) openMergePeopleModal([p.personId, srcId]);
     };
-    grid.appendChild(card);
+    return card;
+  };
+
+  // Render People Grid (grouped side-by-side when sort === 'similar')
+  const grid = document.createElement('div');
+  grid.className = 'people-smart-grid' + (mergeActive ? ' merge-mode' : '');
+
+  if (state.peopleSort === 'similar' && dupGrouping.clusters.length) {
+    for (const cl of dupGrouping.clusters) {
+      const box = document.createElement('div');
+      box.className = 'dup-cluster-box';
+      const head = document.createElement('div');
+      head.className = 'dup-cluster-head';
+      head.innerHTML = `
+        <span>Likely duplicate · ${Math.round(cl.topSim * 100)}%</span>
+        <div class="row-flex" style="gap:4px;">
+          <button type="button" class="btn btn-sm btn-primary" style="height:23px;padding:0 8px;font-size:11px;" data-cm>Merge${cl.members.length > 2 ? ` (${cl.members.length})` : ''}</button>
+          <button type="button" class="btn btn-sm btn-outline" style="height:23px;padding:0 7px;font-size:11px;" data-cs title="Dismiss this group suggestion">Skip</button>
+        </div>`;
+      head.querySelector('[data-cm]').onclick = async () => {
+        const ids = cl.members.map(m => m.person.personId);
+        if (cl.members.length === 2) {
+          await mergePeople(ids, cl.anchor.person.personId);
+          renderPeopleView(cs);
+        } else {
+          openMergePeopleModal(ids);
+        }
+      };
+      head.querySelector('[data-cs]').onclick = () => {
+        for (let i = 1; i < cl.members.length; i++) dismissMergePair(cl.anchor.person.personId, cl.members[i].person.personId);
+        renderPeopleView(cs);
+      };
+      const cardsWrap = document.createElement('div');
+      cardsWrap.className = 'dup-cluster-cards';
+      cl.members.forEach((m, idx) => {
+        const pct = idx === 0 ? null : Math.round((cl.simById.get(m.person.personId) || cl.topSim) * 100);
+        cardsWrap.appendChild(makePersonCard(m, pct, grid));
+      });
+      box.append(head, cardsWrap);
+      grid.appendChild(box);
+    }
+
+    if (sortedSolos.length) {
+      const div = document.createElement('div');
+      div.className = 'people-solo-divider';
+      div.innerHTML = `<span>Other People (${sortedSolos.length})</span>`;
+      grid.appendChild(div);
+    }
   }
+
+  for (const e of sortedSolos) grid.appendChild(makePersonCard(e, null, grid));
   mount.appendChild(grid);
+}
+
+// Top "Likely Matches to Merge" section rendered inside Person Detail
+function renderPersonMatchesBar(mount, person, faces) {
+  if (!mount) return;
+  const selfNamed = isNamedPerson(person);
+  const { matches, skippedCount } = findLikelyMatchesForPerson(person.personId, {
+    maxResults: 8,
+    includeDismissed: state.showDismissedPersonMatches,
+    lowerThreshold: state.showLowPersonMatches
+  });
+
+  if (!matches.length && !skippedCount) {
+    mount.innerHTML = `
+      <div class="pd-match-panel" style="padding:10px 14px;border-color:var(--border);">
+        <div class="row-flex" style="justify-content:space-between;">
+          <span style="font-size:12.5px;color:var(--text-muted);">No close merge matches above ${Math.round(Math.max(0.40, state.faceThreshold - 0.16) * 100)}% for <strong>${escHtml(person.name)}</strong>.</span>
+          <div class="row-flex">
+            ${!state.showLowPersonMatches ? `<button class="btn btn-sm btn-outline" id="pdShowClosest">Show closest</button>` : ''}
+            <button class="btn btn-sm btn-tonal" id="pdSearchMerge">Search all…</button>
+          </div>
+        </div>
+      </div>`;
+    if ($('pdShowClosest')) $('pdShowClosest').onclick = () => { state.showLowPersonMatches = true; renderPersonMatchesBar(mount, person, faces); };
+    $('pdSearchMerge').onclick = () => $('pdMerge')?.click();
+    return;
+  }
+
+  mount.innerHTML = `
+    <div class="pd-match-panel">
+      <div class="pd-match-head">
+        <span><strong>Likely Matches for Merge</strong> (${matches.length}${skippedCount ? ` · ${skippedCount} skipped` : ''}) <span style="font-size:11.5px;color:var(--text-muted);font-weight:400;">— click avatar to inspect full photo</span></span>
+        <div class="row-flex" style="gap:6px;">
+          ${skippedCount ? `<button class="btn btn-sm btn-outline" id="pdToggleSkipped">${state.showDismissedPersonMatches ? 'Hide skipped' : `Show skipped (${skippedCount})`}</button>` : ''}
+          ${!state.showLowPersonMatches ? `<button class="btn btn-sm btn-outline" id="pdMoreLoose" title="Show lower-similarity matches">More</button>` : `<button class="btn btn-sm btn-outline" id="pdTighten">Stricter</button>`}
+          <button class="btn btn-sm btn-outline" id="pdSearchMerge">Search all…</button>
+          <button class="btn btn-sm btn-outline" id="pdToggleMatches">${state.showPersonMatches ? 'Hide' : 'Show'}</button>
+        </div>
+      </div>
+      ${state.showPersonMatches ? `<div class="pd-match-strip" id="pdMatchStrip"></div>` : ''}
+    </div>
+  `;
+
+  if ($('pdToggleSkipped')) $('pdToggleSkipped').onclick = () => { state.showDismissedPersonMatches = !state.showDismissedPersonMatches; renderPersonMatchesBar(mount, person, faces); };
+  if ($('pdMoreLoose')) $('pdMoreLoose').onclick = () => { state.showLowPersonMatches = true; renderPersonMatchesBar(mount, person, faces); };
+  if ($('pdTighten')) $('pdTighten').onclick = () => { state.showLowPersonMatches = false; renderPersonMatchesBar(mount, person, faces); };
+  if ($('pdSearchMerge')) $('pdSearchMerge').onclick = () => $('pdMerge')?.click();
+  $('pdToggleMatches').onclick = () => { state.showPersonMatches = !state.showPersonMatches; renderPersonMatchesBar(mount, person, faces); };
+
+  if (!state.showPersonMatches || !$('pdMatchStrip')) return;
+  const strip = $('pdMatchStrip');
+  const selfPhotoCount = new Set(faces.map(f => f.fileId)).size;
+
+  for (const c of matches) {
+    // Smart default direction: unnamed -> named, otherwise larger count kept
+    let keepSelf = true;
+    if (!selfNamed && c.named) keepSelf = false;
+    else if (selfNamed === c.named && c.photoCount > selfPhotoCount) keepSelf = false;
+
+    const card = document.createElement('div');
+    card.className = 'pd-match-card' + (c.sim >= state.faceThreshold ? ' high' : '');
+    const drawCard = () => {
+      const btnLabel = keepSelf ? 'Merge here' : `Merge into`;
+      const btnTitle = keepSelf
+        ? `Pull "${c.person.name}" into "${person.name}" (keeps ${person.name})`
+        : `Move "${person.name}" into "${c.person.name}" (keeps ${c.person.name})`;
+      card.innerHTML = `
+        <img src="${c.avatarUrl}" loading="lazy" decoding="async" alt="" title="Click to inspect full photo" />
+        <div class="pd-match-name" title="Open ${escHtml(c.person.name)}">${escHtml(c.person.name)}</div>
+        <div class="p-meta-row">
+          <span class="pill-badge sim">${Math.round(c.sim * 100)}%</span>
+          <span class="pill-badge">${c.named ? 'Named' : 'Unnamed'}</span>
+        </div>
+        <div class="pd-match-sub">${c.photoCount} ${c.photoCount === 1 ? 'photo' : 'photos'}${c.groups.length ? ` · ${escHtml(c.groups[0])}` : ''}</div>
+        <div class="pd-match-actions">
+          <button type="button" class="btn btn-primary" data-pm-merge title="${escHtml(btnTitle)}">${btnLabel}</button>
+          <button type="button" class="pd-match-swap" data-pm-swap title="Swap which name to keep">⇄</button>
+          <button type="button" class="btn btn-outline" style="flex:0 0 auto;padding:0 7px;" data-pm-skip title="Not the same person">Skip</button>
+        </div>
+      `;
+      card.querySelector('img').onclick = () => inspectFacePhoto(c.coverFace);
+      card.querySelector('.pd-match-name').onclick = () => {
+        state.personDetailTab = 'photos';
+        setView('personDetail', { activePersonId: c.person.personId });
+      };
+      card.querySelector('[data-pm-swap]').onclick = () => { keepSelf = !keepSelf; drawCard(); };
+      card.querySelector('[data-pm-merge]').onclick = async () => {
+        const targetId = keepSelf ? person.personId : c.person.personId;
+        await mergePeople([person.personId, c.person.personId], targetId);
+        state.activePersonId = targetId;
+        refreshAllUI(!keepSelf);
+      };
+      card.querySelector('[data-pm-skip]').onclick = () => {
+        dismissMergePair(person.personId, c.person.personId);
+        renderPersonMatchesBar(mount, person, faces);
+      };
+    };
+    drawCard();
+    strip.appendChild(card);
+  }
 }
 
 function wirePeoplePanelButtons() {
@@ -4444,7 +4926,7 @@ function openAddPinModal(prefillLat = '', prefillLon = '') {
 }
 
 /* ==================== FOLDERS (MULTI-ROOT MANAGER & BROWSE TREE) ==================== */
-function renderFoldersView(cs) {
+function renderFoldersView(cs = $('contentScroll')) {
   const roots = Array.from(state.rootsById.values());
   if (!roots.length) {
     cs.innerHTML = `<div class="empty-state"><h2>No folders connected</h2><p>Add multiple folders—such as your laptop Pictures folder and external hard disks. Cached thumbnails, tags, albums, and people remain browsable even when a drive is unplugged.</p><button class="btn btn-primary" id="fvAdd">+ Add First Folder</button></div>`;
