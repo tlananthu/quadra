@@ -538,6 +538,15 @@
   .lb-stage img.zoomed { cursor: grab; transform: none; }
   .lb-stage img.panning { cursor: grabbing; transition: none !important; }
 
+
+  /* v9: Folder Photo Cover, Unmounted Status & Search Highlight */
+  .folder-cover-box { width: 100%; aspect-ratio: 16 / 9; border-radius: 9px; overflow: hidden; background: var(--bg-surface-2); border: 1px solid var(--border); display: flex; align-items: center; justify-content: center; position: relative; }
+  .folder-cover-box img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .folder-cover-empty { color: var(--text-dim); font-size: 12px; display: flex; align-items: center; gap: 6px; }
+  .src-thumb { width: 20px; height: 20px; border-radius: 4px; object-fit: cover; flex-shrink: 0; border: 1px solid var(--border); }
+  .dot.unm { background: #a78bfa; }
+  .subfolder-row-hl td { background: var(--bg-active) !important; }
+
   @media (max-width: 1120px) {
     .people-top-duo { grid-template-columns: 1fr; }
   }
@@ -745,6 +754,7 @@
 <!-- HIDDEN FILE INPUTS -->
 <input type="file" id="importBackupInput" accept="application/json,.json" hidden />
 <input type="file" id="importCitiesInput" accept="application/json,.json" multiple hidden />
+<input type="file" id="folderPhotoInput" accept="image/*" hidden />
 
 <div class="toast-wrap" id="toastWrap"></div>
 <script>
@@ -1028,6 +1038,8 @@ const state = {
   placeGroupBy: 'city',         // city|state|country
   activeFolderRoot: null,
   activeFolderPath: null,
+  folderPhotoTargetRootId: null,
+  activeScanningRootId: null,
 
   search: '',
   typeFilter: 'all',
@@ -2371,7 +2383,7 @@ async function getDirHandleFor(rootId, relFolder) {
 
 async function getFileFromRec(rec, requestPerm = false) {
   const root = state.rootsById.get(rec.rootId);
-  if (!root) return null;
+  if (!root || root.status === 'unmounted') return null;
   const ok = await ensureRootPermission(root, requestPerm);
   if (!ok) return null;
   const relPath = rec.trashed && rec.trashPath ? rec.trashPath : rec.relPath;
@@ -2586,6 +2598,71 @@ async function relinkMovedRoot(rootId, forceReadOnly = false) {
   }
 }
 
+
+async function unmountRoot(rootId) {
+  const root = state.rootsById.get(rootId);
+  if (!root) return;
+  if (state.scanActive && state.activeScanningRootId === rootId) {
+    state.scanAbort = true;
+    await new Promise(r => setTimeout(r, 120));
+  }
+  clearDirCacheForRoot(rootId);
+  clearBgSkippedForRoot(rootId);
+  // Drop any queued priority face jobs for this root
+  const prefix = `${rootId}::`;
+  for (let i = state.facePriorityQueue.length - 1; i >= 0; i--) {
+    const qj = state.facePriorityQueue[i];
+    if (qj.fileId.startsWith(prefix)) {
+      state.faceStatusMap.delete(qj.fileId);
+      qj.resolvers.forEach(r => r({ skipped: true, unmounted: true }));
+      state.facePriorityQueue.splice(i, 1);
+    }
+  }
+  root.status = 'unmounted';
+  root.accessMode = null;
+  await flushFaceSaveBuffer();
+  renderSidebarSources();
+  updateBgFaceDock('');
+  if (state.view === 'folders') renderFoldersView($('contentScroll'));
+  toast(`Unmounted "${root.name}" — all file activity stopped. Safe to remove drive.`, 5500);
+}
+
+async function attachFolderPhoto(rootId, file) {
+  const root = state.rootsById.get(rootId);
+  if (!root || !file) return;
+  try {
+    const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    const maxEdge = 480;
+    const s = Math.min(1, maxEdge / Math.max(bmp.width, bmp.height));
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(bmp.width * s));
+    c.height = Math.max(1, Math.round(bmp.height * s));
+    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    bmp.close();
+    const blob = await new Promise(res => c.toBlob(res, 'image/jpeg', 0.82));
+    if (!blob) return;
+    const dataUrl = await new Promise(res => {
+      const fr = new FileReader();
+      fr.onload = () => res(fr.result);
+      fr.readAsDataURL(blob);
+    });
+    root.photoDataUrl = dataUrl;
+    await DB.put('roots', {
+      rootId: root.rootId,
+      name: root.name,
+      handle: root.handle,
+      addedAt: root.addedAt,
+      lastScannedAt: root.lastScannedAt,
+      photoDataUrl: dataUrl
+    });
+    renderSidebarSources();
+    if (state.view === 'folders') renderFoldersView($('contentScroll'));
+    toast(`Added photo to "${root.name}".`);
+  } catch (e) {
+    toast(`Could not attach folder photo: ${e.message}`);
+  }
+}
+
 async function purgeRootRecords(rootId, removeRootEntry = true) {
   const toDrop = Array.from(state.filesById.values()).filter(f => f.rootId === rootId);
   for (const rec of toDrop) {
@@ -2702,6 +2779,7 @@ async function scanRoot(rootId, silentAutoCheck = false) {
   }
 
   state.scanActive = true;
+  state.activeScanningRootId = rootId;
   state.scanAbort = false;
   state.dupGroups = null;
   state.scanFeed = [];
@@ -2973,6 +3051,7 @@ async function scanRoot(rootId, silentAutoCheck = false) {
     }
   } finally {
     state.scanActive = false;
+    state.activeScanningRootId = null;
     state.scanLiveStats.active = false;
     state.scanLiveStats.added = added;
     state.scanLiveStats.updated = updated;
@@ -3713,7 +3792,7 @@ function findNextBgFaceCandidate() {
     if (r.trashed || r.type !== 'image' || !NATIVE_IMG_EXTS.has(r.ext) || r.faceScanned) continue;
     if (state.bgSkippedSessionIds.has(r.id)) continue;
     const root = state.rootsById.get(r.rootId);
-    if (!root || root.status !== 'connected') continue;
+    if (!root || root.status !== 'connected' || root.status === 'unmounted') continue;
     return r;
   }
   return null;
@@ -4981,10 +5060,13 @@ function renderSidebarSources() {
   wrap.innerHTML = roots.map(r => {
     const cnt = Array.from(state.filesById.values()).filter(f => !f.trashed && f.rootId === r.rootId).length;
     const isRO = r.status === 'connected' && r.accessMode === 'read';
-    const cls = r.status === 'connected' ? (isRO ? 'ro' : 'ok') : (r.status === 'permission' ? 'warn' : 'off');
-    const stTip = r.status === 'connected' ? (isRO ? 'connected read-only' : 'connected') : (r.status === 'permission' ? 'needs permission' : 'disconnected');
+    const cls = r.status === 'unmounted' ? 'unm' : (r.status === 'connected' ? (isRO ? 'ro' : 'ok') : (r.status === 'permission' ? 'warn' : 'off'));
+    const stTip = r.status === 'unmounted' ? 'unmounted (safe to remove)' : (r.status === 'connected' ? (isRO ? 'connected read-only' : 'connected') : (r.status === 'permission' ? 'needs permission' : 'disconnected'));
+    const iconHtml = r.photoDataUrl
+      ? `<img class="src-thumb" src="${r.photoDataUrl}" alt="" />`
+      : `<span class="dot ${cls}"></span>`;
     return `<button class="source-chip ${state.sourceFilter === r.rootId ? 'active' : ''}" data-src="${escHtml(r.rootId)}" title="${escHtml(r.name)} (${stTip})">
-      <span class="dot ${cls}"></span>
+      ${iconHtml}
       <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;">${escHtml(r.name)}</span>
       ${isRO ? `<span class="src-ro">RO</span>` : ''}
       <span style="font-size:11px;color:var(--text-dim);">${cnt}</span>
@@ -5002,8 +5084,21 @@ function renderSidebarSources() {
   });
 }
 
+function parseSearchQuery(raw) {
+  const phrases = [];
+  const terms = [];
+  const re = /"([^"]+)"|(\S+)/g;
+  let m;
+  while ((m = re.exec(raw || '')) !== null) {
+    if (m[1]) phrases.push(m[1].trim().toLowerCase());
+    else if (m[2]) terms.push(m[2].trim().toLowerCase());
+  }
+  return { phrases: phrases.filter(Boolean), terms: terms.filter(Boolean) };
+}
+
 function applySearchAndFilters(items) {
-  const q = state.search.trim().toLowerCase();
+  const qRaw = state.search.trim();
+  const parsed = qRaw ? parseSearchQuery(qRaw) : null;
   const tf = state.typeFilter;
   const sf = state.sourceFilter;
   const pf = state.placeFilter;
@@ -5011,10 +5106,10 @@ function applySearchAndFilters(items) {
     if (tf !== 'all' && r.type !== tf) return false;
     if (sf !== 'all' && r.rootId !== sf) return false;
     if (pf !== 'all' && (!r.place || r.place.city !== pf)) return false;
-    if (q) {
+    if (parsed) {
       const rootName = (state.rootsById.get(r.rootId)?.name || '').toLowerCase();
       const hay = [
-        r.name, r.folder, r.camera || '', rootName,
+        r.name, r.folder, r.caption || '', r.camera || '', rootName,
         ...(r.tags || []),
         ...(r.albums || []).map(aid => state.albumsById.get(aid)?.name || ''),
         r.place ? `${r.place.city} ${r.place.admin1} ${r.place.country}` : '',
@@ -5025,7 +5120,8 @@ function applySearchAndFilters(items) {
           return p ? `${p.name} ${(p.groups || []).join(' ')}` : '';
         })
       ].join(' ').toLowerCase();
-      if (!hay.includes(q)) return false;
+      for (const ph of parsed.phrases) if (!hay.includes(ph)) return false;
+      for (const tm of parsed.terms) if (!hay.includes(tm)) return false;
     }
     return true;
   });
@@ -6944,24 +7040,30 @@ function renderFoldersView(cs = $('contentScroll')) {
     const bytes = files.reduce((s, f) => s + (f.size || 0), 0);
     const vids = files.filter(f => f.type === 'video').length;
     const isRO = r.status === 'connected' && r.accessMode === 'read';
-    const badgeCls = r.status === 'connected' ? (isRO ? 'warn' : 'ok') : (r.status === 'permission' ? 'warn' : 'danger');
-    const badgeTxt = r.status === 'connected' ? (isRO ? 'Read-only' : 'Connected') : (r.status === 'permission' ? 'Needs Permission' : 'Disconnected');
+    const isUnm = r.status === 'unmounted';
+    const badgeCls = isUnm ? 'cat' : (r.status === 'connected' ? (isRO ? 'warn' : 'ok') : (r.status === 'permission' ? 'warn' : 'danger'));
+    const badgeTxt = isUnm ? 'Unmounted (Safe)' : (r.status === 'connected' ? (isRO ? 'Read-only' : 'Connected') : (r.status === 'permission' ? 'Needs Permission' : 'Not Available'));
     const card = document.createElement('div');
     card.className = 'panel-col';
     card.style.marginBottom = '0';
     card.innerHTML = `
+      <div class="folder-cover-box">
+        ${r.photoDataUrl ? `<img src="${r.photoDataUrl}" alt="${escHtml(r.name)}" />` : `<div class="folder-cover-empty">📁 Folder / Drive photo not set</div>`}
+      </div>
       <div class="row-flex" style="justify-content:space-between;">
         <strong style="font-size:15px;">${escHtml(r.name)}</strong>
         <span class="pill-badge ${badgeCls}">${badgeTxt}</span>
       </div>
       <div style="font-size:12px;color:var(--text-muted);">
         ${files.length.toLocaleString()} items (${vids} videos) · ${fmtBytes(bytes)}<br>
-        Last scan: ${r.lastScannedAt ? fmtDateTime(r.lastScannedAt) : 'Never'}${isRO ? ' · Write actions (Trash/Restore) disabled' : ''}
+        Last scan: ${r.lastScannedAt ? fmtDateTime(r.lastScannedAt) : 'Never'}${isUnm ? ' · File access stopped' : (isRO ? ' · Write actions (Trash/Restore) disabled' : '')}
       </div>
       <div class="row-flex">
-        ${r.status !== 'connected' ? `<button class="btn btn-sm btn-primary" data-reconnect title="Restore access without rescanning files">Reconnect</button>` : ''}
+        ${r.status !== 'connected' ? `<button class="btn btn-sm btn-primary" data-reconnect title="Restore access without rescanning files">Reconnect</button>` : `<button class="btn btn-sm btn-outline" data-unmount title="Stop all file activity so drive can be safely removed">Unmount</button>`}
         ${isRO ? `<button class="btn btn-sm btn-tonal" data-rw title="Request read/write access (needed for Trash/Restore)">Enable Write</button>` : ''}
         <button class="btn btn-sm ${r.status === 'connected' ? 'btn-primary' : 'btn-tonal'}" data-scan>Scan</button>
+        <button class="btn btn-sm btn-outline" data-photo>${r.photoDataUrl ? 'Change Photo' : 'Add Photo'}</button>
+        ${r.photoDataUrl ? `<button class="btn btn-sm btn-outline" data-clrphoto>Clear Photo</button>` : ''}
         <button class="btn btn-sm btn-outline" data-relink>Relink Moved</button>
         <button class="btn btn-sm btn-outline" data-rename>Label</button>
         <button class="btn btn-sm btn-outline" data-browse>Filter</button>
@@ -6969,6 +7071,21 @@ function renderFoldersView(cs = $('contentScroll')) {
       </div>`;
     if (card.querySelector('[data-reconnect]')) {
       card.querySelector('[data-reconnect]').onclick = () => reconnectRoot(r.rootId, false);
+    }
+    if (card.querySelector('[data-unmount]')) {
+      card.querySelector('[data-unmount]').onclick = () => unmountRoot(r.rootId);
+    }
+    card.querySelector('[data-photo]').onclick = () => {
+      state.folderPhotoTargetRootId = r.rootId;
+      $('folderPhotoInput').click();
+    };
+    if (card.querySelector('[data-clrphoto]')) {
+      card.querySelector('[data-clrphoto]').onclick = async () => {
+        delete r.photoDataUrl;
+        await DB.put('roots', { rootId: r.rootId, name: r.name, handle: r.handle, addedAt: r.addedAt, lastScannedAt: r.lastScannedAt });
+        renderSidebarSources();
+        renderFoldersView(cs);
+      };
     }
     if (card.querySelector('[data-rw]')) {
       card.querySelector('[data-rw]').onclick = async () => {
@@ -7011,7 +7128,12 @@ function renderFoldersView(cs = $('contentScroll')) {
   }
   const rows = Array.from(subMap.values()).sort((a, b) => a.rootName.localeCompare(b.rootName) || a.folder.localeCompare(b.folder));
   $('subfolderTree').innerHTML = `<div class="table-wrap"><table><thead><tr><th>Source</th><th>Subfolder</th><th>Items</th><th>Size</th><th></th></tr></thead><tbody>
-    ${rows.map(x => `<tr><td>${escHtml(x.rootName)}</td><td><code>${escHtml(x.folder)}</code></td><td>${x.count}</td><td>${fmtBytes(x.bytes)}</td><td><button class="btn btn-sm btn-outline" data-sfq="${escHtml(x.folder)}">View</button></td></tr>`).join('')}
+    ${rows.map(x => {
+      const hl = state.activeFolderRoot && state.activeFolderPath !== null &&
+        x.rootName === (state.rootsById.get(state.activeFolderRoot)?.name || '') &&
+        x.folder === (state.activeFolderPath || '/') ? ' class="subfolder-row-hl"' : '';
+      return `<tr${hl}><td>${escHtml(x.rootName)}</td><td><code>${escHtml(x.folder)}</code></td><td>${x.count}</td><td>${fmtBytes(x.bytes)}</td><td><button class="btn btn-sm btn-outline" data-sfq="${escHtml(x.folder)}">View</button></td></tr>`;
+    }).join('')}
   </tbody></table></div>`;
   $('subfolderTree').querySelectorAll('[data-sfq]').forEach(b => b.onclick = () => {
     state.search = b.dataset.sfq === '/' ? '' : b.dataset.sfq;
@@ -7787,7 +7909,7 @@ function renderLightboxInfo() {
       <div class="info-kv">
         <span>Name</span><span>${escHtml(rec.name)}</span>
         <span>Source</span><span>${escHtml(rootName)}</span>
-        <span>Folder</span><span><code>${escHtml(rec.folder)}</code></span>
+        <span>Folder</span><span><code>${escHtml(rec.folder)}</code> <button type="button" class="btn-sm btn-outline" id="lbOpenFolder" style="height:20px;padding:0 6px;font-size:10.5px;margin-left:4px;">Open Folder</button></span>
         <span>Date</span><span>${fmtDateTime(rec.dateTaken)} <em style="color:var(--text-dim)">(${escHtml(rec.dateSource)})</em></span>
         <span>Size</span><span>${fmtBytes(rec.size)}</span>
         ${rec.width ? `<span>Dimensions</span><span>${rec.width} × ${rec.height}</span>` : ''}
@@ -7800,6 +7922,11 @@ function renderLightboxInfo() {
       <div class="info-label"><span>Place</span>${rec.lat !== null && rec.lon !== null ? `<button class="btn-sm btn-outline" id="lbSetPin" style="height:22px;padding:0 7px;font-size:11px;">Set Pin</button>` : ''}</div>
       ${rec.place ? `<button class="chip active" id="lbPlaceChip" style="width:fit-content;">📍 ${escHtml(rec.place.label)}${rec.place.distKm > 1 ? ` (~${rec.place.distKm} km)` : ''}</button>${rec.place.originalCity && rec.place.originalCity !== rec.place.city ? `<span style="font-size:11px;color:var(--text-dim);">EXIF/GeoNames: ${escHtml(rec.place.originalCity)} (merged)</span>` : ''}`
         : `<span style="font-size:12px;color:var(--text-muted);">${rec.lat !== null && rec.lon !== null ? `${rec.lat.toFixed(4)}, ${rec.lon.toFixed(4)} (no city DB cached yet)` : 'No GPS / XMP location'}</span>`}
+    </div>
+
+    <div class="info-block">
+      <div class="info-label"><span>Description / Notes</span><button class="btn-sm btn-outline" id="lbSaveCaption" style="height:22px;padding:0 7px;font-size:11px;">Save</button></div>
+      <textarea id="lbCaptionInp" class="text-input" style="height:56px;padding:6px 9px;resize:vertical;font-size:12px;" placeholder="Add searchable notes (e.g. illuminated buildings)…">${escHtml(rec.caption || '')}</textarea>
     </div>
 
     <div class="info-block">
@@ -7822,6 +7949,15 @@ function renderLightboxInfo() {
   `;
 
   if ($('lbSetPin')) $('lbSetPin').onclick = () => openAddPinModal(rec.lat.toFixed(5), rec.lon.toFixed(5));
+  if ($('lbOpenFolder')) $('lbOpenFolder').onclick = () => {
+    closeLightbox();
+    setView('folders', { activeFolderRoot: rec.rootId, activeFolderPath: rec.folder || '/' });
+  };
+  if ($('lbSaveCaption')) $('lbSaveCaption').onclick = async () => {
+    rec.caption = ($('lbCaptionInp')?.value || '').trim();
+    await DB.put('files', rec);
+    toast('Saved description for search.');
+  };
   if ($('lbScanThis')) $('lbScanThis').onclick = () => {
     enqueueFacePhotoScan(rec, { forceDownload: true, rescan: !!rec.faceScanned });
     renderLightboxInfo();
@@ -8112,6 +8248,7 @@ async function loadStateFromDB() {
   for (const r of roots) {
     r.status = 'permission';
     r.accessMode = null;
+    if (r.photoDataUrl) r.photoDataUrl = String(r.photoDataUrl);
     state.rootsById.set(r.rootId, r);
     ensureRootPermission(r, false, false).then(async ok => {
       if (ok) await probeRootAccessible(r);
@@ -8299,6 +8436,7 @@ function wireUI() {
   // Hidden file inputs
   $('importBackupInput').onchange = e => { if (e.target.files?.[0]) importBackupJson(e.target.files[0]); e.target.value = ''; };
   $('importCitiesInput').onchange = e => { if (e.target.files?.length) importLocalGeoFiles(e.target.files); e.target.value = ''; };
+  $('folderPhotoInput').onchange = e => { if (e.target.files?.[0] && state.folderPhotoTargetRootId) attachFolderPhoto(state.folderPhotoTargetRootId, e.target.files[0]); e.target.value = ''; };
 
   // Lightbox controls
   $('lbClose').onclick = closeLightbox;
