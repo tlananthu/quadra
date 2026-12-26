@@ -868,6 +868,7 @@
         <span class="lb-zoom-pct" id="lbZoomPct" title="Click to reset zoom">100%</span>
         <button type="button" id="lbZoomIn" title="Zoom in (+)">+</button>
       </div>
+      <button class="btn btn-sm btn-outline" id="lbShare" title="Share to Telegram or installed apps" style="height:30px;color:#fff;border-color:rgba(255,255,255,0.22);background:transparent;">Share</button>
       <button class="btn btn-icon" id="lbInfo" title="Info (I)">ⓘ</button>
       <button class="btn btn-icon" id="lbTrash" title="Move to Trash (Delete)" style="color:#ff8787;">🗑</button>
     </div>
@@ -1414,6 +1415,66 @@ function setDbLoading(visible, subText = '', pct = 0) {
   if (fill) fill.style.width = `${Math.max(5, Math.min(100, pct))}%`;
 }
 
+
+async function shareMediaRec(rec) {
+  if (!rec) return;
+  try {
+    let file = null;
+    try { file = await getFileFromRec(rec, false); } catch (_) { file = null; }
+
+    // 1. Prefer native Web Share API with the actual file (opens Telegram, WhatsApp, etc. on Android/iOS/Desktop)
+    if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
+      await navigator.share({
+        title: rec.name,
+        text: rec.place?.label ? `${rec.name} — ${rec.place.label}` : rec.name,
+        files: [file]
+      });
+      return;
+    }
+
+    // 2. Fallback: Web Share API text-only (if browser allows share but not file share)
+    if (navigator.share) {
+      await navigator.share({
+        title: rec.name,
+        text: rec.place?.label ? `${rec.name} (${rec.place.label})` : rec.name
+      });
+      toast('Opened share sheet (this browser did not allow sharing the raw file).', 4500);
+      return;
+    }
+
+    // 3. Desktop fallback modal: Telegram Web share link + download file option
+    openModal(
+      `Share "${rec.name}"`,
+      `<p style="font-size:13px;color:var(--text-muted);line-height:1.5;">Your browser does not support native file sharing directly from a local page. You can download the file to attach it in Telegram or open Telegram directly.</p>
+       <div class="row-flex">
+         <button type="button" class="btn btn-primary" id="shTelegramBtn">Open Telegram</button>
+         <button type="button" class="btn btn-outline" id="shDownloadBtn">Download File</button>
+       </div>`,
+      [{ label: 'Close', cls: 'btn-outline', onClick: closeModal }]
+    );
+    $('shTelegramBtn').onclick = () => {
+      const txt = encodeURIComponent(rec.place?.label ? `${rec.name} — ${rec.place.label}` : rec.name);
+      window.open(`https://t.me/share/url?url=&text=${txt}`, '_blank', 'noopener');
+    };
+    $('shDownloadBtn').onclick = () => {
+      if (!file) return toast('Original file not accessible right now.');
+      const u = URL.createObjectURL(file);
+      const a = document.createElement('a');
+      a.href = u; a.download = rec.name; a.click();
+      setTimeout(() => URL.revokeObjectURL(u), 1500);
+      toast(`Downloaded "${rec.name}".`);
+    };
+  } catch (e) {
+    if (e && e.name !== 'AbortError') toast(`Share cancelled or failed: ${e.message}`, 4500);
+  }
+}
+document.addEventListener('click', e => {
+  const btn = e.target.closest('#lbShare');
+  if (btn && state.lbIdx >= 0 && state.filteredItems[state.lbIdx]) {
+    shareMediaRec(state.filteredItems[state.lbIdx]);
+  }
+});
+
 /* ==================== TOASTS & MODALS ==================== */
 function toast(msg, duration = 3800) {
   const el = document.createElement('div');
@@ -1597,14 +1658,18 @@ function renderScanFeedModalBody() {
       grid.innerHTML = `<div style="grid-column:1/-1;padding:28px;text-align:center;color:var(--text-muted);font-size:13px;">Waiting for the next photo to finish face detection…</div>`;
       return;
     }
-    for (const item of list) {
+    // Only render the single currently/most-recently face-scanned photo to keep RAM usage minimal
+    const currentItem = list[0];
+    if (currentItem) {
+      grid.style.gridTemplateColumns = 'minmax(0, 260px)';
+      grid.style.justifyContent = 'center';
       const tile = document.createElement('div');
       tile.className = 'scan-feed-tile';
-      tile.innerHTML = `<div class="scan-feed-img-wrap"><img loading="lazy" decoding="async" alt="" /><span class="scan-feed-badge ${item.addedFaces ? 'new' : ''}">${item.addedFaces ? `+${item.addedFaces} face${item.addedFaces===1?'':'s'}` : '0 faces'}</span></div>
-        <div class="scan-feed-meta"><strong title="${escHtml(item.name)}">${escHtml(item.name)}</strong><span>${escHtml(item.folder)}</span></div>`;
-      getThumbUrl(item.id).then(u => { if (u) tile.querySelector('img').src = u; });
+      tile.innerHTML = `<div class="scan-feed-img-wrap"><img decoding="async" alt="" /><span class="scan-feed-badge ${currentItem.addedFaces ? 'new' : ''}">${currentItem.addedFaces ? `+${currentItem.addedFaces} face${currentItem.addedFaces===1?'':'s'}` : '0 faces'}</span></div>
+        <div class="scan-feed-meta"><strong title="${escHtml(currentItem.name)}">${escHtml(currentItem.name)}</strong><span>${escHtml(currentItem.folder)}</span><span style="color:var(--primary);font-weight:600;">Latest face-scanned item (1 shown to save RAM)</span></div>`;
+      getThumbUrl(currentItem.id).then(u => { if (u) tile.querySelector('img').src = u; });
       tile.onclick = () => {
-        const rec = state.filesById.get(item.id);
+        const rec = state.filesById.get(currentItem.id);
         if (rec) { closeModal(); state.filteredItems = [rec]; openLightboxById(rec.id); }
       };
       grid.appendChild(tile);
@@ -1655,26 +1720,30 @@ function renderScanFeedModalBody() {
     grid.innerHTML = `<div style="grid-column:1/-1;padding:28px;text-align:center;color:var(--text-muted);font-size:13px;">${ls.active ? (ls.phase || 'Generating thumbnails…') : 'No thumbnails captured yet for this filter.'}</div>`;
     return;
   }
-  const recsForLb = filtered.map(it => state.filesById.get(it.id)).filter(Boolean);
-  for (const item of filtered) {
+  // Only render the single currently/most-recently loaded photo to free up memory
+  const currentItem = filtered[0];
+  if (currentItem) {
+    grid.style.gridTemplateColumns = 'minmax(0, 260px)';
+    grid.style.justifyContent = 'center';
     const tile = document.createElement('div');
     tile.className = 'scan-feed-tile';
-    const bCls = item.status === 'new' ? 'new' : (item.status === 'updated' ? 'upd' : '');
-    const bTxt = item.status === 'new' ? 'NEW' : (item.status === 'updated' ? 'UPD' : 'OK');
+    const bCls = currentItem.status === 'new' ? 'new' : (currentItem.status === 'updated' ? 'upd' : '');
+    const bTxt = currentItem.status === 'new' ? 'NEW' : (currentItem.status === 'updated' ? 'UPD' : 'OK');
     tile.innerHTML = `
       <div class="scan-feed-img-wrap">
-        <img loading="lazy" decoding="async" alt="${escHtml(item.name)}" />
+        <img decoding="async" alt="${escHtml(currentItem.name)}" />
         <span class="scan-feed-badge ${bCls}">${bTxt}</span>
       </div>
       <div class="scan-feed-meta">
-        <strong title="${escHtml(item.name)}">${escHtml(item.name)}</strong>
-        <span>${escHtml(item.placeCity || item.folder)}</span>
-        <span>${item.dateTaken ? fmtDate(item.dateTaken) : ''}</span>
+        <strong title="${escHtml(currentItem.name)}">${escHtml(currentItem.name)}</strong>
+        <span>${escHtml(currentItem.placeCity || currentItem.folder)}</span>
+        <span>${currentItem.dateTaken ? fmtDate(currentItem.dateTaken) : ''}</span>
+        <span style="color:var(--primary);font-weight:600;">Current item (1 shown to save RAM)</span>
       </div>`;
-    getThumbUrl(item.id).then(u => { if (u) tile.querySelector('img').src = u; });
+    getThumbUrl(currentItem.id).then(u => { if (u) tile.querySelector('img').src = u; });
     tile.onclick = () => {
-      const rec = state.filesById.get(item.id);
-      if (rec) { closeModal(); state.filteredItems = recsForLb.length ? recsForLb : [rec]; openLightboxById(rec.id); }
+      const rec = state.filesById.get(currentItem.id);
+      if (rec) { closeModal(); state.filteredItems = [rec]; openLightboxById(rec.id); }
     };
     grid.appendChild(tile);
   }
@@ -8525,7 +8594,7 @@ function renderLightboxInfo() {
       <div class="info-kv">
         <span>Name</span><span>${escHtml(rec.name)}</span>
         <span>Source</span><span>${escHtml(rootName)}</span>
-        <span>Folder</span><span><code>${escHtml(rec.folder)}</code> <button type="button" class="btn-sm btn-outline" id="lbOpenFolder" style="height:20px;padding:0 6px;font-size:10.5px;margin-left:4px;">Open Folder</button></span>
+        <span>Folder</span><span><code>${escHtml(rec.folder)}</code> <button type="button" class="btn-sm btn-outline" id="lbOpenFolder" style="height:20px;padding:0 6px;font-size:10.5px;margin-left:4px;">Open Day</button></span>
         <span>Date</span><span>${fmtDateTime(rec.dateTaken)} <em style="color:var(--text-dim)">(${escHtml(rec.dateSource)})</em></span>
         <span>Size</span><span>${fmtBytes(rec.size)}</span>
         ${rec.width ? `<span>Dimensions</span><span>${rec.width} × ${rec.height}</span>` : ''}
@@ -8611,8 +8680,23 @@ function renderLightboxInfo() {
   };
 
   if ($('lbOpenFolder')) $('lbOpenFolder').onclick = () => {
+    const targetId = rec.id;
+    const dk = dayKey(rec.dateTaken);
     closeLightbox();
-    setView('folders', { activeFolderRoot: rec.rootId, activeFolderPath: rec.folder || '/' });
+    state.selectedIds.clear();
+    state.selectedIds.add(targetId);
+    setView('timeline', { timelineGroupBy: 'day', pendingJumpGroup: dk });
+    try { localStorage.setItem('photoshelf-tl-group', 'day'); } catch (_) {}
+    setTimeout(() => {
+      const tileEl = document.querySelector(`.photo-tile[data-id="${CSS.escape(targetId)}"]`);
+      if (tileEl) {
+        tileEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        tileEl.classList.add('selected');
+        const cb = tileEl.querySelector('.tile-cb');
+        if (cb) cb.textContent = '✓';
+      }
+      syncSelectionBar();
+    }, 180);
   };
   if ($('lbSaveCaption')) $('lbSaveCaption').onclick = async () => {
     rec.caption = ($('lbCaptionInp')?.value || '').trim();
