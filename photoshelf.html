@@ -564,6 +564,17 @@
   }
 
 
+  @media (max-width: 1120px) {
+    .people-top-duo { grid-template-columns: 1fr; }
+  }
+
+  @media (max-width: 960px) {
+    .app-shell { grid-template-columns: 184px minmax(0, 1fr); }
+    .brand { width: auto; }
+    .matcher-split { grid-template-columns: 1fr; }
+    .matcher-pane.sticky { position: static; max-height: none; }
+  }
+
   /* v18: Mobile-friendly layout & phone folder picker support */
   .mobile-menu-btn { display: none; width: 34px; height: 34px; border-radius: 8px; align-items: center; justify-content: center; color: var(--text); flex-shrink: 0; }
   .mobile-menu-btn:hover { background: var(--bg-hover); }
@@ -573,6 +584,8 @@
   @media (max-width: 720px) {
     html, body { font-size: 13.5px; }
     .app-shell {
+      width: 100%;
+      max-width: 100vw;
       grid-template-columns: minmax(0, 1fr);
       grid-template-rows: auto minmax(0, 1fr);
       grid-template-areas:
@@ -624,17 +637,6 @@
     .lb-info { border-left: none; border-top: 1px solid var(--border); }
     .sel-bar { bottom: 10px; padding: 6px 10px; gap: 5px; }
     .tl-zoom-wrap { display: none; }
-  }
-
-  @media (max-width: 1120px) {
-    .people-top-duo { grid-template-columns: 1fr; }
-  }
-
-  @media (max-width: 960px) {
-    .app-shell { grid-template-columns: 184px minmax(0, 1fr); }
-    .brand { width: auto; }
-    .matcher-split { grid-template-columns: 1fr; }
-    .matcher-pane.sticky { position: static; max-height: none; }
   }
 </style>
 </head>
