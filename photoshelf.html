@@ -6415,34 +6415,81 @@ async function renderPeopleView(cs = $('contentScroll')) {
 
   const inlineStrip = $('inlineSugStrip');
   if (inlineStrip && suggestions.length) {
-    for (const s of suggestions.slice(0, 6)) {
-      let srcP = s.source, tgtP = s.target;
-      const card = document.createElement('div');
-      card.className = 'pd-match-card';
-      card.style.flex = '0 0 210px';
-      card.innerHTML = `
-        <div style="display:flex;align-items:center;gap:6px;justify-content:center;">
-          <img src="${srcP.avatarUrl}" style="width:48px;height:48px;" alt="" title="Inspect photo" data-i="src" />
-          <span style="color:var(--primary);font-weight:700;">→</span>
-          <img src="${tgtP.avatarUrl}" style="width:48px;height:48px;" alt="" title="Inspect photo" data-i="tgt" />
-        </div>
-        <div class="pd-match-name" title="${escHtml(srcP.person.name)} → ${escHtml(tgtP.person.name)}">${escHtml(tgtP.person.name)} (${Math.round(s.sim*100)}%)</div>
-        <div class="pd-match-actions">
-          <button type="button" class="btn btn-primary" data-m>Merge</button>
-          <button type="button" class="btn btn-outline" data-sk>Skip</button>
-        </div>`;
-      card.querySelector('[data-i="src"]').onclick = () => inspectFacePhoto(srcP.coverFace);
-      card.querySelector('[data-i="tgt"]').onclick = () => inspectFacePhoto(tgtP.coverFace);
-      card.querySelector('[data-m]').onclick = async () => {
-        card.remove();
-        await mergePeople([srcP.person.personId, tgtP.person.personId], tgtP.person.personId);
-      };
-      card.querySelector('[data-sk]').onclick = () => {
-        dismissMergePair(srcP.person.personId, tgtP.person.personId);
-        card.remove();
-      };
-      inlineStrip.appendChild(card);
+    const sugPanel = inlineStrip.closest('.suggest-panel');
+    const sugHeadSpan = sugPanel ? sugPanel.querySelector('.suggest-head span') : null;
+    const inlineQueue = suggestions.slice();
+    const shownKeys = new Set();
+    let inlineCursor = 0;
+
+    const updateInlineHeader = () => {
+      const remCards = inlineStrip.querySelectorAll('.pd-match-card').length;
+      const remQueued = inlineQueue.slice(inlineCursor).filter(x => !shownKeys.has(x.key)).length;
+      const totalLeft = remCards + remQueued;
+      if (sugHeadSpan) {
+        sugHeadSpan.innerHTML = `<strong>Merge Suggestions</strong> (${fmtNum(totalLeft)})`;
+      }
+      if (remCards === 0 && sugPanel) {
+        sugPanel.remove();
+      }
+    };
+
+    const appendNextSuggestion = () => {
+      while (inlineCursor < inlineQueue.length) {
+        const s = inlineQueue[inlineCursor++];
+        if (!s || shownKeys.has(s.key)) continue;
+        // Skip pairs where either person was already merged away or removed
+        if (!state.peopleById.has(s.source.person.personId) || !state.peopleById.has(s.target.person.personId)) continue;
+        if (s.source.person.personId === s.target.person.personId) continue;
+        shownKeys.add(s.key);
+        const srcP = s.source, tgtP = s.target;
+        const card = document.createElement('div');
+        card.className = 'pd-match-card';
+        card.style.flex = '0 0 210px';
+        card.innerHTML = `
+          <div style="display:flex;align-items:center;gap:6px;justify-content:center;">
+            <img src="${srcP.avatarUrl}" style="width:48px;height:48px;" alt="" title="Inspect photo" data-i="src" />
+            <span style="color:var(--primary);font-weight:700;">→</span>
+            <img src="${tgtP.avatarUrl}" style="width:48px;height:48px;" alt="" title="Inspect photo" data-i="tgt" />
+          </div>
+          <div class="pd-match-name" title="${escHtml(srcP.person.name)} → ${escHtml(tgtP.person.name)}">${escHtml(tgtP.person.name)} (${Math.round(s.sim*100)}%)</div>
+          <div class="pd-match-actions">
+            <button type="button" class="btn btn-primary" data-m>Merge</button>
+            <button type="button" class="btn btn-outline" data-sk>Skip</button>
+          </div>`;
+        card.querySelector('[data-i="src"]').onclick = () => inspectFacePhoto(srcP.coverFace);
+        card.querySelector('[data-i="tgt"]').onclick = () => inspectFacePhoto(tgtP.coverFace);
+        card.querySelector('[data-m]').onclick = async () => {
+          card.remove();
+          await mergePeople([srcP.person.personId, tgtP.person.personId], tgtP.person.personId);
+          // Pull fresh valid suggestion next in line so the single row stays full
+          if (inlineQueue.length - inlineCursor < 2) {
+            const fresh = findSuggestedMerges(getPersonEntries(), 24);
+            for (const f of fresh) {
+              if (!shownKeys.has(f.key) && !inlineQueue.some(q => q.key === f.key)) {
+                inlineQueue.push(f);
+              }
+            }
+          }
+          appendNextSuggestion();
+          updateInlineHeader();
+        };
+        card.querySelector('[data-sk]').onclick = () => {
+          dismissMergePair(srcP.person.personId, tgtP.person.personId);
+          card.remove();
+          appendNextSuggestion();
+          updateInlineHeader();
+        };
+        inlineStrip.appendChild(card);
+        return true;
+      }
+      return false;
+    };
+
+    // Initial single row of up to 6 suggestions
+    for (let i = 0; i < 6; i++) {
+      if (!appendNextSuggestion()) break;
     }
+    updateInlineHeader();
   }
 
   const mount = $('peopleGridMount');
