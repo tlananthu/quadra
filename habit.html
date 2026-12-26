@@ -98,6 +98,307 @@
         .sync-btn.local-mode { color: #ffb74d; border-color: rgba(255, 183, 77, 0.45); }
         .sync-btn.error { color: #ef9a9a; border-color: rgba(239, 154, 154, 0.45); }
 
+        /* Settings Sub-Navigation Tabs */
+        .settings-subnav {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 6px;
+            margin-bottom: 14px;
+            background: var(--card-bg);
+            padding: 6px;
+            border-radius: var(--radius);
+            border: 1px solid var(--border);
+            position: sticky;
+            top: 8px;
+            z-index: 20;
+        }
+        .settings-subnav button {
+            background: transparent;
+            border: 1px solid transparent;
+            color: var(--text-muted);
+            border-radius: 8px;
+            padding: 8px 4px;
+            font-size: 0.78em;
+            font-weight: 700;
+            cursor: pointer;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 2px;
+            transition: all 0.15s;
+            font-family: inherit;
+        }
+        .settings-subnav button .sub-icon { font-size: 1.25em; line-height: 1; }
+        .settings-subnav button .sub-count {
+            font-size: 0.85em;
+            opacity: 0.75;
+            font-weight: 600;
+        }
+        .settings-subnav button.active {
+            background: rgba(46, 125, 50, 0.22);
+            color: var(--primary-light);
+            border-color: rgba(76, 175, 80, 0.45);
+        }
+        .settings-section { display: none; }
+        .settings-section.active { display: block; }
+        .treats-config-grid {
+            display: grid;
+            grid-template-columns: 1fr;
+            gap: 10px;
+            margin-top: 12px;
+        }
+        @media (min-width: 720px) {
+            .settings-subnav button {
+                flex-direction: row;
+                gap: 6px;
+                font-size: 0.88em;
+                padding: 9px 12px;
+            }
+            .treats-config-grid {
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+            }
+        }
+
+        /* Compact Settings Toolbar & Collapsible Accordions */
+        .settings-toolbar {
+            display: flex;
+            gap: 8px;
+            align-items: center;
+            margin-bottom: 12px;
+        }
+        .settings-search {
+            flex: 1;
+            padding: 8px 12px !important;
+            font-size: 0.9em !important;
+            border-radius: 10px !important;
+            background: var(--card-bg) !important;
+        }
+        .btn-add-toggle {
+            width: auto !important;
+            padding: 8px 14px !important;
+            font-size: 0.85em !important;
+            white-space: nowrap;
+            border-radius: 10px !important;
+        }
+        .collapsible-form {
+            display: none;
+            margin-bottom: 14px;
+            border-color: rgba(76, 175, 80, 0.45) !important;
+        }
+        .collapsible-form.open { display: block; }
+
+        .compact-list {
+            display: grid;
+            grid-template-columns: 1fr;
+            gap: 8px;
+        }
+        .compact-item {
+            background: var(--card-bg);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            overflow: hidden;
+        }
+        .compact-item-head {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            padding: 10px 12px;
+            cursor: pointer;
+            user-select: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+        .compact-item-head:hover { background: rgba(255, 255, 255, 0.03); }
+        .compact-item-main {
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+            min-width: 0;
+            flex: 1;
+        }
+        .compact-item-title {
+            font-weight: 700;
+            font-size: 0.92em;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        .compact-item-sub {
+            font-size: 0.75em;
+            color: var(--text-muted);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        .compact-item-right {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-shrink: 0;
+        }
+        .compact-pill {
+            font-size: 0.74em;
+            font-weight: 700;
+            padding: 2px 8px;
+            border-radius: 10px;
+            background: var(--bg);
+            border: 1px solid var(--border);
+            color: #ffd700;
+            white-space: nowrap;
+        }
+        .compact-pill.badge-cur {
+            color: #4fc3f7;
+            border-color: rgba(79, 195, 247, 0.4);
+            background: rgba(79, 195, 247, 0.1);
+        }
+        .compact-chevron {
+            color: var(--text-muted);
+            font-size: 0.85em;
+            transition: transform 0.15s;
+        }
+        .compact-item.expanded .compact-chevron { transform: rotate(180deg); }
+        .compact-item-body {
+            display: none;
+            padding: 10px 12px 12px 12px;
+            border-top: 1px solid var(--border);
+            background: rgba(0, 0, 0, 0.18);
+        }
+        .compact-item.expanded .compact-item-body { display: block; }
+
+        .archived-details {
+            margin-top: 14px;
+            background: var(--card-bg);
+            border: 1px dashed var(--border);
+            border-radius: 10px;
+            padding: 10px 12px;
+        }
+        .archived-details summary {
+            cursor: pointer;
+            font-size: 0.85em;
+            font-weight: 700;
+            color: var(--text-muted);
+            text-transform: uppercase;
+            letter-spacing: 0.6px;
+        }
+
+        /* Negative Bonus / Penalty Styles */
+        .bonus-btn-cell.bonus-negative {
+            background: rgba(239, 83, 80, 0.2);
+            border: 2px solid #ef5350;
+            color: #ff8a80;
+            font-weight: bold;
+        }
+        .cell-penalty {
+            border: 2px solid #ef5350;
+            box-shadow: 0 0 6px rgba(239, 83, 80, 0.75);
+        }
+        .bonus-presets.penalty-row { margin-bottom: 6px; }
+        .bonus-preset-btn.neg-btn {
+            color: #ff8a80;
+            border-color: rgba(239, 83, 80, 0.35);
+        }
+        .bonus-preset-btn.neg-btn.selected {
+            background: rgba(239, 83, 80, 0.25);
+            border-color: #ef5350;
+            color: #ffcdd2;
+        }
+
+        /* Rewards Card Badges Strip & Claimable Badges Grid */
+        .cc-balances-row {
+            display: flex;
+            align-items: flex-end;
+            gap: 16px;
+            flex-wrap: wrap;
+            justify-content: flex-end;
+        }
+        .cc-badges-strip {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            flex-wrap: wrap;
+            margin: 10px 0 12px 0;
+            padding: 7px 10px;
+            background: rgba(255, 255, 255, 0.04);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            border-radius: 10px;
+        }
+        .cc-badge-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            padding: 3px 8px;
+            border-radius: 12px;
+            background: rgba(79, 195, 247, 0.14);
+            border: 1px solid rgba(79, 195, 247, 0.35);
+            font-size: 0.74em;
+            font-weight: 700;
+            color: #e0f7fa;
+        }
+        .badges-claim-section { margin-bottom: 18px; }
+        .badges-grid {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 8px;
+        }
+        .badge-claim-card {
+            background: var(--card-bg);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 10px;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            gap: 6px;
+            text-align: center;
+        }
+        .badge-claim-card.unlockable {
+            border-color: #ffd700;
+            background: linear-gradient(135deg, rgba(255, 215, 0, 0.12), var(--card-bg) 65%);
+            box-shadow: 0 0 12px rgba(255, 215, 0, 0.15);
+        }
+        .badge-claim-card.claimed {
+            border-color: rgba(76, 175, 80, 0.45);
+            background: rgba(46, 125, 50, 0.1);
+        }
+        .badge-claim-card.locked { opacity: 0.72; }
+        .badge-icon-lg { font-size: 1.65em; line-height: 1.1; }
+        .badge-name { font-weight: 700; font-size: 0.84em; line-height: 1.2; }
+        .badge-desc { font-size: 0.7em; color: var(--text-muted); line-height: 1.25; }
+        .badge-claim-btn {
+            width: 100%;
+            padding: 6px 8px;
+            border-radius: 8px;
+            border: none;
+            font-size: 0.76em;
+            font-weight: 800;
+            cursor: pointer;
+            font-family: inherit;
+        }
+        .badge-claim-btn.ready {
+            background: linear-gradient(135deg, #f9a825, #ffd54f);
+            color: #1a1400;
+        }
+        .badge-claim-btn.done {
+            background: rgba(76, 175, 80, 0.2);
+            color: #81c784;
+            cursor: default;
+        }
+        .badge-claim-btn.pending {
+            background: var(--bg);
+            color: var(--text-muted);
+            border: 1px solid var(--border);
+            cursor: default;
+        }
+        .voucher-cost.badge-cost { color: #4fc3f7; }
+
+        @media (min-width: 600px) {
+            .badges-grid { grid-template-columns: repeat(4, 1fr); }
+        }
+        @media (min-width: 720px) {
+            .compact-list { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+        }
+
         /* Profile Mode Switcher in Settings */
         .mode-toggle-row {
             display: grid;
@@ -521,7 +822,7 @@
         .statement-row:last-child { border-bottom: none; padding-bottom: 0; }
         .statement-date { font-size: 0.78em; color: var(--text-muted); margin-top: 2px; }
 
-        .treat-row { display: flex; flex-direction: column; gap: 8px; background: var(--bg); padding: 12px; border-radius: 8px; border: 1px solid var(--border); margin-bottom: 8px; }
+        .treat-row { display: flex; flex-direction: column; gap: 8px; background: var(--bg); padding: 12px; border-radius: 8px; border: 1px solid var(--border); margin-bottom: 0; }
         .treat-row-header { display: flex; align-items: center; gap: 8px; }
         .treat-name-input { flex: 1; padding: 6px 8px !important; font-size: 0.95em !important; font-weight: 700; border-radius: 6px !important; background: var(--card-bg) !important; }
         .treat-desc-input { width: 100%; padding: 6px 8px !important; font-size: 0.85em !important; border-radius: 6px !important; background: var(--card-bg) !important; }
@@ -713,9 +1014,111 @@
 
     <!-- SETUP / SETTINGS TAB -->
     <div id="setup" class="tab-content">
-        <div class="setup-grid">
-            <div>
-                <!-- Tracking Profile & Cloud Sync Panel -->
+        <div class="settings-subnav" role="tablist" aria-label="Settings sections">
+            <button type="button" id="subnav-habits" class="active" onclick="switchSettingsSubtab('habits')">
+                <span class="sub-icon">✅</span>
+                <span>Habits <span class="sub-count" id="subcount-habits"></span></span>
+            </button>
+            <button type="button" id="subnav-treats" onclick="switchSettingsSubtab('treats')">
+                <span class="sub-icon">🎁</span>
+                <span>Treats <span class="sub-count" id="subcount-treats"></span></span>
+            </button>
+            <button type="button" id="subnav-members" onclick="switchSettingsSubtab('members')">
+                <span class="sub-icon">👨‍👩‍👦‍👦</span>
+                <span>Members <span class="sub-count" id="subcount-members"></span></span>
+            </button>
+            <button type="button" id="subnav-sync" onclick="switchSettingsSubtab('sync')">
+                <span class="sub-icon">☁️</span>
+                <span>Sync</span>
+            </button>
+        </div>
+
+        <!-- SUBTAB 1: HABITS -->
+        <div id="settings-sec-habits" class="settings-section active">
+            <div class="settings-toolbar">
+                <input type="text" id="habit-search-input" class="settings-search" placeholder="🔍 Search habits..." oninput="renderSetup()">
+                <button type="button" id="toggle-add-habit-btn" class="btn btn-add-toggle" onclick="toggleAddDrawer('habit')">+ Add Habit</button>
+            </div>
+
+            <div id="add-habit-drawer" class="panel collapsible-form">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+                    <h3 style="font-size:1em; margin:0;">New Habit</h3>
+                    <button type="button" class="btn btn-secondary" style="width:auto; padding:4px 10px; font-size:0.78em;" onclick="toggleAddDrawer('habit', false)">Close</button>
+                </div>
+                <div class="flex">
+                    <input type="text" id="new-habit" placeholder="Habit name (e.g., Sports)">
+                    <input type="date" id="new-habit-date" title="Start date">
+                </div>
+                <div class="habit-date-row">
+                    <span>Preferred time:</span>
+                    <div class="time-range-group">
+                        <input type="time" id="new-habit-start-time" class="habit-date-input">
+                        <span>to</span>
+                        <input type="time" id="new-habit-end-time" class="habit-date-input">
+                    </div>
+                    <label>Max Mystery XP:
+                        <input type="number" id="new-habit-max-mystery" class="habit-num-input" min="1" value="30">
+                    </label>
+                    <label>Tracked by:
+                        <select id="new-habit-owner" class="habit-date-input"></select>
+                    </label>
+                </div>
+                <p style="margin: 5px 0 8px; font-size: 0.82em; color: var(--text-muted);">Assign to:</p>
+                <div id="habit-assign-members" class="assign-cb-wrapper"></div>
+                <button class="btn" onclick="addHabit()" style="margin-top: 12px;">Save Habit</button>
+            </div>
+
+            <div id="habits-list" class="compact-list"></div>
+            <div id="archived-habits-list"></div>
+        </div>
+
+        <!-- SUBTAB 2: TREATS -->
+        <div id="settings-sec-treats" class="settings-section">
+            <div class="settings-toolbar">
+                <input type="text" id="treat-search-input" class="settings-search" placeholder="🔍 Search treats..." oninput="renderSetup()">
+                <button type="button" id="toggle-add-treat-btn" class="btn btn-add-toggle" onclick="toggleAddDrawer('treat')">+ Add Treat</button>
+            </div>
+
+            <div id="add-treat-drawer" class="panel collapsible-form">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+                    <h3 style="font-size:1em; margin:0;">New Treat</h3>
+                    <button type="button" class="btn btn-secondary" style="width:auto; padding:4px 10px; font-size:0.78em;" onclick="toggleAddDrawer('treat', false)">Close</button>
+                </div>
+                <div class="flex">
+                    <input type="text" id="new-treat-name" placeholder="Treat name (e.g., Book, Movie Night)">
+                    <select id="new-treat-currency" style="max-width:160px;">
+                        <option value="xp">⭐ XP Points</option>
+                        <option value="badge">🏅 Badges</option>
+                    </select>
+                </div>
+                <div class="flex">
+                    <input type="number" id="new-treat-cost" placeholder="Cost (e.g., 500 XP or 2 Badges)" min="1">
+                    <input type="number" id="new-treat-max" placeholder="Max / month (e.g., 2)" min="1">
+                </div>
+                <div class="flex">
+                    <input type="text" id="new-treat-desc" placeholder="Image description / keyword (optional)">
+                </div>
+                <button class="btn" onclick="addTreat()">Save Treat</button>
+            </div>
+
+            <div id="treats-config-list" class="compact-list"></div>
+        </div>
+
+        <!-- SUBTAB 3: FAMILY MEMBERS -->
+        <div id="settings-sec-members" class="settings-section">
+            <div class="panel">
+                <h3 style="font-size:1.1em;">Family Members</h3>
+                <div class="flex">
+                    <input type="text" id="new-member" placeholder="Enter name">
+                    <button class="btn" onclick="addMember()">Add</button>
+                </div>
+                <div id="members-list" class="assign-cb-wrapper"></div>
+            </div>
+        </div>
+
+        <!-- SUBTAB 4: SYNC & BACKUP -->
+        <div id="settings-sec-sync" class="settings-section">
+            <div class="setup-grid">
                 <div class="panel" style="border-color: rgba(79, 195, 247, 0.4);">
                     <h3 style="font-size:1.1em; color:#4fc3f7;">☁️ Tracking Profile &amp; Cloud Sync</h3>
                     <div class="mode-toggle-row">
@@ -742,16 +1145,6 @@
                 </div>
 
                 <div class="panel">
-                    <h3 style="font-size:1.1em;">Family Members</h3>
-                    <div class="flex">
-                        <input type="text" id="new-member" placeholder="Enter name">
-                        <button class="btn" onclick="addMember()">Add</button>
-                    </div>
-                    <div id="members-list" class="assign-cb-wrapper"></div>
-                </div>
-
-                <!-- Data Management Section -->
-                <div class="panel">
                     <h3 style="font-size:1.1em;">Backup &amp; Merge JSON</h3>
                     <p style="font-size: 0.85em; color: var(--text-muted); margin: 0 0 10px 0;">Export the active profile or safely merge a backup JSON into it.</p>
                     <div style="display: flex; gap: 8px; flex-wrap: wrap;">
@@ -761,59 +1154,21 @@
                     </div>
                 </div>
             </div>
-
-            <div>
-                <div class="panel">
-                    <h3 style="font-size:1.1em;">Habits</h3>
-                    <div class="flex">
-                        <input type="text" id="new-habit" placeholder="Habit name (e.g., Sports)">
-                        <input type="date" id="new-habit-date" title="Start date">
-                    </div>
-                    <div class="habit-date-row">
-                        <span>Preferred time:</span>
-                        <div class="time-range-group">
-                            <input type="time" id="new-habit-start-time" class="habit-date-input">
-                            <span>to</span>
-                            <input type="time" id="new-habit-end-time" class="habit-date-input">
-                        </div>
-                        <label>Max Mystery XP:
-                            <input type="number" id="new-habit-max-mystery" class="habit-num-input" min="1" value="30">
-                        </label>
-                        <label>Tracked by:
-                            <select id="new-habit-owner" class="habit-date-input"></select>
-                        </label>
-                    </div>
-                    <p style="margin: 5px 0 10px; font-size: 0.85em; color: var(--text-muted);">Assign to:</p>
-                    <div id="habit-assign-members" class="assign-cb-wrapper"></div>
-                    <button class="btn" onclick="addHabit()" style="margin-top: 15px;">Add Habit</button>
-                </div>
-
-                <!-- Configure Treats -->
-                <div class="panel">
-                    <h3 style="font-size:1.1em;">Configure Treats</h3>
-                    <div class="flex">
-                        <input type="text" id="new-treat-name" placeholder="Treat name (e.g., Book, Bun)">
-                        <input type="number" id="new-treat-cost" placeholder="XP Cost (e.g., 500)" min="1">
-                        <input type="number" id="new-treat-max" placeholder="Max / month (e.g., 2)" min="1">
-                    </div>
-                    <div class="flex">
-                        <input type="text" id="new-treat-desc" placeholder="Image description / keyword (optional)">
-                    </div>
-                    <button class="btn" onclick="addTreat()">Add Treat</button>
-                    <div id="treats-config-list" style="margin-top: 12px;"></div>
-                </div>
-            </div>
         </div>
-
-        <div id="habits-list" class="cards-responsive-grid multi-col"></div>
-        <div id="archived-habits-list" style="margin-top:16px;"></div>
     </div>
 
-    <!-- CUSTOM EXTRA BONUS MODAL -->
+    <!-- CUSTOM EXTRA BONUS / PENALTY MODAL -->
     <div id="bonus-modal-backdrop" class="bonus-modal-backdrop" onclick="if(event.target === this) closeBonusModal()">
         <div class="bonus-modal">
-            <div class="bonus-modal-title">⭐ Award Extra Bonus XP</div>
+            <div class="bonus-modal-title" id="bonus-modal-title">⭐ Bonus / ⚠️ Penalty XP</div>
             <div id="bonus-modal-sub" class="bonus-modal-sub"></div>
+            <div class="bonus-presets penalty-row">
+                <button type="button" class="bonus-preset-btn neg-btn" data-val="-50" onclick="setBonusInput(-50)">-50</button>
+                <button type="button" class="bonus-preset-btn neg-btn" data-val="-30" onclick="setBonusInput(-30)">-30</button>
+                <button type="button" class="bonus-preset-btn neg-btn" data-val="-20" onclick="setBonusInput(-20)">-20</button>
+                <button type="button" class="bonus-preset-btn neg-btn" data-val="-10" onclick="setBonusInput(-10)">-10</button>
+                <button type="button" class="bonus-preset-btn neg-btn" data-val="-5" onclick="setBonusInput(-5)">-5</button>
+            </div>
             <div class="bonus-presets">
                 <button type="button" class="bonus-preset-btn" data-val="10" onclick="setBonusInput(10)">+10</button>
                 <button type="button" class="bonus-preset-btn" data-val="20" onclick="setBonusInput(20)">+20</button>
@@ -822,8 +1177,8 @@
                 <button type="button" class="bonus-preset-btn" data-val="50" onclick="setBonusInput(50)">+50</button>
             </div>
             <div class="bonus-slider-row">
-                <input type="range" id="bonus-xp-slider" class="bonus-slider" min="1" max="50" value="25" oninput="setBonusInput(this.value)">
-                <input type="number" id="bonus-xp-input" class="bonus-num-input" min="1" max="50" value="25" oninput="syncBonusFromNumber(this.value)">
+                <input type="range" id="bonus-xp-slider" class="bonus-slider" min="-50" max="50" value="25" oninput="setBonusInput(this.value)">
+                <input type="number" id="bonus-xp-input" class="bonus-num-input" min="-50" max="50" value="25" oninput="syncBonusFromNumber(this.value)">
             </div>
             <div class="bonus-modal-actions">
                 <button type="button" class="btn" style="flex:1;" onclick="saveCustomBonus()">Save</button>
@@ -965,7 +1320,7 @@
         let currentLogger = localStorage.getItem(LOGGER_KEY) || 'ALL';
 
         function emptyState() {
-            return { loggers: ['Dad', 'Mom'], members: [], habits: [], logs: {}, bonuses: {}, treats: [], redemptions: {}, scratchBonuses: {}, scratchOverrides: {}, dailyGames: {}, gkQuestionBank: {} };
+            return { loggers: ['Dad', 'Mom'], members: [], habits: [], logs: {}, bonuses: {}, treats: [], redemptions: {}, scratchBonuses: {}, scratchOverrides: {}, claimedBadges: {}, dailyGames: {}, gkQuestionBank: {} };
         }
 
         let state = emptyState();
@@ -1026,7 +1381,19 @@
             Object.entries(remote.bonuses || {}).forEach(([dt, mMap]) => {
                 if (!state.bonuses[dt]) state.bonuses[dt] = {};
                 Object.entries(mMap || {}).forEach(([m, xp]) => {
-                    state.bonuses[dt][m] = Math.max(state.bonuses[dt][m] || 0, Number(xp) || 0);
+                    const v = Number(xp) || 0;
+                    if (v !== 0) state.bonuses[dt][m] = v;
+                });
+            });
+
+            Object.entries(remote.claimedBadges || {}).forEach(([mk, mMap]) => {
+                if (!state.claimedBadges) state.claimedBadges = {};
+                if (!state.claimedBadges[mk]) state.claimedBadges[mk] = {};
+                Object.entries(mMap || {}).forEach(([m, bMap]) => {
+                    if (!state.claimedBadges[mk][m]) state.claimedBadges[mk][m] = {};
+                    Object.entries(bMap || {}).forEach(([bid, claimed]) => {
+                        if (claimed) state.claimedBadges[mk][m][bid] = true;
+                    });
                 });
             });
 
@@ -1051,7 +1418,11 @@
             });
 
             const treatMap = new Map((state.treats || []).map(t => [String(t.id), t]));
-            (remote.treats || []).forEach(rt => treatMap.set(String(rt.id), rt));
+            (remote.treats || []).forEach(rt => {
+                const id = String(rt.id);
+                const prev = treatMap.get(id);
+                treatMap.set(id, { ...rt, currency: rt.currency || prev?.currency || 'xp' });
+            });
             state.treats = Array.from(treatMap.values());
 
             Object.entries(remote.redemptions || {}).forEach(([mk, mMap]) => {
@@ -1119,6 +1490,26 @@
             return !isNaN(d.getTime()) ? `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` : '';
         }
 
+        function serializeTreatForSheet(t) {
+            const desc = (t.description || '').replace(/^\[BADGE\]\s*/i, '').trim();
+            return {
+                ...t,
+                description: (t.currency === 'badge') ? (`[BADGE] ${desc}`.trim()) : desc
+            };
+        }
+        function parseTreatFromSheet(row) {
+            const rawDesc = String(row.Description || '');
+            const isBadge = /^\[BADGE\]/i.test(rawDesc);
+            return {
+                id: String(row.TreatID),
+                name: String(row.Name || ''),
+                cost: Number(row.Cost || 100),
+                maxPerMonth: Number(row.MaxPerMonth || 1),
+                currency: isBadge ? 'badge' : 'xp',
+                description: rawDesc.replace(/^\[BADGE\]\s*/i, '').trim()
+            };
+        }
+
         function postToSheet(payload) {
             if (storageMode === 'local' || !syncUrl) return Promise.resolve();
             setSyncBadge('syncing', '↻ Saving...');
@@ -1141,13 +1532,17 @@
         async function syncFromSheet(showFeedback = false) {
             if (storageMode === 'local') {
                 setSyncBadge('local-mode', '📱 Local Profile');
-                if (showFeedback) switchTab('setup');
+                if (showFeedback) {
+                    switchTab('setup');
+                    switchSettingsSubtab('sync');
+                }
                 return;
             }
             if (!syncUrl) {
                 setSyncBadge('', '☁️ No URL');
                 if (showFeedback) {
                     switchTab('setup');
+                    switchSettingsSubtab('sync');
                     document.getElementById('sync-url-input')?.focus();
                 }
                 return;
@@ -1197,13 +1592,8 @@
                         bonuses: {},
                         scratchBonuses: {},
                         scratchOverrides: {},
-                        treats: (d.treats || []).map(row => ({
-                            id: String(row.TreatID),
-                            name: String(row.Name || ''),
-                            cost: Number(row.Cost || 100),
-                            maxPerMonth: Number(row.MaxPerMonth || 1),
-                            description: String(row.Description || '')
-                        })),
+                        claimedBadges: {},
+                        treats: (d.treats || []).map(parseTreatFromSheet),
                         redemptions: {},
                         dailyGames: {}
                     };
@@ -1217,18 +1607,43 @@
                         remote.logs[dt][m][hid] = true;
                     });
                     (d.bonuses || []).forEach(row => {
+                        const rawDate = String(row.Date || '').trim();
                         const dt = normalizeSheetDate(row.Date), m = String(row.Member || ''), type = String(row.Type || ''), hid = String(row.HabitID || ''), xp = Number(row.XP || 0);
-                        if (!dt || !m) return;
-                        if (type === 'extra' && xp > 0) { if (!remote.bonuses[dt]) remote.bonuses[dt] = {}; remote.bonuses[dt][m] = xp; }
-                        else if (type === 'scratch' && hid && xp > 0) { if (!remote.scratchBonuses[dt]) remote.scratchBonuses[dt] = {}; if (!remote.scratchBonuses[dt][m]) remote.scratchBonuses[dt][m] = {}; remote.scratchBonuses[dt][m][hid] = xp; }
-                        else if (type === 'override' && hid) { if (!remote.scratchOverrides[dt]) remote.scratchOverrides[dt] = {}; if (!remote.scratchOverrides[dt][m]) remote.scratchOverrides[dt][m] = {}; remote.scratchOverrides[dt][m][hid] = true; }
+                        if (!m) return;
+                        if (type === 'badge' && hid) {
+                            const mk = /^\d{4}-\d{2}$/.test(rawDate) ? rawDate : (dt ? dt.slice(0, 7) : '');
+                            if (!mk) return;
+                            if (!remote.claimedBadges[mk]) remote.claimedBadges[mk] = {};
+                            if (!remote.claimedBadges[mk][m]) remote.claimedBadges[mk][m] = {};
+                            remote.claimedBadges[mk][m][hid] = true;
+                        } else if (type === 'extra' && dt && xp !== 0) {
+                            if (!remote.bonuses[dt]) remote.bonuses[dt] = {};
+                            remote.bonuses[dt][m] = xp;
+                        } else if (type === 'scratch' && dt && hid && xp > 0) {
+                            if (!remote.scratchBonuses[dt]) remote.scratchBonuses[dt] = {};
+                            if (!remote.scratchBonuses[dt][m]) remote.scratchBonuses[dt][m] = {};
+                            remote.scratchBonuses[dt][m][hid] = xp;
+                        } else if (type === 'override' && dt && hid) {
+                            if (!remote.scratchOverrides[dt]) remote.scratchOverrides[dt] = {};
+                            if (!remote.scratchOverrides[dt][m]) remote.scratchOverrides[dt][m] = {};
+                            remote.scratchOverrides[dt][m][hid] = true;
+                        }
                     });
+                    const remoteTreatCurrencyMap = new Map(remote.treats.map(t => [String(t.id), t.currency || 'xp']));
                     (d.redemptions || []).forEach(row => {
                         const mk = String(row.MonthKey || '').slice(0, 7), m = String(row.Member || '');
                         if (!mk || !m) return;
                         if (!remote.redemptions[mk]) remote.redemptions[mk] = {};
                         if (!remote.redemptions[mk][m]) remote.redemptions[mk][m] = [];
-                        remote.redemptions[mk][m].push({ id: String(row.RedemptionID), treatId: String(row.TreatID), treatName: String(row.TreatName || ''), cost: Number(row.Cost || 0), date: normalizeSheetDate(row.Date) });
+                        const tid = String(row.TreatID);
+                        remote.redemptions[mk][m].push({
+                            id: String(row.RedemptionID),
+                            treatId: tid,
+                            treatName: String(row.TreatName || ''),
+                            cost: Number(row.Cost || 0),
+                            currency: remoteTreatCurrencyMap.get(tid) || 'xp',
+                            date: normalizeSheetDate(row.Date)
+                        });
                     });
                     (d.dailyGames || []).forEach(row => {
                         const dt = normalizeSheetDate(row.Date), m = String(row.Member || '');
@@ -1267,7 +1682,7 @@
             const queue = [];
             state.members.forEach(m => queue.push({ action: 'saveMember', member: m }));
             state.habits.forEach(h => queue.push({ action: 'saveHabit', habit: h }));
-            state.treats.forEach(t => queue.push({ action: 'saveTreat', treat: t }));
+            state.treats.forEach(t => queue.push({ action: 'saveTreat', treat: serializeTreatForSheet(t) }));
             Object.entries(state.logs || {}).forEach(([date, mMap]) => {
                 Object.entries(mMap || {}).forEach(([member, hMap]) => {
                     Object.entries(hMap || {}).forEach(([habitId, done]) => {
@@ -1277,7 +1692,14 @@
             });
             Object.entries(state.bonuses || {}).forEach(([date, mMap]) => {
                 Object.entries(mMap || {}).forEach(([member, xp]) => {
-                    if (xp > 0) queue.push({ action: 'saveBonus', date, member, type: 'extra', habitId: '', xp });
+                    if (xp !== 0) queue.push({ action: 'saveBonus', date, member, type: 'extra', habitId: '', xp });
+                });
+            });
+            Object.entries(state.claimedBadges || {}).forEach(([monthKey, mMap]) => {
+                Object.entries(mMap || {}).forEach(([member, bMap]) => {
+                    Object.entries(bMap || {}).forEach(([badgeId, claimed]) => {
+                        if (claimed) queue.push({ action: 'saveBonus', date: monthKey, member, type: 'badge', habitId: badgeId, xp: 1 });
+                    });
                 });
             });
             Object.entries(state.scratchBonuses || {}).forEach(([date, mMap]) => {
@@ -1339,7 +1761,19 @@
         const MAX_DAILY_XP = 100;
         const XP_PER_LEVEL = 500;
         const DEFAULT_MAX_MYSTERY_XP = 30;
+        const MIN_EXTRA_BONUS_XP = -50;
         const MAX_EXTRA_BONUS_XP = 50;
+
+        const MONTHLY_BADGES = [
+            { id: 'streak_3',  icon: '🔥', name: '3-Day Streak',   desc: '3 days in a row',       metric: 'maxStreak',   target: 3 },
+            { id: 'streak_7',  icon: '⚡', name: '7-Day Streak',   desc: '7 days in a row',       metric: 'maxStreak',   target: 7 },
+            { id: 'perfect_1', icon: '🌟', name: 'Perfect Start',  desc: '1 Perfect Day',         metric: 'perfectDays', target: 1 },
+            { id: 'perfect_3', icon: '🏆', name: 'Perfect Trio',   desc: '3 Perfect Days',        metric: 'perfectDays', target: 3 },
+            { id: 'perfect_7', icon: '👑', name: 'Perfect Master', desc: '7 Perfect Days',        metric: 'perfectDays', target: 7 },
+            { id: 'ticks_20',  icon: '🎯', name: '20 Habits',      desc: '20 habits logged',      metric: 'totalTicks',  target: 20 },
+            { id: 'ticks_50',  icon: '🚀', name: '50 Habits',      desc: '50 habits logged',      metric: 'totalTicks',  target: 50 },
+            { id: 'games_3',   icon: '🎮', name: 'Game Champ',     desc: '3 daily games won',     metric: 'gamesWon',    target: 3 }
+        ];
 
         let selectedProfile = 'ALL';
         let bonusModalTarget = { dateStr: null, member: null };
@@ -1488,9 +1922,13 @@
             if (!state.redemptions) state.redemptions = {};
             if (!state.scratchBonuses) state.scratchBonuses = {};
             if (!state.scratchOverrides) state.scratchOverrides = {};
+            if (!state.claimedBadges) state.claimedBadges = {};
             if (!state.dailyGames) state.dailyGames = {};
             if (!state.gkQuestionBank) state.gkQuestionBank = {};
-            state.treats.forEach(t => { if (typeof t.description === 'undefined') t.description = ''; });
+            state.treats.forEach(t => {
+                if (typeof t.description === 'undefined') t.description = '';
+                if (!t.currency) t.currency = 'xp';
+            });
             state.habits.forEach(h => {
                 if (!h.createdDate) h.createdDate = LEGACY_START_DATE;
                 if (!h.assignedDates) h.assignedDates = {};
@@ -1543,7 +1981,56 @@
                     Object.values(state.scratchBonuses[dateStr][member]).forEach(xp => { totalBonusXP += xp; });
                 }
             }
-            return Math.round(totalBaseXP) + totalBonusXP;
+            return Math.max(0, Math.round(totalBaseXP) + totalBonusXP);
+        }
+
+        function evaluateMemberMonthBadges(member, year, monthIndex) {
+            const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
+            const monthKey = `${year}-${String(monthIndex + 1).padStart(2, '0')}`;
+            let curStreak = 0, maxStreak = 0, perfectDays = 0, totalTicks = 0, gamesWon = 0;
+
+            for (let i = 1; i <= daysInMonth; i++) {
+                const dateStr = `${monthKey}-${String(i).padStart(2, '0')}`;
+                const activeHabits = getActiveHabitsForMemberOnDate(member, dateStr);
+                let dayCompleted = 0;
+                if (state.logs[dateStr]?.[member]) {
+                    activeHabits.forEach(h => { if (state.logs[dateStr][member][h.id]) dayCompleted++; });
+                }
+                totalTicks += dayCompleted;
+                if (dayCompleted > 0) {
+                    curStreak++;
+                    if (curStreak > maxStreak) maxStreak = curStreak;
+                } else {
+                    curStreak = 0;
+                }
+                if (activeHabits.length > 0 && dayCompleted === activeHabits.length) perfectDays++;
+                if (state.dailyGames?.[dateStr]?.[member]?.status === 'won') gamesWon++;
+            }
+
+            const metrics = { maxStreak, perfectDays, totalTicks, gamesWon };
+            const claimedMap = state.claimedBadges?.[monthKey]?.[member] || {};
+
+            return MONTHLY_BADGES.map(b => {
+                const current = metrics[b.metric] || 0;
+                const claimed = Boolean(claimedMap[b.id]);
+                const unlocked = current >= b.target || claimed;
+                return { ...b, current, unlocked, claimed };
+            });
+        }
+
+        function claimBadge(member, monthKey, badgeId) {
+            const year = parseInt(monthKey.slice(0, 4), 10);
+            const monthIndex = parseInt(monthKey.slice(5, 7), 10) - 1;
+            const evaluated = evaluateMemberMonthBadges(member, year, monthIndex);
+            const targetBadge = evaluated.find(b => b.id === badgeId);
+            if (!targetBadge || !targetBadge.unlocked || targetBadge.claimed) return;
+            if (!state.claimedBadges) state.claimedBadges = {};
+            if (!state.claimedBadges[monthKey]) state.claimedBadges[monthKey] = {};
+            if (!state.claimedBadges[monthKey][member]) state.claimedBadges[monthKey][member] = {};
+            state.claimedBadges[monthKey][member][badgeId] = true;
+            if (navigator.vibrate) navigator.vibrate(30);
+            saveData();
+            postToSheet({ action: 'saveBonus', date: monthKey, member, type: 'badge', habitId: badgeId, xp: 1 });
         }
 
         function loadData() {
@@ -1701,6 +2188,7 @@
                 state.habits.push(newHabit);
                 input.value = ''; dateInput.value = getLocalDateStr(new Date()); startTimeInput.value = ''; endTimeInput.value = ''; maxMysteryInput.value = DEFAULT_MAX_MYSTERY_XP;
                 checkboxes.forEach(cb => cb.checked = false);
+                toggleAddDrawer('habit', false);
                 saveData();
                 postToSheet({ action: 'saveHabit', habit: newHabit });
             } else alert("Please enter a habit name and select at least one member.");
@@ -1811,36 +2299,51 @@
             });
         }
 
-        // --- Custom Extra Bonus Modal ---
+        // --- Custom Extra Bonus / Penalty Modal (-50 to +50) ---
         function openBonusModal(dateStr, member) {
             bonusModalTarget = { dateStr, member };
             const existing = state.bonuses?.[dateStr]?.[member] || 0;
             const [y, m, d] = dateStr.split('-');
-            document.getElementById('bonus-modal-sub').innerText = `${member} • ${formatMonthDay(new Date(y, m - 1, d))} (Max ${MAX_EXTRA_BONUS_XP} XP)`;
-            setBonusInput(existing > 0 ? Math.min(existing, MAX_EXTRA_BONUS_XP) : 25);
-            document.getElementById('bonus-remove-btn').style.display = existing > 0 ? 'inline-block' : 'none';
+            document.getElementById('bonus-modal-sub').innerText = `${member} • ${formatMonthDay(new Date(y, m - 1, d))} (${MIN_EXTRA_BONUS_XP} to +${MAX_EXTRA_BONUS_XP} XP)`;
+            setBonusInput(existing !== 0 ? Math.max(MIN_EXTRA_BONUS_XP, Math.min(MAX_EXTRA_BONUS_XP, existing)) : 20);
+            document.getElementById('bonus-remove-btn').style.display = existing !== 0 ? 'inline-block' : 'none';
             document.getElementById('bonus-modal-backdrop').classList.add('open');
         }
         function closeBonusModal() { document.getElementById('bonus-modal-backdrop').classList.remove('open'); bonusModalTarget = { dateStr: null, member: null }; }
+        function updateBonusInputTone(val) {
+            const inp = document.getElementById('bonus-xp-input');
+            const slider = document.getElementById('bonus-xp-slider');
+            const isNeg = val < 0;
+            if (inp) inp.style.color = isNeg ? '#ff8a80' : '#ffd700';
+            if (slider) slider.style.accentColor = isNeg ? '#ef5350' : '#ffd700';
+        }
         function setBonusInput(val) {
-            const clamped = Math.max(1, Math.min(MAX_EXTRA_BONUS_XP, parseInt(val, 10) || 1));
+            const parsed = parseInt(val, 10);
+            const clamped = isNaN(parsed) ? 0 : Math.max(MIN_EXTRA_BONUS_XP, Math.min(MAX_EXTRA_BONUS_XP, parsed));
             document.getElementById('bonus-xp-slider').value = clamped;
             document.getElementById('bonus-xp-input').value = clamped;
+            updateBonusInputTone(clamped);
             document.querySelectorAll('.bonus-preset-btn').forEach(b => b.classList.toggle('selected', parseInt(b.dataset.val, 10) === clamped));
         }
         function syncBonusFromNumber(rawVal) {
-            if (rawVal === '') { document.querySelectorAll('.bonus-preset-btn').forEach(b => b.classList.remove('selected')); return; }
+            if (rawVal === '' || rawVal === '-') { document.querySelectorAll('.bonus-preset-btn').forEach(b => b.classList.remove('selected')); return; }
             let num = parseInt(rawVal, 10);
             if (isNaN(num)) return;
             if (num > MAX_EXTRA_BONUS_XP) { num = MAX_EXTRA_BONUS_XP; document.getElementById('bonus-xp-input').value = num; }
-            if (num >= 1) document.getElementById('bonus-xp-slider').value = num;
+            if (num < MIN_EXTRA_BONUS_XP) { num = MIN_EXTRA_BONUS_XP; document.getElementById('bonus-xp-input').value = num; }
+            document.getElementById('bonus-xp-slider').value = num;
+            updateBonusInputTone(num);
             document.querySelectorAll('.bonus-preset-btn').forEach(b => b.classList.toggle('selected', parseInt(b.dataset.val, 10) === num));
         }
         function saveCustomBonus() {
             const { dateStr, member } = bonusModalTarget;
             if (!dateStr || !member) return;
             const raw = parseInt(document.getElementById('bonus-xp-input').value, 10);
-            if (isNaN(raw) || raw < 1 || raw > MAX_EXTRA_BONUS_XP) { alert(`Please enter a bonus between 1 and ${MAX_EXTRA_BONUS_XP} XP.`); return; }
+            if (isNaN(raw) || raw < MIN_EXTRA_BONUS_XP || raw > MAX_EXTRA_BONUS_XP) {
+                alert(`Please enter a value between ${MIN_EXTRA_BONUS_XP} and +${MAX_EXTRA_BONUS_XP} XP.`);
+                return;
+            }
+            if (raw === 0) { clearCustomBonus(); return; }
             if (!state.bonuses) state.bonuses = {};
             if (!state.bonuses[dateStr]) state.bonuses[dateStr] = {};
             state.bonuses[dateStr][member] = raw;
@@ -2036,43 +2539,61 @@
             saveData();
         }
 
-        // --- Treats & Redemptions ---
+        // --- Treats & Redemptions (XP or Badges) ---
         function addTreat() {
             const name = document.getElementById('new-treat-name').value.trim();
+            const currency = document.getElementById('new-treat-currency')?.value || 'xp';
             const cost = parseInt(document.getElementById('new-treat-cost').value, 10);
             const maxPerMonth = parseInt(document.getElementById('new-treat-max').value, 10);
             const description = document.getElementById('new-treat-desc').value.trim();
-            if (!name || isNaN(cost) || cost <= 0 || isNaN(maxPerMonth) || maxPerMonth <= 0) { alert("Please enter a treat name, valid XP cost, and monthly limit."); return; }
-            const treat = { id: Date.now().toString(), name, cost, maxPerMonth, description };
+            if (!name || isNaN(cost) || cost <= 0 || isNaN(maxPerMonth) || maxPerMonth <= 0) { alert("Please enter a treat name, valid cost, and monthly limit."); return; }
+            const treat = { id: Date.now().toString(), name, cost, currency, maxPerMonth, description };
             state.treats.push(treat);
             document.getElementById('new-treat-name').value = ''; document.getElementById('new-treat-cost').value = ''; document.getElementById('new-treat-max').value = ''; document.getElementById('new-treat-desc').value = '';
+            toggleAddDrawer('treat', false);
             saveData();
-            postToSheet({ action: 'saveTreat', treat });
+            postToSheet({ action: 'saveTreat', treat: serializeTreatForSheet(treat) });
         }
         function updateTreat(treatId, field, rawValue) {
             const t = state.treats.find(x => x.id === treatId); if (!t) return;
-            if (field === 'name') { const c = rawValue.trim(); if (c) { t.name = c; saveData(); postToSheet({ action: 'saveTreat', treat: t }); } else renderSetup(); return; }
-            if (field === 'description') { t.description = rawValue.trim(); saveData(); postToSheet({ action: 'saveTreat', treat: t }); return; }
+            if (field === 'name') { const c = rawValue.trim(); if (c) { t.name = c; saveData(); postToSheet({ action: 'saveTreat', treat: serializeTreatForSheet(t) }); } else renderSetup(); return; }
+            if (field === 'description') { t.description = rawValue.trim(); saveData(); postToSheet({ action: 'saveTreat', treat: serializeTreatForSheet(t) }); return; }
+            if (field === 'currency') { t.currency = (rawValue === 'badge') ? 'badge' : 'xp'; saveData(); postToSheet({ action: 'saveTreat', treat: serializeTreatForSheet(t) }); return; }
             const p = parseInt(rawValue, 10);
-            if (!isNaN(p) && p > 0) { t[field] = p; saveData(); postToSheet({ action: 'saveTreat', treat: t }); } else { renderSetup(); renderRewards(); }
+            if (!isNaN(p) && p > 0) { t[field] = p; saveData(); postToSheet({ action: 'saveTreat', treat: serializeTreatForSheet(t) }); } else { renderSetup(); renderRewards(); }
         }
         function removeTreat(treatId) {
             const t = state.treats.find(x => x.id === treatId);
-            if (t && confirm(`Delete treat "${t.name}"?`)) { state.treats = state.treats.filter(x => x.id !== treatId); saveData(); postToSheet({ action: 'saveTreat', treat: t, remove: true }); }
+            if (t && confirm(`Delete treat "${t.name}"?`)) { state.treats = state.treats.filter(x => x.id !== treatId); saveData(); postToSheet({ action: 'saveTreat', treat: serializeTreatForSheet(t), remove: true }); }
         }
         function selectRewardMember(member) { selectedRewardMember = member; wordleCurrentInput = ''; sudokuSelectedCell = null; renderRewards(); renderPlay(); }
         function redeemTreat(member, treatId) {
             const treat = state.treats.find(t => t.id === treatId); if (!treat) return;
             const year = currentReportDate.getFullYear(), monthIndex = currentReportDate.getMonth();
             const monthKey = `${year}-${String(monthIndex + 1).padStart(2, '0')}`;
-            const earnedXP = calculateMemberMonthEarnedXP(member, year, monthIndex);
             const memberRedemptions = state.redemptions[monthKey]?.[member] || [];
-            const availableXP = earnedXP - memberRedemptions.reduce((s, r) => s + r.cost, 0);
-            if (availableXP < treat.cost) { alert(`${member} needs ${treat.cost - availableXP} more XP.`); return; }
+            const isBadgeTreat = treat.currency === 'badge';
+
+            if (isBadgeTreat) {
+                const earnedBadges = evaluateMemberMonthBadges(member, year, monthIndex).filter(b => b.claimed).length;
+                const spentBadges = memberRedemptions.filter(r => r.currency === 'badge').reduce((s, r) => s + r.cost, 0);
+                const availableBadges = Math.max(0, earnedBadges - spentBadges);
+                if (availableBadges < treat.cost) {
+                    const need = treat.cost - availableBadges;
+                    alert(`${member} needs ${need} more ${need === 1 ? 'badge' : 'badges'}.`);
+                    return;
+                }
+            } else {
+                const earnedXP = calculateMemberMonthEarnedXP(member, year, monthIndex);
+                const spentXP = memberRedemptions.filter(r => r.currency !== 'badge').reduce((s, r) => s + r.cost, 0);
+                const availableXP = Math.max(0, earnedXP - spentXP);
+                if (availableXP < treat.cost) { alert(`${member} needs ${treat.cost - availableXP} more XP.`); return; }
+            }
+
             if (memberRedemptions.filter(r => r.treatId === treatId).length >= treat.maxPerMonth) { alert(`Monthly limit reached for "${treat.name}".`); return; }
             if (!state.redemptions[monthKey]) state.redemptions[monthKey] = {};
             if (!state.redemptions[monthKey][member]) state.redemptions[monthKey][member] = [];
-            const redemption = { id: Date.now().toString(), treatId: treat.id, treatName: treat.name, cost: treat.cost, date: getLocalDateStr(new Date()) };
+            const redemption = { id: Date.now().toString(), treatId: treat.id, treatName: treat.name, cost: treat.cost, currency: treat.currency || 'xp', date: getLocalDateStr(new Date()) };
             state.redemptions[monthKey][member].push(redemption);
             saveData();
             postToSheet({ action: 'saveRedemption', monthKey, member, redemption });
@@ -2161,6 +2682,17 @@
             currentWeekStart = new Date(sel); currentWeekStart.setDate(sel.getDate() - dw + (dw === 0 ? -6 : 1)); currentWeekStart.setHours(0,0,0,0);
             switchTab('log');
         }
+        let activeSettingsSubtab = 'habits';
+        function switchSettingsSubtab(subId) {
+            activeSettingsSubtab = subId;
+            document.querySelectorAll('.settings-section').forEach(s => s.classList.remove('active'));
+            document.querySelectorAll('.settings-subnav button').forEach(b => b.classList.remove('active'));
+            const sec = document.getElementById('settings-sec-' + subId);
+            const btn = document.getElementById('subnav-' + subId);
+            if (sec) sec.classList.add('active');
+            if (btn) btn.classList.add('active');
+        }
+
         function switchTab(tabId) {
             document.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
             document.querySelectorAll('.bottom-nav button').forEach(b => b.classList.remove('active'));
@@ -2172,7 +2704,30 @@
         function renderAll() { renderHeaderControls(); renderSetup(); renderLog(); renderReports(); renderRewards(); renderPlay(); }
 
         // --- Render Tabs ---
+        let expandedSettingsItems = { habit: null, treat: null };
+        function toggleAddDrawer(kind, forceState) {
+            const el = document.getElementById(kind === 'habit' ? 'add-habit-drawer' : 'add-treat-drawer');
+            const btn = document.getElementById(kind === 'habit' ? 'toggle-add-habit-btn' : 'toggle-add-treat-btn');
+            if (!el) return;
+            const willOpen = typeof forceState === 'boolean' ? forceState : !el.classList.contains('open');
+            el.classList.toggle('open', willOpen);
+            if (btn) btn.textContent = willOpen ? '✕ Close' : (kind === 'habit' ? '+ Add Habit' : '+ Add Treat');
+        }
+        function toggleCompactItem(kind, id) {
+            expandedSettingsItems[kind] = (expandedSettingsItems[kind] === id) ? null : id;
+            renderSetup();
+        }
+
         function renderSetup() {
+            const activeHabitsAll = state.habits.filter(h => !h.archivedDate);
+            const archivedHabits = state.habits.filter(h => h.archivedDate);
+            const ch = document.getElementById('subcount-habits');
+            const ct = document.getElementById('subcount-treats');
+            const cm = document.getElementById('subcount-members');
+            if (ch) ch.textContent = `(${activeHabitsAll.length})`;
+            if (ct) ct.textContent = `(${state.treats.length})`;
+            if (cm) cm.textContent = `(${state.members.length})`;
+
             document.getElementById('members-list').innerHTML = state.members.map(m => `<span class="badge">${m} <button onclick="removeMember('${m}')" style="border:none; background:none; color:red; cursor:pointer; font-size:1.2em; padding:0 0 0 5px;">&times;</button></span>`).join('');
             document.getElementById('habit-assign-members').innerHTML = state.members.map(m => `<label class="checkbox-label"><input type="checkbox" class="assign-cb" value="${m}" style="transform: scale(1.2); margin-right: 6px;"> ${m}</label>`).join('');
             const dIn = document.getElementById('new-habit-date'); if (dIn && !dIn.value) dIn.value = getLocalDateStr(new Date());
@@ -2184,36 +2739,97 @@
                 newOwnerSel.innerHTML = ownerOptions.map(o => `<option value="${escapeAttr(o)}" ${defaultOwner === o ? 'selected' : ''}>${escapeHtml(o)}</option>`).join('');
             }
 
-            const activeHabits = state.habits.filter(h => !h.archivedDate), archivedHabits = state.habits.filter(h => h.archivedDate);
-            document.getElementById('habits-list').innerHTML = activeHabits.map(h => {
-                const startVal = (h.createdDate && h.createdDate !== LEGACY_START_DATE) ? h.createdDate : '';
-                const curOwner = h.owner || 'Both';
-                return `<div class="panel habit-row" style="display:flex; flex-direction:column; margin-bottom:0;">
-                    <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; margin-bottom: 8px;">
-                        <strong style="font-size:0.95em;">${h.name}</strong>
-                        <div style="display:flex; gap:6px; flex-shrink:0;">
-                            <button class="btn btn-archive" style="width:auto; padding:4px 10px; font-size:0.8em;" onclick="archiveHabit('${h.id}')">Archive</button>
-                            <button class="btn btn-danger" style="width:auto; padding:4px 10px; font-size:0.8em;" onclick="removeHabit('${h.id}')">Delete</button>
-                        </div>
-                    </div>
-                    <div class="habit-date-row">
-                        <label>Start:</label><input type="date" class="habit-date-input" value="${startVal}" onchange="updateHabitStartDate('${h.id}', this.value)">
-                        <span>Time:</span><div class="time-range-group"><input type="time" class="habit-date-input" value="${h.startTime || ''}" onchange="updateHabitTime('${h.id}', 'startTime', this.value)"><span>-</span><input type="time" class="habit-date-input" value="${h.endTime || ''}" onchange="updateHabitTime('${h.id}', 'endTime', this.value)"></div>
-                        <label>Max Mystery XP:<input type="number" class="habit-num-input" min="1" value="${h.maxMysteryXP || DEFAULT_MAX_MYSTERY_XP}" onchange="updateHabitMaxMystery('${h.id}', this.value)"></label>
-                        <label>Tracked by:
-                            <select class="habit-date-input" onchange="updateHabitOwner('${h.id}', this.value)">
-                                ${ownerOptions.map(o => `<option value="${escapeAttr(o)}" ${curOwner === o ? 'selected' : ''}>${escapeHtml(o)}</option>`).join('')}
-                            </select>
-                        </label>
-                    </div>
-                    <div style="display:flex; flex-wrap:wrap; gap:6px;">
-                        ${state.members.map(m => `<label class="checkbox-label" style="padding:4px 8px; font-size:0.8em; ${h.assignees.includes(m) ? 'border-color: var(--primary); background: var(--highlight);' : ''}"><input type="checkbox" style="transform:scale(1.1); margin-right:4px;" ${h.assignees.includes(m) ? 'checked' : ''} onchange="toggleHabitAssignment('${h.id}', '${m}', this.checked)"> ${m}</label>`).join('')}
-                    </div>
-                </div>`;
-            }).join('');
+            const habitQuery = (document.getElementById('habit-search-input')?.value || '').trim().toLowerCase();
+            const filteredHabits = activeHabitsAll.filter(h =>
+                !habitQuery || h.name.toLowerCase().includes(habitQuery) || (h.owner || '').toLowerCase().includes(habitQuery) || (h.assignees || []).some(a => a.toLowerCase().includes(habitQuery))
+            );
 
-            document.getElementById('archived-habits-list').innerHTML = archivedHabits.length ? `<h3 style="font-size:0.95em; color:var(--text-muted); margin:18px 0 8px 4px; text-transform:uppercase;">Archived Habits</h3>` + archivedHabits.map(h => `<div class="panel archived-panel" style="display:flex; flex-direction:column; margin-bottom:10px;"><div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; margin-bottom:6px;"><strong style="font-size:0.95em;">${h.name} <span style="font-size:0.75em; color:var(--text-muted); font-weight:normal;">(Archived ${h.archivedDate})</span></strong><div style="display:flex; gap:6px;"><button class="btn btn-secondary" style="width:auto; padding:4px 10px; font-size:0.8em;" onclick="restoreHabit('${h.id}')">Restore</button><button class="btn btn-danger" style="width:auto; padding:4px 10px; font-size:0.8em;" onclick="removeHabit('${h.id}')">Delete</button></div></div><div style="font-size:0.8em;">${h.assignees.map(m => `<span class="badge">${m}</span>`).join('')}</div></div>`).join('') : '';
-            document.getElementById('treats-config-list').innerHTML = state.treats.length === 0 ? `<p style="font-size:0.85em; color:var(--text-muted); margin:0;">No treats configured yet. Add one above.</p>` : state.treats.map(t => `<div class="treat-row"><div class="treat-row-header"><input type="text" class="treat-name-input" value="${escapeAttr(t.name)}" placeholder="Treat name" onchange="updateTreat('${t.id}', 'name', this.value)"><button class="btn btn-danger" style="width:auto; padding:6px 10px; font-size:0.8em; flex-shrink:0;" onclick="removeTreat('${t.id}')">Delete</button></div><input type="text" class="treat-desc-input" value="${escapeAttr(t.description || '')}" placeholder="Image description / keyword (optional)" onchange="updateTreat('${t.id}', 'description', this.value)"><div class="treat-edit-controls"><label>⭐ XP:<input type="number" class="treat-inline-input" min="1" value="${t.cost}" onchange="updateTreat('${t.id}', 'cost', this.value)"></label><label>Max/mo:<input type="number" class="treat-inline-input" min="1" value="${t.maxPerMonth}" onchange="updateTreat('${t.id}', 'maxPerMonth', this.value)"></label></div></div>`).join('');
+            document.getElementById('habits-list').innerHTML = filteredHabits.length === 0
+                ? `<p style="font-size:0.85em; color:var(--text-muted); margin:6px 2px;">No matching habits. Tap "+ Add Habit" above.</p>`
+                : filteredHabits.map(h => {
+                    const startVal = (h.createdDate && h.createdDate !== LEGACY_START_DATE) ? h.createdDate : '';
+                    const curOwner = h.owner || 'Both';
+                    const isOpen = expandedSettingsItems.habit === h.id;
+                    const timeSummary = (h.startTime && h.endTime) ? ` • ⏰ ${formatTime12h(h.startTime)}–${formatTime12h(h.endTime)}` : '';
+                    return `<div class="compact-item ${isOpen ? 'expanded' : ''}">
+                        <div class="compact-item-head" onclick="toggleCompactItem('habit', '${h.id}')">
+                            <div class="compact-item-main">
+                                <div class="compact-item-title">${escapeHtml(h.name)} <span class="owner-tag">${escapeHtml(curOwner)}</span></div>
+                                <div class="compact-item-sub">${escapeHtml(h.assignees.join(', ') || 'Unassigned')}${timeSummary}</div>
+                            </div>
+                            <div class="compact-item-right">
+                                <span class="compact-chevron">▾</span>
+                            </div>
+                        </div>
+                        <div class="compact-item-body">
+                            <div class="habit-date-row">
+                                <label>Start:</label><input type="date" class="habit-date-input" value="${startVal}" onchange="updateHabitStartDate('${h.id}', this.value)">
+                                <span>Time:</span><div class="time-range-group"><input type="time" class="habit-date-input" value="${h.startTime || ''}" onchange="updateHabitTime('${h.id}', 'startTime', this.value)"><span>-</span><input type="time" class="habit-date-input" value="${h.endTime || ''}" onchange="updateHabitTime('${h.id}', 'endTime', this.value)"></div>
+                                <label>Max Mystery XP:<input type="number" class="habit-num-input" min="1" value="${h.maxMysteryXP || DEFAULT_MAX_MYSTERY_XP}" onchange="updateHabitMaxMystery('${h.id}', this.value)"></label>
+                                <label>Tracked by:
+                                    <select class="habit-date-input" onchange="updateHabitOwner('${h.id}', this.value)">
+                                        ${ownerOptions.map(o => `<option value="${escapeAttr(o)}" ${curOwner === o ? 'selected' : ''}>${escapeHtml(o)}</option>`).join('')}
+                                    </select>
+                                </label>
+                            </div>
+                            <div style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px;">
+                                ${state.members.map(m => `<label class="checkbox-label" style="padding:4px 8px; font-size:0.8em; ${h.assignees.includes(m) ? 'border-color: var(--primary); background: var(--highlight);' : ''}"><input type="checkbox" style="transform:scale(1.1); margin-right:4px;" ${h.assignees.includes(m) ? 'checked' : ''} onchange="toggleHabitAssignment('${h.id}', '${m}', this.checked)"> ${m}</label>`).join('')}
+                            </div>
+                            <div style="display:flex; gap:8px; justify-content:flex-end;">
+                                <button class="btn btn-archive" style="width:auto; padding:5px 12px; font-size:0.8em;" onclick="archiveHabit('${h.id}')">Archive</button>
+                                <button class="btn btn-danger" style="width:auto; padding:5px 12px; font-size:0.8em;" onclick="removeHabit('${h.id}')">Delete</button>
+                            </div>
+                        </div>
+                    </div>`;
+                }).join('');
+
+            document.getElementById('archived-habits-list').innerHTML = archivedHabits.length
+                ? `<details class="archived-details"><summary>Archived Habits (${archivedHabits.length})</summary><div class="compact-list" style="margin-top:10px;">` +
+                    archivedHabits.map(h => `<div class="compact-item"><div class="compact-item-head" style="cursor:default;"><div class="compact-item-main"><div class="compact-item-title">${escapeHtml(h.name)}</div><div class="compact-item-sub">Archived ${h.archivedDate} • ${escapeHtml(h.assignees.join(', '))}</div></div><div class="compact-item-right"><button class="btn btn-secondary" style="width:auto; padding:4px 10px; font-size:0.78em;" onclick="restoreHabit('${h.id}')">Restore</button><button class="btn btn-danger" style="width:auto; padding:4px 10px; font-size:0.78em;" onclick="removeHabit('${h.id}')">Delete</button></div></div></div>`).join('') +
+                  `</div></details>`
+                : '';
+
+            const treatQuery = (document.getElementById('treat-search-input')?.value || '').trim().toLowerCase();
+            const filteredTreats = state.treats.filter(t =>
+                !treatQuery || t.name.toLowerCase().includes(treatQuery) || (t.description || '').toLowerCase().includes(treatQuery)
+            );
+
+            document.getElementById('treats-config-list').innerHTML = filteredTreats.length === 0
+                ? `<p style="font-size:0.85em; color:var(--text-muted); margin:6px 2px;">No treats found. Tap "+ Add Treat" above.</p>`
+                : filteredTreats.map(t => {
+                    const isBadge = t.currency === 'badge';
+                    const isOpen = expandedSettingsItems.treat === t.id;
+                    const costPill = isBadge ? `🏅 ${t.cost} ${t.cost === 1 ? 'Badge' : 'Badges'}` : `⭐ ${t.cost} XP`;
+                    return `<div class="compact-item ${isOpen ? 'expanded' : ''}">
+                        <div class="compact-item-head" onclick="toggleCompactItem('treat', '${t.id}')">
+                            <div class="compact-item-main">
+                                <div class="compact-item-title">${escapeHtml(t.name)}</div>
+                                <div class="compact-item-sub">Max ${t.maxPerMonth}/mo${t.description ? ' • ' + escapeHtml(t.description) : ''}</div>
+                            </div>
+                            <div class="compact-item-right">
+                                <span class="compact-pill ${isBadge ? 'badge-cur' : ''}">${costPill}</span>
+                                <span class="compact-chevron">▾</span>
+                            </div>
+                        </div>
+                        <div class="compact-item-body">
+                            <div class="treat-row-header" style="margin-bottom:8px;">
+                                <input type="text" class="treat-name-input" value="${escapeAttr(t.name)}" placeholder="Treat name" onchange="updateTreat('${t.id}', 'name', this.value)">
+                                <button class="btn btn-danger" style="width:auto; padding:6px 10px; font-size:0.8em; flex-shrink:0;" onclick="removeTreat('${t.id}')">Delete</button>
+                            </div>
+                            <input type="text" class="treat-desc-input" style="margin-bottom:8px;" value="${escapeAttr(t.description || '')}" placeholder="Image description / keyword (optional)" onchange="updateTreat('${t.id}', 'description', this.value)">
+                            <div class="treat-edit-controls">
+                                <label>Type:
+                                    <select class="habit-date-input" onchange="updateTreat('${t.id}', 'currency', this.value)">
+                                        <option value="xp" ${!isBadge ? 'selected' : ''}>⭐ XP</option>
+                                        <option value="badge" ${isBadge ? 'selected' : ''}>🏅 Badges</option>
+                                    </select>
+                                </label>
+                                <label>Cost:<input type="number" class="treat-inline-input" min="1" value="${t.cost}" onchange="updateTreat('${t.id}', 'cost', this.value)"></label>
+                                <label>Max/mo:<input type="number" class="treat-inline-input" min="1" value="${t.maxPerMonth}" onchange="updateTreat('${t.id}', 'maxPerMonth', this.value)"></label>
+                            </div>
+                        </div>
+                    </div>`;
+                }).join('');
         }
 
         function renderLog() {
@@ -2297,10 +2913,12 @@
                         });
                         html += `<div class="grid-separator"></div>`;
                     });
-                    html += `<div class="habit-info"><div class="habit-info-title" style="color:#ffd700;">⭐ Extra Bonus</div></div>`;
+                    html += `<div class="habit-info"><div class="habit-info-title" style="color:#ffd700;">⭐ Bonus / Penalty</div></div>`;
                     days.forEach(d => {
                         const ds = getLocalDateStr(d), bv = state.bonuses?.[ds]?.[member] || 0, isT = ds === todayStr;
-                        html += `<div class="day-col ${isT?'today':''}"><button type="button" class="bonus-btn-cell ${bv>0?'bonus-active':''} ${isT?'today-box':''}" onclick="openBonusModal('${ds}', '${member}')">${bv>0?`<span style="font-size:0.78em;">+${bv}</span>`:`<span style="font-size:0.9em; opacity:0.65;">🎁</span>`}</button></div>`;
+                        const cls = bv > 0 ? 'bonus-active' : (bv < 0 ? 'bonus-negative' : '');
+                        const lbl = bv > 0 ? `<span style="font-size:0.78em;">+${bv}</span>` : (bv < 0 ? `<span style="font-size:0.78em;">${bv}</span>` : `<span style="font-size:0.9em; opacity:0.65;">🎁</span>`);
+                        html += `<div class="day-col ${isT?'today':''}"><button type="button" class="bonus-btn-cell ${cls} ${isT?'today-box':''}" onclick="openBonusModal('${ds}', '${member}')">${lbl}</button></div>`;
                     });
                     html += `<div class="grid-separator"></div><div class="habit-info"><div class="habit-info-title" style="color:#ff9800;">🔥 Perfect Day</div></div>`;
                     days.forEach(d => {
@@ -2338,8 +2956,8 @@
                     const ah = getActiveHabitsForMemberOnDate(member, ds);
                     const dc = ah.filter(h => state.logs[ds]?.[member]?.[h.id]).length;
                     const score = ah.length === 0 ? 0 : dc / ah.length;
-                    const perf = ah.length > 0 && dc === ah.length, bon = Boolean(state.bonuses?.[ds]?.[member]);
-                    const ring = (perf && bon) ? 'cell-ultimate' : (bon ? 'cell-bonus' : (perf ? 'cell-perfect' : ''));
+                    const perf = ah.length > 0 && dc === ah.length, bonVal = state.bonuses?.[ds]?.[member] || 0;
+                    const ring = (perf && bonVal > 0) ? 'cell-ultimate' : (bonVal > 0 ? 'cell-bonus' : (bonVal < 0 ? 'cell-penalty' : (perf ? 'cell-perfect' : '')));
                     const sz = score > 0 ? (score * 85) + 10 : 0, tc = score > 0.6 ? '#121212' : 'var(--text)';
                     gridHtml += `<div class="report-day-cell ${ring}" onclick="jumpToWeek('${ds}')"><div class="report-day-circle" style="background-color:${accentColors[mIdx%accentColors.length]}; width:${sz}%; height:${sz}%;"></div><span class="report-day-number" style="color:${tc};">${i}</span></div>`;
                 }
@@ -2378,14 +2996,49 @@
             const cardAccent = accentColors[state.members.indexOf(activeMember) % accentColors.length];
             const earnedXP = calculateMemberMonthEarnedXP(activeMember, year, monthIndex);
             const memberRedemptions = state.redemptions[monthKey]?.[activeMember] || [];
-            const spentXP = memberRedemptions.reduce((s, r) => s + r.cost, 0);
+            const spentXP = memberRedemptions.filter(r => r.currency !== 'badge').reduce((s, r) => s + r.cost, 0);
             const availableXP = Math.max(0, earnedXP - spentXP);
             const level = Math.floor(earnedXP / XP_PER_LEVEL) + 1;
             const availPct = earnedXP > 0 ? Math.min(100, Math.round((availableXP / earnedXP) * 100)) : 0;
 
-            let html = selectedProfile === 'ALL' ? `<div class="member-pills">${state.members.map((m, idx) => `<button class="member-pill" onclick="selectRewardMember('${m}')" style="${m===activeMember?`border-color:${accentColors[idx%accentColors.length]}; color:${accentColors[idx%accentColors.length]}; background:var(--highlight);`:''}">${m}</button>`).join('')}</div>` : '';
-            html += `<div class="cc-card" style="--cc-accent:${cardAccent}; border-color:${cardAccent};"><div class="cc-top-row"><div class="cc-brand">HABIT REWARDS</div><div class="cc-tier">LEVEL ${level}</div></div><div class="cc-mid-row"><div class="cc-chip"></div><div class="cc-balance-block"><div class="cc-balance-label">Available Points</div><div class="cc-balance-value">${availableXP.toLocaleString()}<span>XP</span></div></div></div><div class="cc-util-bar"><div class="cc-util-fill" style="width:${availPct}%;"></div></div><div class="cc-footer-row"><div class="cc-holder">${activeMember}</div><div>Earned: <strong style="color:var(--text);">${earnedXP}</strong> &bull; Used: <strong style="color:#ffb74d;">${spentXP}</strong></div></div></div>`;
+            const badgesEval = evaluateMemberMonthBadges(activeMember, year, monthIndex);
+            const claimedBadgesList = badgesEval.filter(b => b.claimed);
+            const earnedBadgesCount = claimedBadgesList.length;
+            const spentBadges = memberRedemptions.filter(r => r.currency === 'badge').reduce((s, r) => s + r.cost, 0);
+            const availableBadges = Math.max(0, earnedBadgesCount - spentBadges);
+            const unclaimedReadyCount = badgesEval.filter(b => b.unlocked && !b.claimed).length;
 
+            let html = selectedProfile === 'ALL' ? `<div class="member-pills">${state.members.map((m, idx) => `<button class="member-pill" onclick="selectRewardMember('${m}')" style="${m===activeMember?`border-color:${accentColors[idx%accentColors.length]}; color:${accentColors[idx%accentColors.length]}; background:var(--highlight);`:''}">${m}</button>`).join('')}</div>` : '';
+
+            // Rewards Credit Card with Earned Badges Strip & Dual Balance (XP + Badges)
+            const cardBadgesHtml = claimedBadgesList.length > 0
+                ? claimedBadgesList.map(b => `<span class="cc-badge-chip" title="${escapeAttr(b.name + ' — ' + b.desc)}">${b.icon} ${escapeHtml(b.name)}</span>`).join('')
+                : `<span style="font-size:0.74em; color:var(--text-muted);">🏅 No badges claimed yet this month</span>`;
+
+            html += `<div class="cc-card" style="--cc-accent:${cardAccent}; border-color:${cardAccent};">
+                <div class="cc-top-row"><div class="cc-brand">HABIT REWARDS</div><div class="cc-tier">LEVEL ${level}</div></div>
+                <div class="cc-mid-row">
+                    <div class="cc-chip"></div>
+                    <div class="cc-balances-row">
+                        <div class="cc-balance-block">
+                            <div class="cc-balance-label">Badges</div>
+                            <div class="cc-balance-value" style="font-size:1.55em; color:#4fc3f7;">${availableBadges}<span style="color:#4fc3f7;">🏅</span></div>
+                        </div>
+                        <div class="cc-balance-block">
+                            <div class="cc-balance-label">Available Points</div>
+                            <div class="cc-balance-value">${availableXP.toLocaleString()}<span>XP</span></div>
+                        </div>
+                    </div>
+                </div>
+                <div class="cc-badges-strip">${cardBadgesHtml}</div>
+                <div class="cc-util-bar"><div class="cc-util-fill" style="width:${availPct}%;"></div></div>
+                <div class="cc-footer-row">
+                    <div class="cc-holder">${activeMember}</div>
+                    <div>XP: <strong style="color:var(--text);">${earnedXP}</strong>/<strong style="color:#ffb74d;">${spentXP}</strong> &bull; Badges: <strong style="color:#4fc3f7;">${earnedBadgesCount}</strong>/<strong style="color:#ffb74d;">${spentBadges}</strong></div>
+                </div>
+            </div>`;
+
+            // Live Mystery Scratch Cards (Today only)
             const now = new Date(), todayStr = getLocalDateStr(now);
             if (year === now.getFullYear() && monthIndex === now.getMonth()) {
                 const live = getActiveHabitsForMemberOnDate(activeMember, todayStr).filter(h => isHabitRelevantToLogger(h) && h.startTime && h.endTime && (isWithinTimeWindow(h.startTime, h.endTime) || Boolean(state.scratchOverrides?.[todayStr]?.[activeMember]?.[h.id])));
@@ -2409,24 +3062,61 @@
                 }
             }
 
+            // Claimable Monthly Badges Section (Above Rewards Catalog)
+            html += `<div class="badges-claim-section">
+                <div class="catalog-header">
+                    <span class="catalog-title" style="color:#4fc3f7;">🏅 Monthly Badges ${unclaimedReadyCount > 0 ? `(${unclaimedReadyCount} Ready!)` : ''}</span>
+                    <span style="font-size:0.75em; color:var(--text-muted);">${earnedBadgesCount}/${badgesEval.length} claimed</span>
+                </div>
+                <div class="badges-grid">` + badgesEval.map(b => {
+                    const cardCls = b.claimed ? 'claimed' : (b.unlocked ? 'unlockable' : 'locked');
+                    let btnHtml = '';
+                    if (b.claimed) {
+                        btnHtml = `<button type="button" class="badge-claim-btn done" disabled>✓ Claimed</button>`;
+                    } else if (b.unlocked) {
+                        btnHtml = `<button type="button" class="badge-claim-btn ready" onclick="claimBadge('${activeMember}', '${monthKey}', '${b.id}')">✨ Claim Badge</button>`;
+                    } else {
+                        btnHtml = `<button type="button" class="badge-claim-btn pending" disabled>${Math.min(b.current, b.target)} / ${b.target}</button>`;
+                    }
+                    return `<div class="badge-claim-card ${cardCls}">
+                        <div>
+                            <div class="badge-icon-lg">${b.icon}</div>
+                            <div class="badge-name">${escapeHtml(b.name)}</div>
+                            <div class="badge-desc">${escapeHtml(b.desc)}</div>
+                        </div>
+                        ${btnHtml}
+                    </div>`;
+                }).join('') + `</div></div>`;
+
+            // Rewards Catalog (XP or Badge Treats)
             html += `<div class="catalog-header"><span class="catalog-title">Rewards Catalog</span><span style="font-size:0.75em; color:var(--text-muted);">${state.treats.length} ${state.treats.length===1?'item':'items'}</span></div>`;
             if (state.treats.length === 0) {
                 html += `<div class="panel"><p style="font-size:0.88em; color:var(--text-muted); text-align:center; margin:0;">No treats configured yet. Go to Settings to add treats.</p></div>`;
             } else {
                 html += `<div class="catalog-grid">` + state.treats.map(t => {
+                    const isBadge = t.currency === 'badge';
                     const left = Math.max(0, t.maxPerMonth - memberRedemptions.filter(r => r.treatId === t.id).length);
-                    const disabled = left === 0 || availableXP < t.cost;
-                    const pct = Math.min(100, Math.round((availableXP / t.cost) * 100));
+                    const userBal = isBadge ? availableBadges : availableXP;
+                    const disabled = left === 0 || userBal < t.cost;
+                    const pct = Math.min(100, Math.round((userBal / t.cost) * 100));
                     const imgQuery = (t.description && t.description.trim()) ? t.description.trim() : t.name;
                     const cached = treatImageCache[imgQuery.toLowerCase()];
                     const src = cached ? cached.url : getOpenMojiFallback(imgQuery), isIcon = cached ? cached.isIcon : true;
-                    const btnLabel = left === 0 ? 'Limit Reached' : (availableXP < t.cost ? `Need ${t.cost - availableXP} XP` : 'Redeem');
-                    return `<div class="voucher-card ${!disabled?'eligible':''}"><div><div class="voucher-img-wrap"><img class="voucher-img ${isIcon?'icon-mode':''}" src="${src}" data-treat-query="${escapeAttr(imgQuery)}" alt="${escapeAttr(t.name)}" loading="lazy" onerror="this.onerror=null; this.src='${getOpenMojiFallback(imgQuery)}'; this.classList.add('icon-mode');"></div><div class="voucher-top"><div class="voucher-name">${t.name}</div><span class="voucher-quota ${left===0?'exhausted':''}">${left} left</span></div><div style="margin-top:8px;"><div class="voucher-cost">${t.cost.toLocaleString()} <span>XP</span></div><div class="voucher-progress"><div class="voucher-progress-fill" style="width:${pct}%; background:${availableXP>=t.cost?cardAccent:'#555'};"></div></div></div></div><button class="btn voucher-btn" ${disabled?'disabled':''} onclick="redeemTreat('${activeMember}', '${t.id}')">${btnLabel}</button></div>`;
+                    const unitLabel = isBadge ? (t.cost === 1 ? 'BADGE' : 'BADGES') : 'XP';
+                    const needDiff = t.cost - userBal;
+                    const btnLabel = left === 0
+                        ? 'Limit Reached'
+                        : (userBal < t.cost ? (isBadge ? `Need ${needDiff} 🏅` : `Need ${needDiff} XP`) : 'Redeem');
+                    return `<div class="voucher-card ${!disabled?'eligible':''}"><div><div class="voucher-img-wrap"><img class="voucher-img ${isIcon?'icon-mode':''}" src="${src}" data-treat-query="${escapeAttr(imgQuery)}" alt="${escapeAttr(t.name)}" loading="lazy" onerror="this.onerror=null; this.src='${getOpenMojiFallback(imgQuery)}'; this.classList.add('icon-mode');"></div><div class="voucher-top"><div class="voucher-name">${t.name}</div><span class="voucher-quota ${left===0?'exhausted':''}">${left} left</span></div><div style="margin-top:8px;"><div class="voucher-cost ${isBadge?'badge-cost':''}">${isBadge?'🏅 ':''}${t.cost.toLocaleString()} <span>${unitLabel}</span></div><div class="voucher-progress"><div class="voucher-progress-fill" style="width:${pct}%; background:${userBal>=t.cost?(isBadge?'#4fc3f7':cardAccent):'#555'};"></div></div></div></div><button class="btn voucher-btn" ${disabled?'disabled':''} onclick="redeemTreat('${activeMember}', '${t.id}')">${btnLabel}</button></div>`;
                 }).join('') + `</div>`;
             }
 
             if (memberRedemptions.length > 0) {
-                html += `<div class="statement-panel"><div class="catalog-title" style="margin-bottom:8px;">Points Statement &bull; ${monthNames[monthIndex]}</div>` + memberRedemptions.slice().reverse().map(r => `<div class="statement-row"><div><strong>${r.treatName}</strong><div class="statement-date">${r.date}</div></div><div style="display:flex; align-items:center; gap:10px;"><span style="color:#ffb74d; font-weight:700;">-${r.cost} XP</span><button onclick="undoRedemption('${monthKey}', '${activeMember}', '${r.id}')" style="border:none; background:none; color:#ef5350; cursor:pointer; font-size:1.15em; padding:0 4px;">&times;</button></div></div>`).join('') + `</div>`;
+                html += `<div class="statement-panel"><div class="catalog-title" style="margin-bottom:8px;">Rewards Statement &bull; ${monthNames[monthIndex]}</div>` + memberRedemptions.slice().reverse().map(r => {
+                    const isB = r.currency === 'badge';
+                    const amt = isB ? `-${r.cost} 🏅` : `-${r.cost} XP`;
+                    return `<div class="statement-row"><div><strong>${r.treatName}</strong><div class="statement-date">${r.date}</div></div><div style="display:flex; align-items:center; gap:10px;"><span style="color:${isB?'#4fc3f7':'#ffb74d'}; font-weight:700;">${amt}</span><button onclick="undoRedemption('${monthKey}', '${activeMember}', '${r.id}')" style="border:none; background:none; color:#ef5350; cursor:pointer; font-size:1.15em; padding:0 4px;">&times;</button></div></div>`;
+                }).join('') + `</div>`;
             }
             container.innerHTML = html;
             initScratchCanvases();
