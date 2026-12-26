@@ -576,6 +576,21 @@
   }
 
 
+
+  /* v21: Floating/fixed merge bar, instant right pane on 1+ selection, closable suggestions, toggleable Find Similar */
+  .merge-bar.floating-bar {
+    position: fixed;
+    left: 50%;
+    bottom: 18px;
+    transform: translateX(-50%);
+    z-index: 42;
+    margin-bottom: 0;
+    max-width: calc(100vw - 28px);
+    background: var(--bg-surface);
+    box-shadow: var(--shadow-lg);
+  }
+  .suggest-panel.dismissed { display: none; }
+
   /* v20: Startup DB loading overlay & bigger Merge Suggestion thumbnails */
   .db-loading-overlay {
     position: fixed;
@@ -6629,12 +6644,12 @@ async function renderPeopleView(cs = $('contentScroll')) {
         </select>
         <input id="pSearchInp" class="text-input" style="width:155px;height:30px;" placeholder="Filter people…" value="${escHtml(state.peopleSearch)}" />
         ${allEntries.length >= 2 ? `<button class="btn btn-sm ${state.personMergeMode?'btn-primary':'btn-tonal'}" id="btnMergeMode">${state.personMergeMode ? 'Done' : 'Select / Merge'}</button>` : ''}
-        ${!shouldAutoSuggest && allEntries.length >= 2 ? `<button class="btn btn-sm btn-outline" id="btnFindSim">Find Similar</button>` : ''}
+        ${allEntries.length >= 2 ? `<button class="btn btn-sm ${state.forceScanSuggestions ? 'btn-primary' : 'btn-outline'}" id="btnFindSim" aria-pressed="${state.forceScanSuggestions ? 'true' : 'false'}">${state.forceScanSuggestions ? 'Similar: On' : 'Find Similar'}</button>` : ''}
       </div>
     </div>
 
     ${mergeActive ? `
-    <div class="merge-bar">
+    <div class="merge-bar floating-bar">
       <div class="row-flex">
         <div class="merge-avatars">${selectedEntries.slice(0, 6).map(e => `<img src="${e.avatarUrl}" alt="" />`).join('')}</div>
         <span style="font-size:13px;"><strong>${selectedEntries.length}</strong> selected ${selectedEntries.length < 2 ? '— click cards or drag one onto another' : ''}</span>
@@ -6650,13 +6665,14 @@ async function renderPeopleView(cs = $('contentScroll')) {
 
 
     ${state.peopleCatFilter !== 'ignored' && suggestions.length ? `
-    <div class="suggest-panel" style="padding:10px 12px;margin-bottom:14px;">
+    <div class="suggest-panel" id="inlineSugPanel" style="padding:10px 12px;margin-bottom:14px;">
       <div class="suggest-head" style="margin-bottom:8px;">
         <span><strong>Merge Suggestions</strong> (${fmtNum(suggestions.length)})</span>
+        <button type="button" class="btn-icon" id="btnCloseSug" style="width:24px;height:24px;font-size:14px;" title="Close merge suggestions">✕</button>
       </div>
       <div class="pd-match-strip" id="inlineSugStrip"></div>
     </div>` : ''}
-    ${state.peopleCatFilter !== 'ignored' && selectedEntries.length >= 2 ? `
+    ${state.peopleCatFilter !== 'ignored' && selectedEntries.length >= 1 ? `
     <div class="people-with-pane">
       <div id="peopleGridMount"></div>
       <aside class="people-merge-aside" id="peopleMergeAside">
@@ -6692,7 +6708,7 @@ async function renderPeopleView(cs = $('contentScroll')) {
     if (!state.personMergeMode) state.selectedPeopleIds.clear();
     renderPeopleView(cs);
   };
-  if ($('btnFindSim')) $('btnFindSim').onclick = () => { state.forceScanSuggestions = true; renderPeopleView(cs); };
+  if ($('btnFindSim')) $('btnFindSim').onclick = () => { state.forceScanSuggestions = !state.forceScanSuggestions; renderPeopleView(cs); };
   if ($('btnBulkCat')) $('btnBulkCat').onclick = () => openCategoriesModal(Array.from(state.selectedPeopleIds));
   if ($('btnMergeSel')) $('btnMergeSel').onclick = () => openMergePeopleModal(Array.from(state.selectedPeopleIds));
   if ($('btnIgnoreClusters')) $('btnIgnoreClusters').onclick = async () => {
@@ -6703,6 +6719,7 @@ async function renderPeopleView(cs = $('contentScroll')) {
   };
   if ($('btnClearPSel')) $('btnClearPSel').onclick = () => { state.selectedPeopleIds.clear(); state.personMergeMode = false; renderPeopleView(cs); };
   if ($('btnToggleSug')) $('btnToggleSug').onclick = () => { state.showSuggestions = !state.showSuggestions; renderPeopleView(cs); };
+  if ($('btnCloseSug')) $('btnCloseSug').onclick = () => { state.showSuggestions = false; const p = $('inlineSugPanel'); if (p) p.classList.add('dismissed'); };
   if ($('btnToggleRecent')) $('btnToggleRecent').onclick = () => {
     state.showRecentFaces = !state.showRecentFaces;
     try { localStorage.setItem('photoshelf-show-recent', state.showRecentFaces ? '1' : '0'); } catch (_) {}
@@ -6951,7 +6968,7 @@ async function renderPeopleView(cs = $('contentScroll')) {
   mount.appendChild(grid);
 
   const pmaList = $('pmaList');
-  if (pmaList && selectedEntries.length >= 2) {
+  if (pmaList && selectedEntries.length >= 1) {
     const namedSorted = allEntries
       .filter(e => e.named)
       .sort((a, b) => (b.faces.length - a.faces.length) || (b.photoCount - a.photoCount) || (a.person.name || '').localeCompare(b.person.name || ''));
