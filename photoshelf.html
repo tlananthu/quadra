@@ -547,6 +547,22 @@
   .dot.unm { background: #a78bfa; }
   .subfolder-row-hl td { background: var(--bg-active) !important; }
 
+
+  /* v16: Select-all on timeline group header + People right-side Named Merge Pane */
+  .people-with-pane { display: grid; grid-template-columns: minmax(0, 1fr) 268px; gap: 14px; align-items: start; }
+  .people-merge-aside { position: sticky; top: 8px; max-height: calc(100vh - 210px); overflow-y: auto; background: var(--bg-surface); border: 1px solid var(--primary); border-radius: var(--radius-md); padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+  .people-merge-aside-head { font-size: 12.5px; display: flex; flex-direction: column; gap: 2px; border-bottom: 1px solid var(--border); padding-bottom: 7px; }
+  .pma-item { display: flex; align-items: center; gap: 9px; padding: 7px 8px; border-radius: 9px; border: 1px solid var(--border); background: var(--bg); cursor: pointer; text-align: left; width: 100%; transition: border-color 0.12s, background 0.12s; }
+  .pma-item:hover { border-color: var(--primary); background: var(--bg-active); }
+  .pma-item img { width: 38px; height: 38px; border-radius: 50%; object-fit: cover; flex-shrink: 0; border: 1px solid var(--border); background: var(--bg-surface-2); }
+  .pma-meta { flex: 1; min-width: 0; }
+  .pma-name { font-size: 12.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pma-sub { font-size: 11px; color: var(--text-muted); }
+  @media (max-width: 960px) {
+    .people-with-pane { grid-template-columns: 1fr; }
+    .people-merge-aside { position: static; max-height: none; }
+  }
+
   @media (max-width: 1120px) {
     .people-top-duo { grid-template-columns: 1fr; }
   }
@@ -5392,11 +5408,34 @@ function renderGroupedTimeline(items, container) {
       rightBtns += `<button type="button" class="tl-level-chip" data-up="year" data-target="${escHtml(gk.slice(0,4))}" title="Zoom out to Year view">↑ Year</button>`;
     }
 
+    const groupAllIds = items.filter(r => tlGroupKey(r.dateTaken, mode) === gk).map(r => r.id);
+    const allGrpSel = groupAllIds.length > 0 && groupAllIds.every(id => state.selectedIds.has(id));
+    const selAllLabel = allGrpSel ? 'Unselect all' : 'Select all';
+
     hd.innerHTML = `<div class="timeline-head-main">${mainHtml}</div>
       <div class="timeline-head-right">
+        <button type="button" class="tl-level-chip" data-sel-group="${escHtml(gk)}" title="${allGrpSel ? 'Deselect' : 'Select'} all ${fmtNum(groupAllIds.length)} items in ${escHtml(labelTxt)}">${selAllLabel}</button>
         ${rightBtns}
         <span style="font-size:12px;font-weight:500;color:var(--text-muted);">${countTxt}</span>
       </div>`;
+
+    hd.querySelector('[data-sel-group]').onclick = () => {
+      if (allGrpSel) {
+        for (const id of groupAllIds) state.selectedIds.delete(id);
+      } else {
+        for (const id of groupAllIds) state.selectedIds.add(id);
+      }
+      document.querySelectorAll('.photo-tile').forEach(el => {
+        const s = state.selectedIds.has(el.dataset.id);
+        el.classList.toggle('selected', s);
+        const cb = el.querySelector('.tile-cb');
+        if (cb) cb.textContent = s ? '✓' : '';
+      });
+      const btnEl = hd.querySelector('[data-sel-group]');
+      const nowAll = groupAllIds.length > 0 && groupAllIds.every(id => state.selectedIds.has(id));
+      if (btnEl) btnEl.textContent = nowAll ? 'Unselect all' : 'Select all';
+      syncSelectionBar();
+    };
 
     if (hd.querySelector('[data-drill]')) {
       hd.querySelector('[data-drill]').onclick = () => {
@@ -6284,7 +6323,17 @@ async function renderPeopleView(cs = $('contentScroll')) {
       </div>
       <div class="pd-match-strip" id="inlineSugStrip"></div>
     </div>` : ''}
-    <div id="peopleGridMount"></div>
+    ${state.peopleCatFilter !== 'ignored' && selectedEntries.length >= 2 ? `
+    <div class="people-with-pane">
+      <div id="peopleGridMount"></div>
+      <aside class="people-merge-aside" id="peopleMergeAside">
+        <div class="people-merge-aside-head">
+          <strong>Merge ${fmtNum(selectedEntries.length)} selected into:</strong>
+          <span style="font-size:11px;color:var(--text-muted);">Named people sorted by highest count</span>
+        </div>
+        <div id="pmaList" style="display:flex;flex-direction:column;gap:6px;"></div>
+      </aside>
+    </div>` : `<div id="peopleGridMount"></div>`}
   `;
 
   wirePeoplePanelButtons();
@@ -6609,6 +6658,35 @@ async function renderPeopleView(cs = $('contentScroll')) {
 
   for (const e of sortedSolos) grid.appendChild(makePersonCard(e, null, grid));
   mount.appendChild(grid);
+
+  const pmaList = $('pmaList');
+  if (pmaList && selectedEntries.length >= 2) {
+    const namedSorted = allEntries
+      .filter(e => e.named)
+      .sort((a, b) => (b.faces.length - a.faces.length) || (b.photoCount - a.photoCount) || (a.person.name || '').localeCompare(b.person.name || ''));
+    if (!namedSorted.length) {
+      pmaList.innerHTML = `<div style="font-size:12px;color:var(--text-muted);padding:8px 2px;">No named people yet. Name a person first or use the <strong>Merge</strong> button above.</div>`;
+    } else {
+      for (const np of namedSorted) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'pma-item';
+        btn.title = `Merge ${selectedEntries.length} selected group(s) into "${np.person.name}"`;
+        btn.innerHTML = `
+          <img src="${np.avatarUrl}" loading="lazy" decoding="async" alt="" />
+          <div class="pma-meta">
+            <div class="pma-name">${escHtml(np.person.name)}</div>
+            <div class="pma-sub">${fmtNum(np.faces.length)} faces · ${fmtNum(np.photoCount)} photos</div>
+          </div>`;
+        btn.onclick = async () => {
+          const idsToMerge = Array.from(new Set([...state.selectedPeopleIds, np.person.personId]));
+          await mergePeople(idsToMerge, np.person.personId);
+          renderPeopleView(cs);
+        };
+        pmaList.appendChild(btn);
+      }
+    }
+  }
 }
 
 // Top "Likely Matches to Merge" section rendered inside Person Detail
