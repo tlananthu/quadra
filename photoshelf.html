@@ -563,6 +563,69 @@
     .people-merge-aside { position: static; max-height: none; }
   }
 
+
+  /* v18: Mobile-friendly layout & phone folder picker support */
+  .mobile-menu-btn { display: none; width: 34px; height: 34px; border-radius: 8px; align-items: center; justify-content: center; color: var(--text); flex-shrink: 0; }
+  .mobile-menu-btn:hover { background: var(--bg-hover); }
+  .sidebar-backdrop { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.52); z-index: 45; }
+  .sidebar-backdrop.open { display: block; }
+
+  @media (max-width: 720px) {
+    html, body { font-size: 13.5px; }
+    .app-shell {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto minmax(0, 1fr);
+      grid-template-areas:
+        "topbar"
+        "main";
+    }
+    .mobile-menu-btn { display: inline-flex; }
+    .topbar {
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 8px 10px;
+      height: auto;
+      min-height: var(--topbar-h);
+    }
+    .brand { width: auto; font-size: 15px; }
+    .search-wrap { order: 3; flex: 1 1 100%; max-width: none; min-width: 0; }
+    .topbar-filters { order: 4; flex: 1 1 100%; overflow-x: auto; padding-bottom: 2px; scrollbar-width: none; }
+    .topbar-filters::-webkit-scrollbar { display: none; }
+    .select-pill { flex-shrink: 0; max-width: 130px; }
+    .topbar-actions { margin-left: auto; gap: 4px; }
+    .topbar-actions .btn { height: 32px; padding: 0 9px; font-size: 12px; }
+
+    .sidebar {
+      position: fixed;
+      top: 0;
+      bottom: 0;
+      left: 0;
+      width: 268px;
+      max-width: 84vw;
+      z-index: 50;
+      transform: translateX(-105%);
+      transition: transform 0.2s ease;
+      box-shadow: var(--shadow-lg);
+    }
+    .sidebar.mobile-open { transform: translateX(0); }
+
+    .view-header { padding: 10px 12px; gap: 8px; }
+    .view-title { font-size: 17px; }
+    .view-tools { width: 100%; overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; }
+    .view-tools::-webkit-scrollbar { display: none; }
+    .content-scroll { padding: 12px 10px 96px 10px; }
+    .photo-grid { grid-template-columns: repeat(auto-fill, minmax(min(var(--tile-size, 110px), 31vw), 1fr)); gap: 4px; }
+    .card-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+    .people-smart-grid > .person-card, .dup-cluster-cards > .person-card { width: calc(50% - 7px); flex: 0 0 calc(50% - 7px); min-width: 132px; }
+    .people-with-pane { grid-template-columns: 1fr; }
+    .people-merge-aside { position: static; max-height: 260px; }
+    .year-rail { display: none; }
+    .lightbox.show-info { grid-template-columns: minmax(0, 1fr); grid-template-rows: 54px minmax(0, 1fr) 46vh; }
+    .lb-info { border-left: none; border-top: 1px solid var(--border); }
+    .sel-bar { bottom: 10px; padding: 6px 10px; gap: 5px; }
+    .tl-zoom-wrap { display: none; }
+  }
+
   @media (max-width: 1120px) {
     .people-top-duo { grid-template-columns: 1fr; }
   }
@@ -579,6 +642,7 @@
 <div class="app-shell">
   <!-- TOPBAR -->
   <header class="topbar">
+    <button type="button" class="mobile-menu-btn" id="btnMobileMenu" title="Menu" aria-label="Menu">☰</button>
     <div class="brand">
       <div class="brand-mark">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-6 6-2-2-5 5"/></svg>
@@ -618,8 +682,9 @@
     </div>
   </header>
 
+  <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
   <!-- SIDEBAR -->
-  <aside class="sidebar">
+  <aside class="sidebar" id="appSidebar">
     <button class="nav-item active" data-view="timeline">
       <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M9 4v16"/></svg>
       <span>Timeline</span><span class="nav-count" id="cntTimeline">0</span>
@@ -774,6 +839,7 @@
 <input type="file" id="importBackupInput" accept="application/json,.json" hidden />
 <input type="file" id="importCitiesInput" accept="application/json,.json" multiple hidden />
 <input type="file" id="folderPhotoInput" accept="image/*" hidden />
+<input type="file" id="mobileFolderInput" webkitdirectory directory multiple accept="image/*,video/*" hidden />
 
 <div class="toast-wrap" id="toastWrap"></div>
 <script>
@@ -1188,6 +1254,92 @@ async function releaseWakeLock() {
   try { await _wakeLockSentinel.release(); } catch (_) {}
   _wakeLockSentinel = null;
 }
+
+
+/* ==================== MOBILE FOLDER IMPORT & DRAWER ==================== */
+async function importMobileFolderFiles(fileList) {
+  const files = Array.from(fileList || []).filter(f => {
+    const ext = getExt(f.name || '');
+    return IMAGE_EXTS.has(ext) || VIDEO_EXTS.has(ext);
+  });
+  if (!files.length) return toast('No supported photos or videos found in that folder.');
+
+  const firstRel = files[0].webkitRelativePath || files[0].name;
+  const rootName = firstRel.includes('/') ? firstRel.split('/')[0] : 'Phone Folder';
+  const rootId = uid('mob');
+  const root = { rootId, name: rootName, handle: null, addedAt: Date.now(), lastScannedAt: Date.now(), status: 'connected', accessMode: 'read', isMobileImport: true };
+  state.rootsById.set(rootId, root);
+  await DB.put('roots', { rootId, name: root.name, handle: null, addedAt: root.addedAt, lastScannedAt: root.lastScannedAt, isMobileImport: true });
+
+  let added = 0;
+  const batchFiles = [];
+  const batchThumbs = [];
+  setTaskDock(true, `Importing ${rootName}`, `0 / ${files.length}`, 5);
+
+  for (let i = 0; i < files.length; i++) {
+    const file = files[i];
+    const ext = getExt(file.name);
+    const relPath = file.webkitRelativePath ? file.webkitRelativePath.replace(/^[^/]+\//, '') : file.name;
+    const slash = relPath.lastIndexOf('/');
+    const relFolder = slash >= 0 ? relPath.slice(0, slash) : '/';
+    const id = makeFileId(rootId, relPath);
+    const type = VIDEO_EXTS.has(ext) ? 'video' : 'image';
+    const meta = await extractMediaMetadata(file, ext, type);
+    const thumbRes = await generateThumbnail(file, ext, type);
+    if (thumbRes.blob) {
+      state.thumbCacheMem.set(id, thumbRes.blob);
+      thumbURLCache.revoke(id);
+      batchThumbs.push({ id, blob: thumbRes.blob, mtime: file.lastModified, w: thumbRes.w, h: thumbRes.h });
+    }
+    const rec = {
+      id, rootId, relPath, name: file.name, folder: relFolder, ext, type,
+      size: file.size, lastModified: file.lastModified,
+      dateTaken: meta.dateTaken, dateSource: meta.dateSource, camera: meta.camera,
+      width: meta.width || thumbRes.w || 0, height: meta.height || thumbRes.h || 0,
+      lat: meta.lat, lon: meta.lon, place: meta.place || null, exif: meta.exif,
+      fav: false, tags: [], albums: [], excludedGroups: [], sha256: null,
+      trashed: false, trashPath: null, faceScanned: false, faceCount: 0
+    };
+    if (state.autoTagObjects) applyRuleAutoTags(rec);
+    state.filesById.set(id, rec);
+    batchFiles.push(rec);
+    added++;
+
+    if (i % 15 === 0 || i === files.length - 1) {
+      setTaskDock(true, `Importing ${rootName}`, `${i + 1} / ${files.length} · ${file.name}`, ((i + 1) / files.length) * 100);
+      await new Promise(r => setTimeout(r, 0));
+    }
+    if (batchFiles.length >= 60) {
+      await DB.putMany('files', batchFiles.splice(0));
+      await DB.putMany('thumbs', batchThumbs.splice(0));
+    }
+  }
+  if (batchFiles.length) await DB.putMany('files', batchFiles);
+  if (batchThumbs.length) await DB.putMany('thumbs', batchThumbs);
+  setTaskDock(false);
+  updateSourceFilterOptions();
+  updatePlaceFilterOptions();
+  renderSidebarSources();
+  refreshAllUI(true);
+  toast(`Imported ${fmtNum(added)} item(s) from "${rootName}" (thumbnails cached offline).`);
+}
+
+function wireMobileDrawer() {
+  const btn = $('btnMobileMenu');
+  const sb = $('appSidebar');
+  const bd = $('sidebarBackdrop');
+  if (!btn || !sb || !bd) return;
+  const closeDrawer = () => { sb.classList.remove('mobile-open'); bd.classList.remove('open'); };
+  btn.onclick = () => { sb.classList.toggle('mobile-open'); bd.classList.toggle('open', sb.classList.contains('mobile-open')); };
+  bd.onclick = closeDrawer;
+  sb.querySelectorAll('.nav-item').forEach(item => item.addEventListener('click', closeDrawer));
+  const mobInp = $('mobileFolderInput');
+  if (mobInp) mobInp.onchange = e => {
+    if (e.target.files && e.target.files.length) importMobileFolderFiles(e.target.files);
+  };
+}
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wireMobileDrawer);
+else wireMobileDrawer();
 
 /* ==================== TOASTS & MODALS ==================== */
 function toast(msg, duration = 3800) {
@@ -2527,7 +2679,14 @@ async function getThumbUrl(fileId) {
 /* ==================== MULTI-FOLDER MANAGEMENT & SCANNER ==================== */
 async function addNewFolder(forceReadOnly = false) {
   if (!window.showDirectoryPicker) {
-    toast('File System Access API unavailable. Open PhotoShelf via HTTPS or http://localhost in Chrome or Edge.', 6000);
+    const inp = $('mobileFolderInput');
+    if (inp) {
+      toast('Using mobile folder picker — choose a folder of photos/videos.', 4000);
+      inp.value = '';
+      inp.click();
+      return;
+    }
+    toast('Folder picker unavailable on this browser.', 6000);
     return;
   }
   const wantReadOnly = forceReadOnly === true;
