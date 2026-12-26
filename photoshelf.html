@@ -1109,6 +1109,7 @@ const state = {
   bgFaceScanEnabled: false,     // Gentle idle background queue (decoupled from folder refresh)
   scanFaceOnOpen: true,         // Priority scan when opening an unscanned photo in viewer
   autoTagObjects: true,         // Auto-tag vehicles, flowers & animals via @vladmandic/human object model
+  scanVideosForFaces: true,     // Sample frames from videos ONLY after all photos are face-scanned
   bgScanPace: 'gentle',         // gentle (300ms) | balanced (80ms) | fast (0ms)
   savedPins: [],                // [{ id, label, lat, lon, radiusKm }]
   cityAliases: {},              // { lowerFromCity: { fromCity, targetCity, admin1, country, countryCode } }
@@ -3721,7 +3722,8 @@ function updateLightboxFacePill(rec) {
 }
 
 async function processSingleFaceFile(rec, { providedFile = null, rescan = false, forceDownload = false, flushImmediately = false } = {}) {
-  if (!rec || rec.trashed || rec.type !== 'image' || !NATIVE_IMG_EXTS.has(rec.ext)) return { added: 0, ignored: 0, skipped: true };
+  const isVideoRec = rec && rec.type === 'video';
+  if (!rec || rec.trashed || (!isVideoRec && (rec.type !== 'image' || !NATIVE_IMG_EXTS.has(rec.ext)))) return { added: 0, ignored: 0, skipped: true };
 
   if (!forceDownload) {
     const cached = await isFaceModelCached();
@@ -3761,9 +3763,21 @@ async function processSingleFaceFile(rec, { providedFile = null, rescan = false,
     }
   }
 
-  const detRes = await detectFacesForFile(file, rec.id);
-  const detected = Array.isArray(detRes) ? detRes : (detRes?.faces || []);
-  const detectedObjects = Array.isArray(detRes?.objects) ? detRes.objects : [];
+  let detected = [];
+  let detectedObjects = [];
+  if (isVideoRec) {
+    const frames = await sampleVideoFrames(file, 10);
+    for (const fr of frames) {
+      const frFile = new File([fr.blob], `${rec.name}@${fr.timeSec}s.jpg`, { type: 'image/jpeg' });
+      const frRes = await detectFacesForFile(frFile, `${rec.id}@${fr.timeSec}`);
+      for (const f of (frRes?.faces || [])) { f.videoTimestamp = fr.timeSec; detected.push(f); }
+      for (const o of (frRes?.objects || [])) detectedObjects.push(o);
+    }
+  } else {
+    const detRes = await detectFacesForFile(file, rec.id);
+    detected = Array.isArray(detRes) ? detRes : (detRes?.faces || []);
+    detectedObjects = Array.isArray(detRes?.objects) ? detRes.objects : [];
+  }
   let addedObjTags = 0;
   if (state.autoTagObjects) { addedObjTags += applyRuleAutoTags(rec); }
   if (state.autoTagObjects && detectedObjects.length) {
@@ -3781,12 +3795,13 @@ async function processSingleFaceFile(rec, { providedFile = null, rescan = false,
   const fSet = state.facesByFile.get(rec.id) || new Set();
   let activeCount = Array.from(fSet).filter(fid => { const xf = state.facesById.get(fid); return xf && !xf.ignored; }).length;
   let newFaces = 0, newIgnored = 0;
+  const seenVideoPeople = isVideoRec ? new Set() : null;
 
   for (const df of detected) {
     const match = assignDescriptorToPerson(df.descriptor, cc.peopleCentroids, cc.ignoredDescriptors);
     const faceId = uid('face');
     if (match.ignored) {
-      const faceRec = { faceId, fileId: rec.id, personId: null, box: df.box, score: df.score, descriptor: df.descriptor, thumbBlob: df.thumbBlob, ignored: true, ignoredReason: 'auto', createdAt: Date.now() };
+      const faceRec = { faceId, fileId: rec.id, personId: null, box: df.box, score: df.score, descriptor: df.descriptor, thumbBlob: df.thumbBlob, ignored: true, ignoredReason: 'auto', createdAt: Date.now(), videoTimestamp: df.videoTimestamp };
       state.facesById.set(faceId, faceRec);
       fSet.add(faceId);
       state.faceSaveBuffer.faces.push(faceRec);
@@ -3794,6 +3809,7 @@ async function processSingleFaceFile(rec, { providedFile = null, rescan = false,
       continue;
     }
     let pid = match.personId;
+    if (seenVideoPeople && pid && seenVideoPeople.has(pid)) continue;
     if (!pid) {
       pid = uid('person');
       const np = { personId: pid, name: `Person ${cc.nextNum++}`, coverFaceId: faceId, groups: [], createdAt: Date.now() };
@@ -3808,7 +3824,8 @@ async function processSingleFaceFile(rec, { providedFile = null, rescan = false,
         pc.count = n + 1;
       }
     }
-    const faceRec = { faceId, fileId: rec.id, personId: pid, box: df.box, score: df.score, descriptor: df.descriptor, thumbBlob: df.thumbBlob, ignored: false, createdAt: Date.now() };
+    if (seenVideoPeople) seenVideoPeople.add(pid);
+    const faceRec = { faceId, fileId: rec.id, personId: pid, box: df.box, score: df.score, descriptor: df.descriptor, thumbBlob: df.thumbBlob, ignored: false, createdAt: Date.now(), videoTimestamp: df.videoTimestamp };
     state.facesById.set(faceId, faceRec);
     fSet.add(faceId);
     state.faceSaveBuffer.faces.push(faceRec);
@@ -3869,13 +3886,89 @@ function enqueueFacePhotoScan(rec, { fileObj = null, forceDownload = false, resc
   });
 }
 
+
+async function sampleVideoFrames(file, maxFrames = 10) {
+  return new Promise((resolve) => {
+    const v = document.createElement('video');
+    v.muted = true;
+    v.playsInline = true;
+    v.preload = 'metadata';
+    const url = URL.createObjectURL(file);
+    let done = false;
+    const cleanup = () => {
+      if (done) return;
+      done = true;
+      v.src = '';
+      URL.revokeObjectURL(url);
+    };
+    const overallTimer = setTimeout(() => { cleanup(); resolve([]); }, 30000);
+
+    v.onerror = () => { clearTimeout(overallTimer); cleanup(); resolve([]); };
+    v.onloadedmetadata = async () => {
+      const dur = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : 0;
+      if (!dur || !v.videoWidth || !v.videoHeight) {
+        clearTimeout(overallTimer); cleanup(); resolve([]); return;
+      }
+      let times = [];
+      if (dur <= 15) {
+        times = [dur * 0.15, dur * 0.5, dur * 0.85];
+      } else if (dur <= 120) {
+        const count = Math.min(8, Math.max(3, Math.floor(dur / 10)));
+        for (let i = 0; i < count; i++) times.push(dur * ((i + 0.5) / count));
+      } else {
+        const count = Math.min(maxFrames, 10);
+        for (let i = 0; i < count; i++) times.push(dur * ((i + 0.5) / count));
+      }
+
+      const maxEdge = 960;
+      const scale = Math.min(1, maxEdge / Math.max(v.videoWidth, v.videoHeight));
+      const w = Math.max(1, Math.round(v.videoWidth * scale));
+      const h = Math.max(1, Math.round(v.videoHeight * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      const frames = [];
+
+      for (const t of times) {
+        try {
+          await new Promise((resSeek) => {
+            const st = setTimeout(() => resSeek(false), 4500);
+            const onSeeked = () => { clearTimeout(st); v.removeEventListener('seeked', onSeeked); resSeek(true); };
+            v.addEventListener('seeked', onSeeked);
+            v.currentTime = Math.min(Math.max(0, t), Math.max(0, dur - 0.1));
+          });
+          ctx.drawImage(v, 0, 0, w, h);
+          const blob = await new Promise(r => canvas.toBlob(r, 'image/jpeg', 0.82));
+          if (blob && blob.size) frames.push({ blob, timeSec: Math.round(t) });
+        } catch (_) {}
+      }
+      clearTimeout(overallTimer);
+      cleanup();
+      resolve(frames);
+    };
+    v.src = url;
+  });
+}
+
 function findNextBgFaceCandidate() {
+  // Pass 1: always finish ALL connected photos first
   for (const r of state.filesById.values()) {
     if (r.trashed || r.type !== 'image' || !NATIVE_IMG_EXTS.has(r.ext) || r.faceScanned) continue;
     if (state.bgSkippedSessionIds.has(r.id)) continue;
     const root = state.rootsById.get(r.rootId);
     if (!root || root.status !== 'connected' || root.status === 'unmounted') continue;
     return r;
+  }
+  // Pass 2: only after all connected photos are face-tagged, sample videos
+  if (state.scanVideosForFaces) {
+    for (const r of state.filesById.values()) {
+      if (r.trashed || r.type !== 'video' || r.faceScanned) continue;
+      if (state.bgSkippedSessionIds.has(r.id)) continue;
+      const root = state.rootsById.get(r.rootId);
+      if (!root || root.status !== 'connected' || root.status === 'unmounted') continue;
+      return r;
+    }
   }
   return null;
 }
@@ -7762,6 +7855,10 @@ async function renderSettingsView(cs) {
         </select>
       </div>
       <label class="row-flex" style="font-size:13px;cursor:pointer;">
+        <input type="checkbox" id="stScanVideos" ${state.scanVideosForFaces?'checked':''} style="accent-color:var(--primary)" />
+        <span><strong>Scan videos for faces (after all photos finish)</strong> — samples up to 10 frames per video via Object URL streaming</span>
+      </label>
+      <label class="row-flex" style="font-size:13px;cursor:pointer;">
         <input type="checkbox" id="stAutoObj" ${state.autoTagObjects?'checked':''} style="accent-color:var(--primary)" />
         <span><strong>Auto-tag vehicles, flowers &amp; animals</strong> — tags detected cars/bikes/boats/etc., birds/cats/dogs/etc., and plants/flowers automatically during face scans</span>
       </label>
@@ -7807,6 +7904,7 @@ async function renderSettingsView(cs) {
   $('stOnOpenScan').onchange = e => { state.scanFaceOnOpen = e.target.checked; DB.put('settings', { key: 'scanFaceOnOpen', value: state.scanFaceOnOpen }); };
   $('stBgFaceScan').onchange = e => toggleBgFaceScan(e.target.checked);
   $('stBgPace').onchange = e => { state.bgScanPace = e.target.value; DB.put('settings', { key: 'bgScanPace', value: state.bgScanPace }); updateBgFaceDock(''); };
+  if ($('stScanVideos')) $('stScanVideos').onchange = e => { state.scanVideosForFaces = e.target.checked; DB.put('settings', { key: 'scanVideosForFaces', value: state.scanVideosForFaces }); toast(state.scanVideosForFaces ? 'Video face scanning enabled (runs after all photos).' : 'Video face scanning turned off.'); };
   $('stAutoObj').onchange = e => { state.autoTagObjects = e.target.checked; DB.put('settings', { key: 'autoTagObjects', value: state.autoTagObjects }); toast(state.autoTagObjects ? 'Auto-tagging enabled for vehicles, flowers & animals.' : 'Auto-tagging turned off.'); };
   $('stAutoIgn').onchange = e => { state.autoIgnoreSimilar = e.target.checked; DB.put('settings', { key: 'autoIgnoreSimilar', value: state.autoIgnoreSimilar }); };
   $('stTh').oninput = e => { state.faceThreshold = +e.target.value; $('stThV').textContent = state.faceThreshold.toFixed(2); DB.put('settings', { key: 'faceThreshold', value: state.faceThreshold }); };
