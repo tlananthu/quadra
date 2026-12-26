@@ -588,6 +588,9 @@
       <select id="placeFilter" class="select-pill" title="Filter place / city">
         <option value="all">All places</option>
       </select>
+      <select id="cameraFilter" class="select-pill" title="Filter camera">
+        <option value="all">All cameras</option>
+      </select>
     </div>
 
     <div class="topbar-actions">
@@ -779,6 +782,11 @@ const IGNORED_DIRS = new Set(['_trash', '$recycle.bin', 'system volume informati
 const $ = id => document.getElementById(id);
 const escHtml = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const uid = (p = 'id') => `${p}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+
+
+function fmtNum(n) {
+  return Number(n || 0).toLocaleString('en-IN');
+}
 
 function fmtBytes(b) {
   if (!b) return '0 B';
@@ -1045,6 +1053,7 @@ const state = {
   typeFilter: 'all',
   sourceFilter: 'all',
   placeFilter: 'all',
+  cameraFilter: 'all',
   tileSize: Math.max(64, Math.min(340, parseInt(localStorage.getItem('photoshelf-tile-size'), 10) || 168)),
   timelineGroupBy: ['year','month','day'].includes(localStorage.getItem('photoshelf-tl-group')) ? localStorage.getItem('photoshelf-tl-group') : 'month',
   tlWheelLockUntil: 0,
@@ -1336,7 +1345,7 @@ function renderScanFeedModalBody() {
     mount.innerHTML = `
       <div class="row-flex" style="justify-content:space-between;margin-bottom:8px;">
         <span style="font-size:12.5px;color:var(--text-muted);">
-          <strong>${st.scanned.toLocaleString()}</strong> / ${st.total.toLocaleString()} supported photos face-scanned · <strong>+${state.bgSessionNewFaces}</strong> face(s) found this session
+          <strong>${st.scanned.toLocaleString('en-IN')}</strong> / ${st.total.toLocaleString('en-IN')} supported photos face-scanned · <strong>+${state.bgSessionNewFaces}</strong> face(s) found this session
         </span>
       </div>
       <div class="scan-feed-grid" id="sfGrid"></div>
@@ -1370,7 +1379,7 @@ function renderScanFeedModalBody() {
       <div class="row-flex" style="justify-content:space-between;">
         <span style="font-size:13px;">
           <strong>${ls.active ? `Indexing ${escHtml(ls.rootName || 'folder')}…` : `Last scan: ${escHtml(ls.rootName || 'Idle')}`}</strong>
-          <span style="color:var(--text-muted);font-size:12px;"> · ${ls.processed.toLocaleString()} / ${ls.total.toLocaleString()} (${pct}%)</span>
+          <span style="color:var(--text-muted);font-size:12px;"> · ${ls.processed.toLocaleString('en-IN')} / ${ls.total.toLocaleString('en-IN')} (${pct}%)</span>
         </span>
         ${ls.active ? `<button type="button" class="btn btn-sm btn-danger-outline" id="sfStopBtn">Stop Scan</button>` : ''}
       </div>
@@ -1380,7 +1389,7 @@ function renderScanFeedModalBody() {
           <strong style="color:var(--success)">+${ls.added}</strong> new ·
           <strong style="color:var(--warn)">${ls.updated}</strong> updated ·
           <strong>${ls.skipped}</strong> unchanged ·
-          Timeline total: <strong>${getActiveFiles().length.toLocaleString()}</strong>
+          Timeline total: <strong>${getActiveFiles().length.toLocaleString('en-IN')}</strong>
         </span>
         <div class="chip-row" style="margin:0;" id="sfFilterChips">
           <button type="button" class="chip ${state.scanFeedFilter==='all'?'active':''}" data-sf="all">All (${state.scanFeed.length})</button>
@@ -1434,7 +1443,7 @@ function updateLiveScanHeaderCount() {
   if (state.view === 'timeline') {
     const ls = state.scanLiveStats;
     const suffix = state.scanActive ? ` · scanning ${ls.processed}/${ls.total} (+${ls.added} new)` : '';
-    const baseSub = `${applySearchAndFilters(getActiveFiles()).length.toLocaleString()} items across ${state.rootsById.size} folder(s)${suffix}`;
+    const baseSub = `${applySearchAndFilters(getActiveFiles()).length.toLocaleString('en-IN')} items across ${state.rootsById.size} folder(s)${suffix}`;
     $('viewSub').textContent = baseSub;
     if (state.scanActive && state.scanNewSinceGridRender > 0 && !$('tlLiveRefreshBtn')) {
       const btn = document.createElement('button');
@@ -1448,7 +1457,7 @@ function updateLiveScanHeaderCount() {
       $('tlLiveRefreshBtn').textContent = `Refresh (+${state.scanNewSinceGridRender} new)`;
     }
   } else if (state.view === 'folders' && state.scanActive) {
-    $('viewSub').textContent = `${state.rootsById.size} source folder(s) · ${activeCount.toLocaleString()} items indexed`;
+    $('viewSub').textContent = `${state.rootsById.size} source folder(s) · ${activeCount.toLocaleString('en-IN')} items indexed`;
   }
 }
 
@@ -2133,10 +2142,10 @@ async function downloadGeoNamesDB() {
     await DB.put('assetCache', { url: 'geonames:cities.json', blob: cBlob, mime: 'application/json', bytes: cBlob.size, version: usedVer, ts: Date.now() });
     await DB.put('assetCache', { url: 'geonames:admin1.json', blob: aBlob, mime: 'application/json', bytes: aBlob.size, version: usedVer, ts: Date.now() });
     state.geoIndex = buildGeoIndex(JSON.parse(citiesText), JSON.parse(admin1Text || '[]'));
-    setTaskDock(true, 'Resolving Places', `Indexing ${state.geoIndex.cityCount.toLocaleString()} cities…`, 88);
+    setTaskDock(true, 'Resolving Places', `Indexing ${state.geoIndex.cityCount.toLocaleString('en-IN')} cities…`, 88);
     const changed = await resolveAllPlaces();
     setTaskDock(false);
-    toast(`Offline cities database ready (${state.geoIndex.cityCount.toLocaleString()} cities, v${usedVer}). Updated ${changed} photos.`);
+    toast(`Offline cities database ready (${state.geoIndex.cityCount.toLocaleString('en-IN')} cities, v${usedVer}). Updated ${changed} photos.`);
     refreshAllUI(true);
   } catch (e) {
     setTaskDock(false);
@@ -2163,7 +2172,7 @@ async function importLocalGeoFiles(fileList) {
     await DB.put('assetCache', { url: 'geonames:admin1.json', blob: aBlob, mime: 'application/json', bytes: aBlob.size, version: 'local', ts: Date.now() });
     state.geoIndex = buildGeoIndex(cities, admin1);
     const changed = await resolveAllPlaces();
-    toast(`Imported ${state.geoIndex.cityCount.toLocaleString()} cities offline. Updated ${changed} photos.`);
+    toast(`Imported ${state.geoIndex.cityCount.toLocaleString('en-IN')} cities offline. Updated ${changed} photos.`);
     refreshAllUI(true);
   } catch (e) {
     toast(`Invalid JSON: ${e.message}`);
@@ -2533,7 +2542,7 @@ async function addNewFolder(forceReadOnly = false) {
           'Folder Already Listed?',
           `<p style="line-height:1.5;color:var(--text-muted)">
             You selected <strong>${escHtml(handle.name)}</strong>, which matches existing source <strong>${escHtml(nameMatch.name)}</strong>
-            (${statusLabel}, ${matchCount.toLocaleString()} indexed items).
+            (${statusLabel}, ${matchCount.toLocaleString('en-IN')} indexed items).
           </p>
           <p style="line-height:1.5;color:var(--text-muted)">
             Choose <strong>Add as Separate</strong> if this is a different external drive or folder with the same name. Choose <strong>Relink Existing</strong> only if you moved that same folder (keeps thumbnails, albums, tags, and faces).
@@ -2933,6 +2942,7 @@ async function scanRoot(rootId, silentAutoCheck = false) {
         faceScanned: keepDerived ? !!existing.faceScanned : false,
         faceCount: keepDerived ? (existing.faceCount || 0) : 0
       };
+      if (state.autoTagObjects) applyRuleAutoTags(rec);
       state.filesById.set(id, rec);
       batchFiles.push(rec);
       if (existing) { updated++; state.scanLiveStats.updated = updated; pushScanFeed(rec, 'updated'); }
@@ -3033,7 +3043,7 @@ async function scanRoot(rootId, silentAutoCheck = false) {
       if (unmatched.length >= 20 && activeBefore > 0 && (unmatched.length / activeBefore) > 0.5) {
         allowPrune = await confirmModal(
           'Remove Missing Files?',
-          `${unmatched.length.toLocaleString()} indexed files were not found in "${root.name}". Click Cancel to keep cached metadata (if you picked a wrong folder), or Remove to prune them.`,
+          `${unmatched.length.toLocaleString('en-IN')} indexed files were not found in "${root.name}". Click Cancel to keep cached metadata (if you picked a wrong folder), or Remove to prune them.`,
           'Remove Missing',
           true
         );
@@ -3457,11 +3467,44 @@ const AUTO_OBJECT_MAP = new Map([
 
 
 const AUTO_OBJECT_TAG_SET = new Set([
-  'vehicles', 'animals', 'flowers', 'flower',
+  'vehicles', 'animals', 'flowers', 'flower', 'screenshot', 'document',
   ...Array.from(AUTO_OBJECT_MAP.values())
 ]);
 function isAutoTag(t) {
   return AUTO_OBJECT_TAG_SET.has(String(t || '').trim().toLowerCase());
+}
+
+
+function detectScreenshotTag(rec) {
+  if (!rec) return false;
+  const name = (rec.name || '').toLowerCase();
+  const folder = (rec.folder || '').toLowerCase();
+  if (/screenshot|screen[_ -]?shot|screencap|screen[_ -]?capture|snip/.test(name)) return true;
+  if (/screenshot/.test(folder)) return true;
+  if (rec.ext === 'png' && !rec.camera && rec.width && rec.height) {
+    const r = Math.max(rec.width, rec.height) / Math.min(rec.width, rec.height);
+    if (r >= 1.55 && r <= 2.35 && Math.min(rec.width, rec.height) >= 480) return true;
+  }
+  return false;
+}
+
+function detectDocumentTag(rec) {
+  if (!rec) return false;
+  const name = (rec.name || '').toLowerCase();
+  const folder = (rec.folder || '').toLowerCase();
+  if (/\b(doc|document|scan|scanned|receipt|invoice|bill|ticket|passport|id[_ -]?card|aadhaar|pan[_ -]?card|certificate|license|licence|statement|form|pdf)\b/.test(name)) return true;
+  if (/document|scan|receipt|invoice|bills?|tickets?|ids?/.test(folder)) return true;
+  return false;
+}
+
+function applyRuleAutoTags(rec) {
+  if (!rec) return 0;
+  let added = 0;
+  const s = new Set(rec.tags || []);
+  if (detectScreenshotTag(rec) && !s.has('screenshot')) { s.add('screenshot'); added++; }
+  if (detectDocumentTag(rec) && !s.has('document')) { s.add('document'); added++; }
+  if (added) rec.tags = Array.from(s);
+  return added;
 }
 
 function mapDetectedObjectsToTags(objectsList) {
@@ -3678,6 +3721,10 @@ async function processSingleFaceFile(rec, { providedFile = null, rescan = false,
     return { added: 0, ignored: 0, skipped: true };
   }
 
+  if (!rec.place && rec.lat !== null && rec.lon !== null && rec.lat !== undefined && rec.lon !== undefined && state.geoIndex) {
+    const pl = resolvePlaceOffline(rec.lat, rec.lon);
+    if (pl) rec.place = pl;
+  }
   const ok = await ensureFaceWorker();
   if (!ok) return { added: 0, ignored: 0, error: true };
   state.cachedModelReady = true;
@@ -3702,6 +3749,7 @@ async function processSingleFaceFile(rec, { providedFile = null, rescan = false,
   const detected = Array.isArray(detRes) ? detRes : (detRes?.faces || []);
   const detectedObjects = Array.isArray(detRes?.objects) ? detRes.objects : [];
   let addedObjTags = 0;
+  if (state.autoTagObjects) { addedObjTags += applyRuleAutoTags(rec); }
   if (state.autoTagObjects && detectedObjects.length) {
     const autoTags = mapDetectedObjectsToTags(detectedObjects);
     if (autoTags.length) {
@@ -5038,9 +5086,27 @@ function updatePlaceFilterOptions() {
   const prev = state.placeFilter;
   const places = Array.from(getPlaceCounts().entries()).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   sel.innerHTML = `<option value="all">All places</option>` +
-    places.map(([name, c]) => `<option value="${escHtml(name)}">${escHtml(name)} (${c})</option>`).join('');
+    places.map(([name, c]) => `<option value="${escHtml(name)}">${escHtml(name)} (${fmtNum(c)})</option>`).join('');
   sel.value = Array.from(sel.options).some(o => o.value === prev) ? prev : 'all';
   state.placeFilter = sel.value;
+  updateCameraFilterOptions();
+}
+
+function updateCameraFilterOptions() {
+  const sel = $('cameraFilter');
+  if (!sel) return;
+  const prev = state.cameraFilter;
+  const counts = new Map();
+  for (const r of getActiveFiles()) {
+    const cam = (r.camera || '').trim();
+    if (!cam) continue;
+    counts.set(cam, (counts.get(cam) || 0) + 1);
+  }
+  const cams = Array.from(counts.entries()).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  sel.innerHTML = `<option value="all">All cameras</option>` +
+    cams.map(([name, c]) => `<option value="${escHtml(name)}">${escHtml(name)} (${fmtNum(c)})</option>`).join('');
+  sel.value = Array.from(sel.options).some(o => o.value === prev) ? prev : 'all';
+  state.cameraFilter = sel.value;
 }
 
 function updateNavCounts() {
@@ -5123,10 +5189,12 @@ function applySearchAndFilters(items) {
   const tf = state.typeFilter;
   const sf = state.sourceFilter;
   const pf = state.placeFilter;
+  const cf = state.cameraFilter;
   return items.filter(r => {
     if (tf !== 'all' && r.type !== tf) return false;
     if (sf !== 'all' && r.rootId !== sf) return false;
     if (pf !== 'all' && (!r.place || r.place.city !== pf)) return false;
+    if (cf !== 'all' && (r.camera || '').trim() !== cf) return false;
     if (parsed) {
       const rootName = (state.rootsById.get(r.rootId)?.name || '').toLowerCase();
       const hay = [
@@ -5308,7 +5376,7 @@ function renderGroupedTimeline(items, container) {
     const hd = document.createElement('div');
     hd.className = 'timeline-head';
     const labelTxt = tlGroupLabel(gk, mode);
-    const countTxt = entries.length < totalInGrp ? `${entries.length} of ${totalInGrp.toLocaleString()} shown` : `${totalInGrp.toLocaleString()} ${totalInGrp === 1 ? 'item' : 'items'}`;
+    const countTxt = entries.length < totalInGrp ? `${entries.length} of ${totalInGrp.toLocaleString('en-IN')} shown` : `${totalInGrp.toLocaleString('en-IN')} ${totalInGrp === 1 ? 'item' : 'items'}`;
 
     const canDrill = (mode === 'year' || mode === 'month') && !gk.startsWith('0000');
     const drillTitle = mode === 'year' ? 'Click to zoom into months in this year' : (mode === 'month' ? 'Click to zoom into days in this month' : '');
@@ -5348,14 +5416,25 @@ function renderGroupedTimeline(items, container) {
   }
 
   if (items.length > slice.length) {
-    const more = document.createElement('div');
-    more.style.cssText = 'text-align:center;padding:16px;';
-    const btn = document.createElement('button');
-    btn.className = 'btn btn-outline';
-    btn.textContent = `Load more (${(items.length - slice.length).toLocaleString()} remaining)`;
-    btn.onclick = () => { state.renderLimit += 400; renderGroupedTimeline(items, container); };
-    more.appendChild(btn);
-    container.appendChild(more);
+    const sentinel = document.createElement('div');
+    sentinel.id = 'tlInfiniteSentinel';
+    sentinel.style.cssText = 'text-align:center;padding:18px;font-size:12px;color:var(--text-muted);';
+    sentinel.textContent = `Loading more… (${fmtNum(items.length - slice.length)} remaining)`;
+    container.appendChild(sentinel);
+    if ('IntersectionObserver' in window) {
+      if (state._tlObserver) { try { state._tlObserver.disconnect(); } catch (_) {} }
+      state._tlObserver = new IntersectionObserver(entries => {
+        if (entries.some(en => en.isIntersecting)) {
+          state._tlObserver.disconnect();
+          const sc = $('contentScroll');
+          const y = sc ? sc.scrollTop : 0;
+          state.renderLimit += 400;
+          renderGroupedTimeline(items, container);
+          if (sc) sc.scrollTop = y;
+        }
+      }, { root: $('contentScroll'), rootMargin: '300px' });
+      state._tlObserver.observe(sentinel);
+    }
   }
 
   // Enhanced right-side scrubber rail: Years (+ months for Day mode!)
@@ -5625,15 +5704,15 @@ function refreshAllUI(resetScroll = false) {
     state.filteredItems = items;
     $('viewTitle').textContent = 'Timeline';
     const scanSuffix = state.scanActive ? ` · scanning ${state.scanLiveStats.processed}/${state.scanLiveStats.total} (+${state.scanLiveStats.added} new)` : '';
-    const hiddenSuffix = hiddenCnt > 0 ? ` · ${hiddenCnt.toLocaleString()} hidden by album` : '';
-    $('viewSub').textContent = `${items.length.toLocaleString()} items across ${state.rootsById.size} folder(s)${hiddenSuffix}${scanSuffix}`;
+    const hiddenSuffix = hiddenCnt > 0 ? ` · ${hiddenCnt.toLocaleString('en-IN')} hidden by album` : '';
+    $('viewSub').textContent = `${items.length.toLocaleString('en-IN')} items across ${state.rootsById.size} folder(s)${hiddenSuffix}${scanSuffix}`;
     addTileSlider();
     renderGroupedTimeline(items, cs);
   } else if (state.view === 'favourites') {
     const items = applySearchAndFilters(getActiveFiles().filter(r => r.fav)).sort((a, b) => (b.dateTaken || 0) - (a.dateTaken || 0));
     state.filteredItems = items;
     $('viewTitle').textContent = 'Favourites';
-    $('viewSub').textContent = `${items.length.toLocaleString()} starred items`;
+    $('viewSub').textContent = `${items.length.toLocaleString('en-IN')} starred items`;
     addTileSlider();
     renderGroupedTimeline(items, cs);
   } else if (state.view === 'albums') {
@@ -5740,18 +5819,20 @@ function refreshAllUI(resetScroll = false) {
   } else if (state.view === 'people') {
     $('viewTitle').textContent = 'People';
     const ignCount = getIgnoredFaces().length;
-    $('viewSub').textContent = `${state.facesById.size.toLocaleString()} detected faces (${ignCount} ignored)`;
-    tools.innerHTML = `<div class="seg-group">
-      <button class="seg-btn ${state.peopleMode==='grid'?'active':''}" data-pm="grid">People Grid</button>
-      <button class="seg-btn ${state.peopleMode==='suggestions'?'active':''}" data-pm="suggestions">Merge Suggestions</button>
-      <button class="seg-btn ${state.peopleMode==='match'?'active':''}" data-pm="match">Match Unnamed</button>
-      <button class="seg-btn ${state.peopleMode==='ignored'?'active':''}" data-pm="ignored">Ignored (${ignCount})</button>
-    </div>`;
-    tools.querySelectorAll('[data-pm]').forEach(b => b.onclick = () => {
-      state.peopleMode = b.dataset.pm;
-      state.selectedPeopleIds.clear();
-      refreshAllUI(true);
-    });
+    $('viewSub').textContent = `${state.facesById.size.toLocaleString('en-IN')} detected faces (${ignCount} ignored)`;
+    const totalImgsP = getActiveFiles().filter(r => r.type === 'image' && NATIVE_IMG_EXTS.has(r.ext)).length;
+    const scannedImgsP = getActiveFiles().filter(r => r.type === 'image' && NATIVE_IMG_EXTS.has(r.ext) && r.faceScanned).length;
+    tools.innerHTML = `
+      <label class="toggle-pill ${state.bgFaceScanEnabled ? 'on' : ''}" title="Gently scan unscanned photos when idle">
+        <input type="checkbox" id="chkBgFaceQuick" ${state.bgFaceScanEnabled ? 'checked' : ''} /> BG Auto
+      </label>
+      <label class="toggle-pill ${state.scanFaceOnOpen ? 'on' : ''}" title="Scan photo right when opened">
+        <input type="checkbox" id="chkOnOpenQuick" ${state.scanFaceOnOpen ? 'checked' : ''} /> On Open
+      </label>
+      ${state.lastMergeUndo ? `<button class="btn btn-sm btn-outline" id="btnUndoMerge">Undo Merge</button>` : ''}
+      <button class="btn btn-sm btn-outline" id="btnRecluster" ${state.facesById.size ? '' : 'disabled'}>Re-cluster</button>
+      <button class="btn btn-sm btn-primary" id="btnScanFaces" ${state.faceScanActive ? 'disabled' : ''}>${scannedImgsP < totalImgsP ? `Scan Faces (${fmtNum(totalImgsP - scannedImgsP)})` : 'Rescan Faces'}</button>
+    `;
     renderPeopleView(cs);
   } else if (state.view === 'personDetail') {
     const p = state.peopleById.get(state.activePersonId);
@@ -5800,7 +5881,7 @@ function refreshAllUI(resetScroll = false) {
   } else if (state.view === 'places') {
     $('viewTitle').textContent = 'Places';
     $('viewSub').textContent = state.geoIndex
-      ? `Offline GeoNames active (${state.geoIndex.cityCount.toLocaleString()} cities) + XMP + Saved Pins`
+      ? `Offline GeoNames active (${state.geoIndex.cityCount.toLocaleString('en-IN')} cities) + XMP + Saved Pins`
       : 'Embedded XMP & Saved Pins (download GeoNames for GPS lookup)';
     tools.innerHTML = `
       ${state.lastCityMergeUndo ? `<button class="btn btn-sm btn-outline" id="plUndoMerge">Undo Merge</button>` : ''}
@@ -6037,41 +6118,7 @@ async function renderPeopleView(cs = $('contentScroll')) {
   const pStats = getFaceScanProgressStats();
   state.bgNewFacesSincePeopleRender = 0;
 
-  // Top AI Control Panel (decoupled from folder refresh)
-  const topPanel = `
-    <div class="panel">
-      <div class="panel-info">
-        <strong>Local Face AI (@vladmandic/human v${HUMAN_VERSION})</strong>
-        <span>
-          ${scannedImages.toLocaleString()} / ${totalImages.toLocaleString()} photos scanned ·
-          ${allEntries.filter(e => e.named).length} named · ${allEntries.filter(e => !e.named).length} unnamed ·
-          Offline model: ${cacheStats.count ? `Ready (${fmtBytes(cacheStats.bytes)})` : 'Not downloaded yet (~7 MB once)'}
-        </span>
-      </div>
-      <div class="row-flex">
-        <label class="toggle-pill ${state.bgFaceScanEnabled ? 'on' : ''}" title="Gently scan unscanned photos when idle (decoupled from folder Refresh; requires cached model)">
-          <input type="checkbox" id="chkBgFaceQuick" ${state.bgFaceScanEnabled ? 'checked' : ''} /> BG Auto
-        </label>
-        <label class="toggle-pill ${state.scanFaceOnOpen ? 'on' : ''}" title="Scan an unscanned photo right when you open it in the viewer">
-          <input type="checkbox" id="chkOnOpenQuick" ${state.scanFaceOnOpen ? 'checked' : ''} /> On Open
-        </label>
-        <label style="display:flex;align-items:center;gap:5px;font-size:12px;color:var(--text-muted);" title="Higher = stricter face matching">
-          Match <strong id="threshLbl">${state.faceThreshold.toFixed(2)}</strong>
-          <input type="range" id="faceThresh" min="0.45" max="0.82" step="0.01" value="${state.faceThreshold}" style="width:72px;accent-color:var(--primary)" />
-        </label>
-        ${state.lastMergeUndo ? `<button class="btn btn-sm btn-outline" id="btnUndoMerge">Undo Merge</button>` : ''}
-        <button class="btn btn-sm btn-outline" id="btnRecluster" ${state.facesById.size ? '' : 'disabled'}>Re-cluster</button>
-        <button class="btn btn-sm btn-primary" id="btnScanFaces" ${state.faceScanActive ? 'disabled' : ''}>${scannedImages < totalImages ? `Scan Now (${(totalImages - scannedImages).toLocaleString()})` : 'Rescan All'}</button>
-      </div>
-    </div>
-    <div class="people-bg-banner" id="peopleBgLiveBar" style="display:${(state.bgFaceScanEnabled && pStats.pending > 0) ? 'flex' : 'none'};">
-      <span id="peopleBgLiveText">${state.bgFacePaused ? `Background paused (${pStats.scanned}/${pStats.total} scanned)` : `Background scanning: ${pStats.scanned}/${pStats.total}`}</span>
-      <div class="row-flex" style="gap:6px;">
-        <button class="btn btn-sm btn-primary" id="peopleBgLiveRefresh" style="display:none;height:25px;font-size:11.5px;">Refresh People</button>
-        <button class="btn btn-sm btn-outline" id="peopleBgPauseBtn" style="height:25px;font-size:11.5px;">${state.bgFacePaused ? 'Resume BG' : 'Pause BG'}</button>
-      </div>
-    </div>
-  `;
+  const topPanel = '';
 
   if (state.peopleMode === 'suggestions') {
     const sugPairs = allEntries.length >= 2 ? findSuggestedMerges(allEntries, 24) : [];
@@ -6193,6 +6240,7 @@ async function renderPeopleView(cs = $('contentScroll')) {
         <button class="chip ${state.peopleCatFilter==='all'?'active':''}" data-cf="all">All (${allEntries.length})</button>
         <button class="chip ${state.peopleCatFilter==='named'?'active':''}" data-cf="named">Named (${allEntries.filter(e=>e.named).length})</button>
         <button class="chip ${state.peopleCatFilter==='unnamed'?'active':''}" data-cf="unnamed">Unnamed (${allEntries.filter(e=>!e.named).length})</button>
+        <button class="chip ${state.peopleCatFilter==='ignored'?'active':''}" data-cf="ignored">Ignored (${fmtNum(getIgnoredFaces().length)})</button>
         ${recentPersonCount ? `<button class="chip ${state.peopleCatFilter==='recent'?'active':''}" data-cf="recent">New / Recent (${recentPersonCount})</button>` : ''}
         ${usedCats.map(c => {
           const cnt = allEntries.filter(e => e.groups.includes(c)).length;
@@ -6229,6 +6277,13 @@ async function renderPeopleView(cs = $('contentScroll')) {
 
 
 
+    ${state.peopleCatFilter !== 'ignored' && suggestions.length ? `
+    <div class="suggest-panel" style="padding:10px 12px;margin-bottom:14px;">
+      <div class="suggest-head" style="margin-bottom:8px;">
+        <span><strong>Merge Suggestions</strong> (${fmtNum(suggestions.length)})</span>
+      </div>
+      <div class="pd-match-strip" id="inlineSugStrip"></div>
+    </div>` : ''}
     <div id="peopleGridMount"></div>
   `;
 
@@ -6358,7 +6413,43 @@ async function renderPeopleView(cs = $('contentScroll')) {
     }
   }
 
+  const inlineStrip = $('inlineSugStrip');
+  if (inlineStrip && suggestions.length) {
+    for (const s of suggestions.slice(0, 6)) {
+      let srcP = s.source, tgtP = s.target;
+      const card = document.createElement('div');
+      card.className = 'pd-match-card';
+      card.style.flex = '0 0 210px';
+      card.innerHTML = `
+        <div style="display:flex;align-items:center;gap:6px;justify-content:center;">
+          <img src="${srcP.avatarUrl}" style="width:48px;height:48px;" alt="" title="Inspect photo" data-i="src" />
+          <span style="color:var(--primary);font-weight:700;">→</span>
+          <img src="${tgtP.avatarUrl}" style="width:48px;height:48px;" alt="" title="Inspect photo" data-i="tgt" />
+        </div>
+        <div class="pd-match-name" title="${escHtml(srcP.person.name)} → ${escHtml(tgtP.person.name)}">${escHtml(tgtP.person.name)} (${Math.round(s.sim*100)}%)</div>
+        <div class="pd-match-actions">
+          <button type="button" class="btn btn-primary" data-m>Merge</button>
+          <button type="button" class="btn btn-outline" data-sk>Skip</button>
+        </div>`;
+      card.querySelector('[data-i="src"]').onclick = () => inspectFacePhoto(srcP.coverFace);
+      card.querySelector('[data-i="tgt"]').onclick = () => inspectFacePhoto(tgtP.coverFace);
+      card.querySelector('[data-m]').onclick = async () => {
+        card.remove();
+        await mergePeople([srcP.person.personId, tgtP.person.personId], tgtP.person.personId);
+      };
+      card.querySelector('[data-sk]').onclick = () => {
+        dismissMergePair(srcP.person.personId, tgtP.person.personId);
+        card.remove();
+      };
+      inlineStrip.appendChild(card);
+    }
+  }
+
   const mount = $('peopleGridMount');
+  if (state.peopleCatFilter === 'ignored') {
+    renderIgnoredTab(mount);
+    return;
+  }
   if (!visible.length) {
     mount.innerHTML = allEntries.length
       ? `<div class="empty-state"><h2>No matching people</h2><p>Try switching the category filter or clearing your search.</p></div>`
@@ -6948,7 +7039,7 @@ async function renderPlacesView(cs) {
       <div class="panel-info">
         <strong>Offline City Names (EXIF/XMP + GeoNames)</strong>
         <span>
-          ${withPlace.toLocaleString()} photos placed · ${withGps.toLocaleString()} with GPS coordinates ·
+          ${withPlace.toLocaleString('en-IN')} photos placed · ${withGps.toLocaleString('en-IN')} with GPS coordinates ·
           DB: ${stats.geoCount ? `Cached offline (v${escHtml(stats.geoVersion || 'local')}, ${fmtBytes(stats.geoBytes)})` : 'Not downloaded yet'}
           ${state.placeGroupBy === 'city' ? ' · Drag one city card onto another to merge wrong suburb/EXIF names.' : ''}
         </span>
@@ -7142,7 +7233,7 @@ function renderFoldersView(cs = $('contentScroll')) {
         <span class="pill-badge ${badgeCls}">${badgeTxt}</span>
       </div>
       <div style="font-size:12px;color:var(--text-muted);">
-        ${files.length.toLocaleString()} items (${vids} videos) · ${fmtBytes(bytes)}<br>
+        ${files.length.toLocaleString('en-IN')} items (${vids} videos) · ${fmtBytes(bytes)}<br>
         Last scan: ${r.lastScannedAt ? fmtDateTime(r.lastScannedAt) : 'Never'}${isUnm ? ' · File access stopped' : (isRO ? ' · Write actions (Trash/Restore) disabled' : '')}
       </div>
       <div class="row-flex">
@@ -8006,7 +8097,7 @@ function renderLightboxInfo() {
     </div>
 
     <div class="info-block">
-      <div class="info-label"><span>Place</span>${rec.lat !== null && rec.lon !== null ? `<button class="btn-sm btn-outline" id="lbSetPin" style="height:22px;padding:0 7px;font-size:11px;">Set Pin</button>` : ''}</div>
+      <div class="info-label"><span>Place</span><span style="display:inline-flex;gap:4px;"><button class="btn-sm btn-outline" id="lbEditPlace" style="height:22px;padding:0 7px;font-size:11px;">Edit Place</button>${rec.lat !== null && rec.lon !== null ? `<button class="btn-sm btn-outline" id="lbSetPin" style="height:22px;padding:0 7px;font-size:11px;">Set Pin</button>` : ''}</span></div>
       ${rec.place ? `<button class="chip active" id="lbPlaceChip" style="width:fit-content;">📍 ${escHtml(rec.place.label)}${rec.place.distKm > 1 ? ` (~${rec.place.distKm} km)` : ''}</button>${rec.place.originalCity && rec.place.originalCity !== rec.place.city ? `<span style="font-size:11px;color:var(--text-dim);">EXIF/GeoNames: ${escHtml(rec.place.originalCity)} (merged)</span>` : ''}`
         : `<span style="font-size:12px;color:var(--text-muted);">${rec.lat !== null && rec.lon !== null ? `${rec.lat.toFixed(4)}, ${rec.lon.toFixed(4)} (no city DB cached yet)` : 'No GPS / XMP location'}</span>`}
     </div>
@@ -8036,6 +8127,51 @@ function renderLightboxInfo() {
   `;
 
   if ($('lbSetPin')) $('lbSetPin').onclick = () => openAddPinModal(rec.lat.toFixed(5), rec.lon.toFixed(5));
+
+  if ($('lbEditPlace')) $('lbEditPlace').onclick = () => {
+    const p = rec.place || {};
+    openModal(
+      'Edit Photo Place',
+      `<label style="font-size:12px;color:var(--text-muted);">City / Locality</label>
+       <input id="epCity" class="text-input" value="${escHtml(p.city || '')}" placeholder="e.g. Bengaluru" />
+       <label style="font-size:12px;color:var(--text-muted);">State / Region</label>
+       <input id="epAdmin1" class="text-input" value="${escHtml(p.admin1 || '')}" placeholder="e.g. Karnataka" />
+       <label style="font-size:12px;color:var(--text-muted);">Country</label>
+       <input id="epCountry" class="text-input" value="${escHtml(p.country || '')}" placeholder="e.g. India" />`,
+      [
+        { label: 'Clear', cls: 'btn-danger-outline', onClick: async () => {
+          rec.place = null;
+          await DB.put('files', rec);
+          updatePlaceFilterOptions();
+          closeModal();
+          renderLightboxInfo();
+          toast('Cleared place from this photo.');
+        }},
+        { label: 'Cancel', cls: 'btn-outline', onClick: closeModal },
+        { label: 'Save', cls: 'btn-primary', onClick: async () => {
+          const city = $('epCity').value.trim();
+          const admin1 = $('epAdmin1').value.trim();
+          const country = $('epCountry').value.trim();
+          if (!city && !admin1 && !country) return toast('Enter at least a city, state, or country.');
+          rec.place = {
+            city: city || admin1 || country,
+            admin1,
+            country,
+            countryCode: p.countryCode || '',
+            distKm: 0,
+            source: 'manual',
+            label: [city, admin1, country].filter(Boolean).join(', ')
+          };
+          await DB.put('files', rec);
+          updatePlaceFilterOptions();
+          closeModal();
+          renderLightboxInfo();
+          toast(`Updated place to "${rec.place.label}".`);
+        }}
+      ]
+    );
+  };
+
   if ($('lbOpenFolder')) $('lbOpenFolder').onclick = () => {
     closeLightbox();
     setView('folders', { activeFolderRoot: rec.rootId, activeFolderPath: rec.folder || '/' });
@@ -8400,6 +8536,7 @@ function wireUI() {
   };
   $('typeFilter').onchange = e => { state.typeFilter = e.target.value; refreshAllUI(true); };
   $('sourceFilter').onchange = e => { state.sourceFilter = e.target.value; renderSidebarSources(); refreshAllUI(true); };
+  if ($('cameraFilter')) $('cameraFilter').onchange = e => { state.cameraFilter = e.target.value; refreshAllUI(true); };
   $('placeFilter').onchange = e => { state.placeFilter = e.target.value; refreshAllUI(true); };
 
   // Bulk Selection Bar
