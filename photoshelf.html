@@ -575,6 +575,40 @@
     .matcher-pane.sticky { position: static; max-height: none; }
   }
 
+
+  /* v20: Startup DB loading overlay & bigger Merge Suggestion thumbnails */
+  .db-loading-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 9999;
+    background: var(--bg);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    padding: 24px;
+    text-align: center;
+    transition: opacity 0.25s ease;
+  }
+  .db-loading-overlay.hide { opacity: 0; pointer-events: none; }
+  .db-spinner {
+    width: 38px;
+    height: 38px;
+    border: 3px solid var(--border);
+    border-top-color: var(--primary);
+    border-radius: 50%;
+    animation: psSpin 0.8s linear infinite;
+  }
+  @keyframes psSpin { to { transform: rotate(360deg); } }
+  .db-loading-title { font-size: 16px; font-weight: 700; color: var(--text); }
+  .db-loading-sub { font-size: 12.5px; color: var(--text-muted); max-width: 320px; line-height: 1.45; }
+  .db-loading-bar { width: 220px; height: 5px; border-radius: 3px; background: var(--border); overflow: hidden; }
+  .db-loading-fill { height: 100%; width: 20%; background: var(--primary); transition: width 0.2s ease; }
+
+  #inlineSugStrip .pd-match-card { flex: 0 0 236px; }
+  #inlineSugStrip .pd-match-card img { width: 78px !important; height: 78px !important; }
+
   /* v18: Mobile-friendly layout & phone folder picker support */
   .mobile-menu-btn { display: none; width: 34px; height: 34px; border-radius: 8px; align-items: center; justify-content: center; color: var(--text); flex-shrink: 0; }
   .mobile-menu-btn:hover { background: var(--bg-hover); }
@@ -641,6 +675,12 @@
 </style>
 </head>
 <body>
+<div class="db-loading-overlay" id="dbLoadingOverlay">
+  <div class="db-spinner"></div>
+  <div class="db-loading-title">Opening PhotoShelf Library…</div>
+  <div class="db-loading-sub" id="dbLoadingSub">Loading IndexedDB metadata…</div>
+  <div class="db-loading-bar"><div class="db-loading-fill" id="dbLoadingFill"></div></div>
+</div>
 <div class="app-shell">
   <!-- TOPBAR -->
   <header class="topbar">
@@ -1342,6 +1382,22 @@ function wireMobileDrawer() {
 }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wireMobileDrawer);
 else wireMobileDrawer();
+window.addEventListener('load', () => { setDbLoading(true, 'Ready', 100); setTimeout(() => setDbLoading(false), 350); });
+
+
+function setDbLoading(visible, subText = '', pct = 0) {
+  const ov = $('dbLoadingOverlay');
+  if (!ov) return;
+  if (!visible) {
+    ov.classList.add('hide');
+    setTimeout(() => { if (ov.parentNode) ov.remove(); }, 280);
+    return;
+  }
+  const sub = $('dbLoadingSub');
+  const fill = $('dbLoadingFill');
+  if (sub && subText) sub.textContent = subText;
+  if (fill) fill.style.width = `${Math.max(5, Math.min(100, pct))}%`;
+}
 
 /* ==================== TOASTS & MODALS ==================== */
 function toast(msg, duration = 3800) {
@@ -3027,29 +3083,52 @@ async function scanRoot(rootId, silentAutoCheck = false) {
     state.scanLiveStats.phase = 'Indexing photos & generating thumbnails…';
     scheduleScanFeedRefresh();
 
-    for (let i = 0; i < found.length; i++) {
-      if (state.scanAbort) break;
+    // Sort deterministically so resume offset always lines up across runs
+    found.sort((a, b) => a.relPath.localeCompare(b.relPath));
+
+    const progKey = `scanProgress::${rootId}`;
+    let savedProg = null;
+    try { savedProg = await DB.get('settings', progKey); } catch (_) {}
+    const resumeRel = savedProg && savedProg.value && !savedProg.value.completed && savedProg.value.total === found.length
+      ? savedProg.value.lastRelPath : '';
+    let startIdx = 0;
+    if (resumeRel) {
+      const rIdx = found.findIndex(it => it.relPath === resumeRel);
+      if (rIdx >= 0 && rIdx < found.length - 1) {
+        startIdx = rIdx + 1;
+        toast(`Resuming ${root.name} from ${fmtNum(startIdx + 1)} / ${fmtNum(found.length)}…`, 4000);
+        // Mark earlier paths as seen so they aren't mistakenly pruned
+        for (let k = 0; k < startIdx; k++) seenIds.add(makeFileId(rootId, found[k].relPath));
+      }
+    }
+
+    let lastRelSaved = '';
+    for (let i = startIdx; i < found.length; i++) {
+      if (state.scanAbort) {
+        await DB.put('settings', { key: progKey, value: { lastRelPath: lastRelSaved || found[i].relPath, processed: i, total: found.length, completed: false, ts: Date.now() } });
+        break;
+      }
       const item = found[i];
+      lastRelSaved = item.relPath;
       const id = makeFileId(rootId, item.relPath);
       seenIds.add(id);
       state.scanLiveStats.processed = i + 1;
 
       const nowTs = Date.now();
-      if (i % 20 === 0 || i === found.length - 1 || nowTs - lastLiveUiTs >= 400) {
+      // Throttled UI updates + brief yield so old laptops stay responsive
+      if (i % 25 === 0 || i === found.length - 1 || nowTs - lastLiveUiTs >= 650) {
         lastLiveUiTs = nowTs;
         setTaskDock(
           true,
-          `Scanning ${root.name}`,
-          `${i + 1} / ${found.length} · +${added} new · ${item.name}`,
+          startIdx > 0 ? `Resuming ${root.name}` : `Scanning ${root.name}`,
+          `${fmtNum(i + 1)} / ${fmtNum(found.length)} · +${fmtNum(added)} new · ${item.name}`,
           5 + (i / Math.max(1, found.length)) * 85,
           () => { state.scanAbort = true; },
-          state.scanFeed[0]?.id || null
+          null
         );
-        updateNavCounts();
-        renderSidebarSources();
         updateLiveScanHeaderCount();
         scheduleScanFeedRefresh();
-        await new Promise(r => setTimeout(r, 0));
+        await new Promise(r => setTimeout(r, 8));
       }
 
       let file;
@@ -3138,6 +3217,7 @@ async function scanRoot(rootId, silentAutoCheck = false) {
       if (batchFiles.length >= 150) {
         await DB.putMany('files', batchFiles.splice(0));
         await DB.putMany('thumbs', batchThumbs.splice(0));
+        await DB.put('settings', { key: progKey, value: { lastRelPath: lastRelSaved, processed: i + 1, total: found.length, completed: false, ts: Date.now() } });
         updateNavCounts();
         renderSidebarSources();
         updateLiveScanHeaderCount();
@@ -3242,6 +3322,7 @@ async function scanRoot(rootId, silentAutoCheck = false) {
         }
       }
 
+      await DB.put('settings', { key: progKey, value: { lastRelPath: '', processed: found.length, total: found.length, completed: true, ts: Date.now() } });
       root.lastScannedAt = Date.now();
       await DB.put('roots', { rootId: root.rootId, name: root.name, handle: root.handle, addedAt: root.addedAt, lastScannedAt: root.lastScannedAt });
       const extraNote = [
@@ -3773,8 +3854,8 @@ function getFaceScanProgressStats() {
 
 function getBgPaceDelayMs() {
   if (state.bgScanPace === 'fast') return 0;
-  if (state.bgScanPace === 'balanced') return 80;
-  return 300; // gentle default
+  if (state.bgScanPace === 'balanced') return 120;
+  return 600; // gentle default for older laptops
 }
 
 async function isFaceModelCached() {
@@ -6508,9 +6589,7 @@ async function renderPeopleView(cs = $('contentScroll')) {
 
   // Sort & group visible people so likely duplicates sit near each other by default
   let dupGrouping = { clusters: [], solos: visible.slice() };
-  if (state.peopleSort === 'similar' && visible.length >= 2 && (visible.length <= 260 || state.forceScanSuggestions)) {
-    dupGrouping = groupLikelyDuplicateEntries(visible, 4);
-  }
+  // Keep all visible people in a flat grid (no Likely duplicate grouping box)
   const sortSolos = list => {
     const arr = list.slice();
     if (state.peopleSort === 'solo') arr.sort((a, b) => (a.minFacesInPhoto - b.minFacesInPhoto) || (a.avgFacesInPhoto - b.avgFacesInPhoto) || (b.photoCount - a.photoCount));
@@ -6749,10 +6828,10 @@ async function renderPeopleView(cs = $('contentScroll')) {
         card.className = 'pd-match-card';
         card.style.flex = '0 0 210px';
         card.innerHTML = `
-          <div style="display:flex;align-items:center;gap:6px;justify-content:center;">
-            <img src="${srcP.avatarUrl}" style="width:48px;height:48px;" alt="" title="Inspect photo" data-i="src" />
-            <span style="color:var(--primary);font-weight:700;">→</span>
-            <img src="${tgtP.avatarUrl}" style="width:48px;height:48px;" alt="" title="Inspect photo" data-i="tgt" />
+          <div style="display:flex;align-items:center;gap:8px;justify-content:center;">
+            <img src="${srcP.avatarUrl}" style="width:78px;height:78px;" alt="" title="Inspect photo" data-i="src" />
+            <span style="color:var(--primary);font-weight:700;font-size:18px;">→</span>
+            <img src="${tgtP.avatarUrl}" style="width:78px;height:78px;" alt="" title="Inspect photo" data-i="tgt" />
           </div>
           <div class="pd-match-name" title="${escHtml(srcP.person.name)} → ${escHtml(tgtP.person.name)}">${escHtml(tgtP.person.name)} (${Math.round(s.sim*100)}%)</div>
           <div class="pd-match-actions">
@@ -6867,49 +6946,7 @@ async function renderPeopleView(cs = $('contentScroll')) {
   const grid = document.createElement('div');
   grid.className = 'people-smart-grid' + (mergeActive ? ' merge-mode' : '');
 
-  if (state.peopleSort === 'similar' && dupGrouping.clusters.length) {
-    for (const cl of dupGrouping.clusters) {
-      const box = document.createElement('div');
-      box.className = 'dup-cluster-box';
-      const head = document.createElement('div');
-      head.className = 'dup-cluster-head';
-      head.innerHTML = `
-        <span>Likely duplicate · ${Math.round(cl.topSim * 100)}%</span>
-        <div class="row-flex" style="gap:4px;">
-          <button type="button" class="btn btn-sm btn-primary" style="height:23px;padding:0 8px;font-size:11px;" data-cm>Merge${cl.members.length > 2 ? ` (${cl.members.length})` : ''}</button>
-          <button type="button" class="btn btn-sm btn-outline" style="height:23px;padding:0 7px;font-size:11px;" data-cs title="Dismiss this group suggestion">Skip</button>
-        </div>`;
-      head.querySelector('[data-cm]').onclick = async () => {
-        const ids = cl.members.map(m => m.person.personId);
-        if (cl.members.length === 2) {
-          await mergePeople(ids, cl.anchor.person.personId);
-          renderPeopleView(cs);
-        } else {
-          openMergePeopleModal(ids);
-        }
-      };
-      head.querySelector('[data-cs]').onclick = () => {
-        for (let i = 1; i < cl.members.length; i++) dismissMergePair(cl.anchor.person.personId, cl.members[i].person.personId);
-        renderPeopleView(cs);
-      };
-      const cardsWrap = document.createElement('div');
-      cardsWrap.className = 'dup-cluster-cards';
-      cl.members.forEach((m, idx) => {
-        const pct = idx === 0 ? null : Math.round((cl.simById.get(m.person.personId) || cl.topSim) * 100);
-        cardsWrap.appendChild(makePersonCard(m, pct, grid));
-      });
-      box.append(head, cardsWrap);
-      grid.appendChild(box);
-    }
-
-    if (sortedSolos.length) {
-      const div = document.createElement('div');
-      div.className = 'people-solo-divider';
-      div.innerHTML = `<span>Other People (${sortedSolos.length})</span>`;
-      grid.appendChild(div);
-    }
-  }
-
+  // Likely duplicate cluster section removed for a cleaner People grid
   for (const e of sortedSolos) grid.appendChild(makePersonCard(e, null, grid));
   mount.appendChild(grid);
 
