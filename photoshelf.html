@@ -2527,6 +2527,80 @@ async function importLocalGeoFiles(fileList) {
   }
 }
 
+
+let _exifPlaceScanAbort = false;
+async function scanExifPlacesLowResource() {
+  if (state.scanActive || state.faceScanActive) return toast('Another scan is already running.');
+  const targets = getActiveFiles().filter(r =>
+    !r.place && r.type === 'image' && (r.ext === 'jpg' || r.ext === 'jpeg')
+  );
+  if (!targets.length) {
+    const chg = await resolveAllPlaces(false);
+    updatePlaceFilterOptions();
+    toast(chg ? `Resolved ${chg} photo(s) from saved GPS coordinates.` : 'All JPEG photos already have place names or no GPS data.');
+    return;
+  }
+
+  _exifPlaceScanAbort = false;
+  let updated = 0, checked = 0, skippedOffline = 0;
+  setTaskDock(true, 'Scanning EXIF Places', `0 / ${targets.length} (low-resource)`, 2, () => { _exifPlaceScanAbort = true; });
+
+  const batch = [];
+  for (let i = 0; i < targets.length; i++) {
+    if (_exifPlaceScanAbort) break;
+    const rec = targets[i];
+    checked++;
+
+    // Fast path: already has lat/lon in metadata, just resolve offline
+    if (rec.lat !== null && rec.lon !== null && rec.lat !== undefined && rec.lon !== undefined) {
+      const pl = resolvePlaceOffline(rec.lat, rec.lon);
+      if (pl) { rec.place = pl; batch.push(rec); updated++; }
+    } else {
+      // Low-resource path: read only first 256 KB slice from connected drive (skips offline drives)
+      const root = state.rootsById.get(rec.rootId);
+      if (!root || root.status !== 'connected') { skippedOffline++; continue; }
+      try {
+        const file = await getFileFromRec(rec, false);
+        if (!file) { skippedOffline++; continue; }
+        const slice = await file.slice(0, Math.min(file.size, 256 * 1024)).arrayBuffer();
+        const parsed = parseJpegExifAndXmp(slice);
+        let changed = false;
+        if (parsed.lat !== null && parsed.lon !== null) { rec.lat = parsed.lat; rec.lon = parsed.lon; changed = true; }
+        if (parsed.xmpPlace) { rec.place = applyCityAlias(parsed.xmpPlace); changed = true; }
+        else if (rec.lat !== null && rec.lon !== null) {
+          const pl = resolvePlaceOffline(rec.lat, rec.lon);
+          if (pl) { rec.place = pl; changed = true; }
+        }
+        if (changed) { batch.push(rec); updated++; }
+      } catch (_) { skippedOffline++; }
+    }
+
+    if (batch.length >= 40) {
+      await DB.putMany('files', batch.splice(0));
+    }
+    if (i % 15 === 0 || i === targets.length - 1) {
+      setTaskDock(
+        true,
+        'Scanning EXIF Places',
+        `${checked} / ${targets.length} · ${updated} placed`,
+        (checked / targets.length) * 100,
+        () => { _exifPlaceScanAbort = true; }
+      );
+      await new Promise(r => setTimeout(r, 12));
+    }
+  }
+
+  if (batch.length) await DB.putMany('files', batch);
+  setTaskDock(false);
+  updatePlaceFilterOptions();
+  updateNavCounts();
+  toast(
+    `EXIF place scan ${_exifPlaceScanAbort ? 'stopped' : 'done'}: ${updated} placed${skippedOffline ? `, ${skippedOffline} offline skipped` : ''}.`,
+    5000
+  );
+  if (state.view === 'places') renderPlacesView($('contentScroll'));
+}
+
 async function resolveAllPlaces(overwriteNonPin = true) {
   const updated = [];
   for (const rec of state.filesById.values()) {
@@ -5760,7 +5834,7 @@ function buildPhotoTile(rec, idx, listForRange) {
   badges.className = 'tile-badges';
   const tileRoot = state.rootsById.get(rec.rootId);
   if (tileRoot && tileRoot.status !== 'connected') {
-    badges.innerHTML += `<span class="tile-badge" style="background:rgba(167,139,250,0.82);" title="Drive offline — showing cached thumbnail">Offline</span>`;
+    badges.innerHTML += `<span class="tile-badge" style="background:rgba(0,0,0,0.28);color:rgba(255,255,255,0.82);padding:2px 4px;display:inline-flex;align-items:center;" title="Drive offline — showing cached thumbnail"><svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M1 1l22 22M16.72 11.06A10.94 10.94 0 0119 12.55M5 12.55a10.94 10.94 0 015.17-2.39M10.71 5.05A16 16 0 0122.58 9M1.42 9a15.91 15.91 0 014.7-2.88M8.53 16.11a6 6 0 016.95 0M12 20h.01"/></svg></span>`;
   }
   if (rec.fav) badges.innerHTML += `<span class="tile-badge fav">♥</span>`;
   if (rec.type === 'video') badges.innerHTML += `<span class="tile-badge">▶ ${escHtml(rec.ext.toUpperCase())}</span>`;
@@ -7594,6 +7668,7 @@ async function renderPlacesView(cs) {
         <button class="btn btn-sm btn-primary" id="btnDlCities">${stats.geoCount ? 'Update Cities DB' : 'Download Cities DB'}</button>
         <button class="btn btn-sm btn-outline" id="btnImportCities">Import JSON…</button>
         <button class="btn btn-sm btn-outline" id="btnAddPin">+ Saved Pin</button>
+        <button class="btn btn-sm btn-tonal" id="btnScanExifPlaces" title="Low-resource EXIF/GPS scan on connected files (yields every batch)">Scan EXIF Places</button>
         <button class="btn btn-sm btn-tonal" id="btnResolvePlaces">Re-resolve All</button>
       </div>
     </div>
@@ -7614,6 +7689,7 @@ async function renderPlacesView(cs) {
   $('btnDlCities').onclick = downloadGeoNamesDB;
   $('btnImportCities').onclick = () => $('importCitiesInput').click();
   $('btnAddPin').onclick = () => openAddPinModal();
+  $('btnScanExifPlaces').onclick = scanExifPlacesLowResource;
   $('btnResolvePlaces').onclick = async () => {
     const chg = await resolveAllPlaces(true);
     updatePlaceFilterOptions();
