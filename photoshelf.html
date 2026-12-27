@@ -549,8 +549,10 @@
 
 
   /* v16: Select-all on timeline group header + People right-side Named Merge Pane */
-  .people-with-pane { display: grid; grid-template-columns: minmax(0, 1fr) 268px; gap: 14px; align-items: start; }
-  .people-merge-aside { position: sticky; top: 8px; max-height: calc(100vh - 210px); overflow-y: auto; background: var(--bg-surface); border: 1px solid var(--primary); border-radius: var(--radius-md); padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+  .people-with-pane { display: grid; grid-template-columns: minmax(0, 70%) minmax(240px, 30%); gap: 14px; align-items: start; }
+  .people-with-pane.pane-closed { grid-template-columns: minmax(0, 1fr); }
+  .people-merge-aside { position: sticky; top: 8px; max-height: calc(100vh - 170px); overflow-y: auto; background: var(--bg-surface); border: 1px solid var(--primary); border-radius: var(--radius-md); padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+  .pma-item { display: flex; align-items: center; gap: 9px; padding: 7px 8px; border-radius: 9px; border: 1px solid var(--border); background: var(--bg); text-align: left; width: 100%; transition: border-color 0.12s, background 0.12s; }
   .people-merge-aside-head { font-size: 12.5px; display: flex; flex-direction: column; gap: 2px; border-bottom: 1px solid var(--border); padding-bottom: 7px; }
   .pma-item { display: flex; align-items: center; gap: 9px; padding: 7px 8px; border-radius: 9px; border: 1px solid var(--border); background: var(--bg); cursor: pointer; text-align: left; width: 100%; transition: border-color 0.12s, background 0.12s; }
   .pma-item:hover { border-color: var(--primary); background: var(--bg-active); }
@@ -580,14 +582,15 @@
   /* v21: Floating/fixed merge bar, instant right pane on 1+ selection, closable suggestions, toggleable Find Similar */
   .merge-bar.floating-bar {
     position: fixed;
-    left: 50%;
-    bottom: 18px;
-    transform: translateX(-50%);
-    z-index: 42;
+    left: calc(var(--sidebar-w) + 18px);
+    bottom: 14px;
+    transform: none;
+    z-index: 38;
     margin-bottom: 0;
-    max-width: calc(100vw - 28px);
+    max-width: min(620px, calc(70vw - var(--sidebar-w)));
     background: var(--bg-surface);
     box-shadow: var(--shadow-lg);
+    padding: 8px 12px;
   }
   .suggest-panel.dismissed { display: none; }
 
@@ -1212,6 +1215,7 @@ const state = {
   peopleSearch: '',
   personDetailTab: 'photos',    // photos|manage
   personMergeMode: false,
+  showNamedPane: localStorage.getItem('photoshelf-show-named-pane') !== '0',
   selectedPeopleIds: new Set(),
   selectedFaceIds: new Set(),
   lastFaceSelectedIdx: -1,
@@ -6832,6 +6836,7 @@ async function renderPeopleView(cs = $('contentScroll')) {
         <input id="pSearchInp" class="text-input" style="width:155px;height:30px;" placeholder="Filter people…" value="${escHtml(state.peopleSearch)}" />
         ${allEntries.length >= 2 ? `<button class="btn btn-sm ${state.personMergeMode?'btn-primary':'btn-tonal'}" id="btnMergeMode">${state.personMergeMode ? 'Done' : 'Select / Merge'}</button>` : ''}
         ${allEntries.length >= 2 ? `<button class="btn btn-sm ${state.forceScanSuggestions ? 'btn-primary' : 'btn-outline'}" id="btnFindSim" aria-pressed="${state.forceScanSuggestions ? 'true' : 'false'}">${state.forceScanSuggestions ? 'Similar: On' : 'Find Similar'}</button>` : ''}
+        <button class="btn btn-sm ${state.showNamedPane ? 'btn-tonal' : 'btn-outline'}" id="btnToggleNamedPane">${state.showNamedPane ? 'Hide Named' : 'Named Pane'}</button>
       </div>
     </div>
 
@@ -6859,13 +6864,16 @@ async function renderPeopleView(cs = $('contentScroll')) {
       </div>
       <div class="pd-match-strip" id="inlineSugStrip"></div>
     </div>` : ''}
-    ${state.peopleCatFilter !== 'ignored' && selectedEntries.length >= 1 ? `
+    ${state.peopleCatFilter !== 'ignored' && state.showNamedPane ? `
     <div class="people-with-pane">
       <div id="peopleGridMount"></div>
       <aside class="people-merge-aside" id="peopleMergeAside">
-        <div class="people-merge-aside-head">
-          <strong>Merge ${fmtNum(selectedEntries.length)} selected into:</strong>
-          <span style="font-size:11px;color:var(--text-muted);">Named people sorted by highest count</span>
+        <div class="people-merge-aside-head" style="flex-direction:row;align-items:center;justify-content:space-between;gap:6px;">
+          <div>
+            <strong>Named People</strong>
+            <div style="font-size:11px;color:var(--text-muted);">${selectedEntries.length ? `Merge ${fmtNum(selectedEntries.length)} selected into:` : 'Select people on left to merge'}</div>
+          </div>
+          <button type="button" class="btn-icon" id="btnCloseNamedPane" style="width:24px;height:24px;font-size:14px;" title="Close named people pane">✕</button>
         </div>
         <div id="pmaList" style="display:flex;flex-direction:column;gap:6px;"></div>
       </aside>
@@ -6896,6 +6904,8 @@ async function renderPeopleView(cs = $('contentScroll')) {
     renderPeopleView(cs);
   };
   if ($('btnFindSim')) $('btnFindSim').onclick = () => { state.forceScanSuggestions = !state.forceScanSuggestions; renderPeopleView(cs); };
+  if ($('btnToggleNamedPane')) $('btnToggleNamedPane').onclick = () => { state.showNamedPane = !state.showNamedPane; try { localStorage.setItem('photoshelf-show-named-pane', state.showNamedPane ? '1' : '0'); } catch (_) {} renderPeopleView(cs); };
+  if ($('btnCloseNamedPane')) $('btnCloseNamedPane').onclick = () => { state.showNamedPane = false; try { localStorage.setItem('photoshelf-show-named-pane', '0'); } catch (_) {} renderPeopleView(cs); };
   if ($('btnBulkCat')) $('btnBulkCat').onclick = () => openCategoriesModal(Array.from(state.selectedPeopleIds));
   if ($('btnMergeSel')) $('btnMergeSel').onclick = () => openMergePeopleModal(Array.from(state.selectedPeopleIds));
   if ($('btnIgnoreClusters')) $('btnIgnoreClusters').onclick = async () => {
@@ -7155,30 +7165,35 @@ async function renderPeopleView(cs = $('contentScroll')) {
   mount.appendChild(grid);
 
   const pmaList = $('pmaList');
-  if (pmaList && selectedEntries.length >= 1) {
+  if (pmaList && state.showNamedPane) {
     const namedSorted = allEntries
       .filter(e => e.named)
       .sort((a, b) => (b.faces.length - a.faces.length) || (b.photoCount - a.photoCount) || (a.person.name || '').localeCompare(b.person.name || ''));
     if (!namedSorted.length) {
-      pmaList.innerHTML = `<div style="font-size:12px;color:var(--text-muted);padding:8px 2px;">No named people yet. Name a person first or use the <strong>Merge</strong> button above.</div>`;
+      pmaList.innerHTML = `<div style="font-size:12px;color:var(--text-muted);padding:8px 2px;">No named people yet.</div>`;
     } else {
       for (const np of namedSorted) {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'pma-item';
-        btn.title = `Merge ${selectedEntries.length} selected group(s) into "${np.person.name}"`;
-        btn.innerHTML = `
-          <img src="${np.avatarUrl}" loading="lazy" decoding="async" alt="" />
-          <div class="pma-meta">
+        const row = document.createElement('div');
+        row.className = 'pma-item';
+        const canMerge = selectedEntries.length >= 1 && !state.selectedPeopleIds.has(np.person.personId);
+        row.innerHTML = `
+          <img src="${np.avatarUrl}" loading="lazy" decoding="async" alt="" style="cursor:pointer;" title="Open ${escHtml(np.person.name)}" />
+          <div class="pma-meta" style="cursor:pointer;" title="Open ${escHtml(np.person.name)}">
             <div class="pma-name">${escHtml(np.person.name)}</div>
             <div class="pma-sub">${fmtNum(np.faces.length)} faces · ${fmtNum(np.photoCount)} photos</div>
-          </div>`;
-        btn.onclick = async () => {
+          </div>
+          ${selectedEntries.length >= 1 ? `<button type="button" class="btn btn-sm btn-primary" data-pma-merge ${canMerge ? '' : 'disabled'} style="height:26px;padding:0 8px;font-size:11px;">Merge</button>` : ''}`;
+        const openPerson = () => { state.personDetailTab = 'photos'; setView('personDetail', { activePersonId: np.person.personId }); };
+        row.querySelector('img').onclick = openPerson;
+        row.querySelector('.pma-meta').onclick = openPerson;
+        const mBtn = row.querySelector('[data-pma-merge]');
+        if (mBtn) mBtn.onclick = async ev => {
+          ev.stopPropagation();
           const idsToMerge = Array.from(new Set([...state.selectedPeopleIds, np.person.personId]));
           await mergePeople(idsToMerge, np.person.personId);
           renderPeopleView(cs);
         };
-        pmaList.appendChild(btn);
+        pmaList.appendChild(row);
       }
     }
   }
