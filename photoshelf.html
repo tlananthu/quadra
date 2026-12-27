@@ -270,7 +270,7 @@
   .pill-badge.danger { background: var(--danger-bg); color: var(--danger); }
 
   /* Merge Bar & Large Suggested Merges */
-  .merge-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; background: var(--bg-active); border: 1px solid var(--primary); border-radius: var(--radius-md); padding: 10px 14px; margin-bottom: 14px; position: sticky; top: 122px; z-index: 10; backdrop-filter: blur(8px); height: 65px; }
+  .merge-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; background: var(--bg-active); border: 1px solid var(--primary); border-radius: var(--radius-md); padding: 10px 14px; margin-bottom: 14px; position: sticky; top: -16px; z-index: 10; backdrop-filter: blur(8px); }
   .merge-avatars { display: flex; align-items: center; }
   .merge-avatars img { width: 34px; height: 34px; border-radius: 50%; object-fit: cover; border: 2px solid var(--bg); margin-left: -8px; background: var(--bg-surface-2); }
   .merge-avatars img:first-child { margin-left: 0; }
@@ -583,7 +583,8 @@
   .merge-bar.floating-bar {
     position: fixed;
     left: calc(var(--sidebar-w) + 20px);
-    bottom: 14px;
+    top: 122px;
+    height: 63px;
     transform: none;
     z-index: 42;
     margin-bottom: 0;
@@ -598,6 +599,36 @@
     -webkit-backdrop-filter: blur(6px);
     box-shadow: var(--shadow-lg);
     padding: 6px 12px;
+  }
+  .people-marquee-box {
+    position: fixed;
+    border: 1.5px solid var(--primary);
+    background: rgba(99, 145, 255, 0.18);
+    border-radius: 4px;
+    pointer-events: none;
+    z-index: 60;
+  }
+  .people-smart-grid.marquee-active, .people-smart-grid.marquee-active * {
+    user-select: none !important;
+    -webkit-user-select: none !important;
+  }
+  .person-cb-hit {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 36px;
+    height: 36px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    z-index: 4;
+  }
+  .person-cb-hit .person-select-cb {
+    position: static;
+    width: 19px;
+    height: 19px;
+    pointer-events: none;
   }
   [data-theme="light"] .merge-bar.floating-bar {
     background: rgba(255, 255, 255, 0.78);
@@ -1230,6 +1261,8 @@ const state = {
   personDetailTab: 'photos',    // photos|manage
   personMergeMode: false,
   showNamedPane: localStorage.getItem('photoshelf-show-named-pane') !== '0',
+  namedPaneSearch: '',
+  lastPersonSelectedIdx: -1,
   selectedPeopleIds: new Set(),
   selectedFaceIds: new Set(),
   lastFaceSelectedIdx: -1,
@@ -6839,7 +6872,7 @@ async function renderPeopleView(cs = $('contentScroll')) {
           return cnt || DEFAULT_CATEGORIES.includes(c) ? `<button class="chip ${state.peopleCatFilter===c?'active':''}" data-cf="${escHtml(c)}">${escHtml(c)}${cnt ? ` (${cnt})` : ''}</button>` : '';
         }).join('')}
       </div>
-      <div class="row-flex">
+      <div class="row-flex" style="flex:1;min-width:260px;">
         <select id="pSortSel" class="select-pill" title="Sort & group people">
           <option value="similar" ${state.peopleSort==='similar'?'selected':''}>Sort: Similar together</option>
           <option value="solo" ${state.peopleSort==='solo'?'selected':''}>Sort: Solo / fewer people</option>
@@ -6850,15 +6883,16 @@ async function renderPeopleView(cs = $('contentScroll')) {
         <input id="pSearchInp" class="text-input" style="width:155px;height:30px;" placeholder="Filter people…" value="${escHtml(state.peopleSearch)}" />
         ${allEntries.length >= 2 ? `<button class="btn btn-sm ${state.personMergeMode?'btn-primary':'btn-tonal'}" id="btnMergeMode">${state.personMergeMode ? 'Done' : 'Select / Merge'}</button>` : ''}
         ${allEntries.length >= 2 ? `<button class="btn btn-sm ${state.forceScanSuggestions ? 'btn-primary' : 'btn-outline'}" id="btnFindSim" aria-pressed="${state.forceScanSuggestions ? 'true' : 'false'}">${state.forceScanSuggestions ? 'Similar: On' : 'Find Similar'}</button>` : ''}
-        <button class="btn btn-sm ${state.showNamedPane ? 'btn-tonal' : 'btn-outline'}" id="btnToggleNamedPane">${state.showNamedPane ? 'Hide Named' : 'Named Pane'}</button>
+        <button type="button" class="btn btn-sm ${state.showNamedPane ? 'btn-tonal' : 'btn-outline'}" id="btnToggleNamedPane" style="margin-left:auto;width:32px;padding:0;" title="${state.showNamedPane ? 'Hide Named People' : 'Show Named People'}" aria-label="Toggle Named People">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="8" r="4"/><path d="M2 20c0-3.5 3-6 7-6s7 2.5 7 6"/><circle cx="17" cy="9" r="3"/><path d="M22 20c0-2.5-2-4.5-4.5-5"/></svg>
+        </button>
       </div>
     </div>
 
-    ${mergeActive ? `
-    <div class="merge-bar floating-bar">
+    <div class="merge-bar floating-bar" id="peopleMergeBar" style="display:${mergeActive ? 'inline-flex' : 'none'};">
       <div class="row-flex">
-        <div class="merge-avatars">${selectedEntries.slice(0, 6).map(e => `<img src="${e.avatarUrl}" alt="" />`).join('')}</div>
-        <span style="font-size:13px;"><strong>${selectedEntries.length}</strong> selected ${selectedEntries.length < 2 ? '— click cards or drag one onto another' : ''}</span>
+        <div class="merge-avatars" id="peopleMergeAvatars">${selectedEntries.slice(0, 6).map(e => `<img src="${e.avatarUrl}" alt="" />`).join('')}</div>
+        <span style="font-size:13px;" id="peopleMergeText"><strong>${selectedEntries.length}</strong> selected ${selectedEntries.length < 2 ? '— drag across cards or click checkboxes' : ''}</span>
       </div>
       <div class="row-flex">
         <button class="btn btn-sm btn-tonal" id="btnBulkCat" ${selectedEntries.length ? '' : 'disabled'}>Category…</button>
@@ -6866,9 +6900,7 @@ async function renderPeopleView(cs = $('contentScroll')) {
         <button class="btn btn-sm btn-danger-outline" id="btnIgnoreClusters" ${selectedEntries.length ? '' : 'disabled'}>Ignore (${selectedEntries.length})</button>
         <button class="btn btn-sm btn-outline" id="btnClearPSel">Cancel</button>
       </div>
-    </div>` : ''}
-
-
+    </div>
 
     ${state.peopleCatFilter !== 'ignored' && suggestions.length ? `
     <div class="suggest-panel" id="inlineSugPanel" style="padding:10px 12px;margin-bottom:14px;">
@@ -6885,9 +6917,13 @@ async function renderPeopleView(cs = $('contentScroll')) {
         <div class="people-merge-aside-head" style="flex-direction:row;align-items:center;justify-content:space-between;gap:6px;">
           <div>
             <strong>Named People</strong>
-            <div style="font-size:11px;color:var(--text-muted);">${selectedEntries.length ? `Merge ${fmtNum(selectedEntries.length)} selected into:` : 'Select people on left to merge'}</div>
+            <div id="pmaSub" style="font-size:11px;color:var(--text-muted);">${selectedEntries.length ? `Merge ${fmtNum(selectedEntries.length)} selected into:` : 'Select people on left to merge'}</div>
           </div>
           <button type="button" class="btn-icon" id="btnCloseNamedPane" style="width:24px;height:24px;font-size:14px;" title="Close named people pane">✕</button>
+        </div>
+        <div style="position:relative;">
+          <input id="pmaSearch" class="text-input" style="height:30px;font-size:12px;padding-right:24px;" placeholder="Search named people…" value="${escHtml(state.namedPaneSearch)}" autocomplete="off" />
+          <button type="button" id="pmaSearchClear" style="position:absolute;right:5px;top:50%;transform:translateY(-50%);width:20px;height:20px;border-radius:50%;color:var(--text-muted);display:${state.namedPaneSearch ? 'flex' : 'none'};align-items:center;justify-content:center;" title="Clear">×</button>
         </div>
         <div id="pmaList" style="display:flex;flex-direction:column;gap:6px;"></div>
       </aside>
@@ -6915,7 +6951,8 @@ async function renderPeopleView(cs = $('contentScroll')) {
   if ($('btnMergeMode')) $('btnMergeMode').onclick = () => {
     state.personMergeMode = !state.personMergeMode;
     if (!state.personMergeMode) state.selectedPeopleIds.clear();
-    renderPeopleView(cs);
+    if (typeof syncPeopleSelectionUI === 'function') syncPeopleSelectionUI();
+    else renderPeopleView(cs);
   };
   if ($('btnFindSim')) $('btnFindSim').onclick = () => { state.forceScanSuggestions = !state.forceScanSuggestions; renderPeopleView(cs); };
   if ($('btnToggleNamedPane')) $('btnToggleNamedPane').onclick = () => { state.showNamedPane = !state.showNamedPane; try { localStorage.setItem('photoshelf-show-named-pane', state.showNamedPane ? '1' : '0'); } catch (_) {} renderPeopleView(cs); };
@@ -6928,7 +6965,7 @@ async function renderPeopleView(cs = $('contentScroll')) {
     await ignorePeopleClusters(ids);
     renderPeopleView(cs);
   };
-  if ($('btnClearPSel')) $('btnClearPSel').onclick = () => { state.selectedPeopleIds.clear(); state.personMergeMode = false; renderPeopleView(cs); };
+  if ($('btnClearPSel')) $('btnClearPSel').onclick = () => { state.selectedPeopleIds.clear(); state.personMergeMode = false; if (typeof syncPeopleSelectionUI === 'function') syncPeopleSelectionUI(); else renderPeopleView(cs); };
   if ($('btnToggleSug')) $('btnToggleSug').onclick = () => { state.showSuggestions = !state.showSuggestions; renderPeopleView(cs); };
   if ($('btnCloseSug')) $('btnCloseSug').onclick = () => { state.showSuggestions = false; const p = $('inlineSugPanel'); if (p) p.classList.add('dismissed'); };
   if ($('btnToggleRecent')) $('btnToggleRecent').onclick = () => {
@@ -7114,19 +7151,141 @@ async function renderPeopleView(cs = $('contentScroll')) {
     return;
   }
 
-  const makePersonCard = (e, simPct = null, hostGrid = null) => {
+  const entriesById = new Map(allEntries.map(e => [e.person.personId, e]));
+  const visibleIds = sortedSolos.map(e => e.person.personId);
+  const namedSortedAll = allEntries
+    .filter(e => e.named)
+    .sort((a, b) => (b.faces.length - a.faces.length) || (b.photoCount - a.photoCount) || (a.person.name || '').localeCompare(b.person.name || ''));
+
+  const renderNamedPaneList = () => {
+    const pmaList = $('pmaList');
+    if (!pmaList || !state.showNamedPane) return;
+    const nq = (state.namedPaneSearch || '').trim().toLowerCase();
+    const filteredNamed = nq
+      ? namedSortedAll.filter(e => (e.person.name || '').toLowerCase().includes(nq) || e.groups.some(g => g.toLowerCase().includes(nq)))
+      : namedSortedAll;
+    const selCount = state.selectedPeopleIds.size;
+    const pmaSub = $('pmaSub');
+    if (pmaSub) pmaSub.textContent = selCount ? `Merge ${fmtNum(selCount)} selected into:` : 'Select people on left to merge';
+
+    pmaList.innerHTML = '';
+    if (!filteredNamed.length) {
+      pmaList.innerHTML = `<div style="font-size:12px;color:var(--text-muted);padding:8px 2px;">${nq ? 'No matching named people.' : 'No named people yet.'}</div>`;
+      return;
+    }
+    const frag = document.createDocumentFragment();
+    for (const np of filteredNamed) {
+      const row = document.createElement('div');
+      row.className = 'pma-item';
+      row.dataset.npid = np.person.personId;
+      const canMerge = selCount >= 1 && !state.selectedPeopleIds.has(np.person.personId);
+      row.innerHTML = `
+        <img src="${np.avatarUrl}" loading="lazy" decoding="async" alt="" style="cursor:pointer;" title="Open ${escHtml(np.person.name)}" />
+        <div class="pma-meta" style="cursor:pointer;" title="Open ${escHtml(np.person.name)}">
+          <div class="pma-name">${escHtml(np.person.name)}</div>
+          <div class="pma-sub">${fmtNum(np.faces.length)} faces · ${fmtNum(np.photoCount)} photos</div>
+        </div>
+        <button type="button" class="btn btn-sm btn-primary" data-pma-merge ${canMerge ? '' : 'disabled'} style="display:${selCount >= 1 ? 'inline-flex' : 'none'};height:26px;padding:0 8px;font-size:11px;">Merge</button>`;
+      const openPerson = () => { state.personDetailTab = 'photos'; setView('personDetail', { activePersonId: np.person.personId }); };
+      row.querySelector('img').onclick = openPerson;
+      row.querySelector('.pma-meta').onclick = openPerson;
+      const mBtn = row.querySelector('[data-pma-merge]');
+      if (mBtn) mBtn.onclick = async ev => {
+        ev.stopPropagation();
+        const idsToMerge = Array.from(new Set([...state.selectedPeopleIds, np.person.personId]));
+        await mergePeople(idsToMerge, np.person.personId);
+        renderPeopleView(cs);
+      };
+      frag.appendChild(row);
+    }
+    pmaList.appendChild(frag);
+  };
+
+  function syncPeopleSelectionUI() {
+    const selCount = state.selectedPeopleIds.size;
+    const isActive = state.personMergeMode || selCount > 0;
+    const gridEl = mount.querySelector('.people-smart-grid');
+    if (gridEl) {
+      gridEl.classList.toggle('merge-mode', isActive);
+      const cards = gridEl.children;
+      for (let i = 0; i < cards.length; i++) {
+        const c = cards[i];
+        const pid = c.dataset.pid;
+        if (!pid) continue;
+        const on = state.selectedPeopleIds.has(pid);
+        if (c.classList.contains('selected') !== on) c.classList.toggle('selected', on);
+        const cb = c.querySelector('.person-select-cb');
+        if (cb && cb.checked !== on) cb.checked = on;
+      }
+    }
+    const bar = $('peopleMergeBar');
+    if (bar) {
+      bar.style.display = isActive ? 'inline-flex' : 'none';
+      const avEl = $('peopleMergeAvatars');
+      if (avEl) {
+        let avHtml = '';
+        let shown = 0;
+        for (const pid of state.selectedPeopleIds) {
+          const ent = entriesById.get(pid);
+          if (ent) { avHtml += `<img src="${ent.avatarUrl}" alt="" />`; if (++shown >= 6) break; }
+        }
+        avEl.innerHTML = avHtml;
+      }
+      const txtEl = $('peopleMergeText');
+      if (txtEl) txtEl.innerHTML = `<strong>${selCount}</strong> selected ${selCount < 2 ? '— drag across cards or click checkboxes' : ''}`;
+      if ($('btnBulkCat')) $('btnBulkCat').disabled = selCount === 0;
+      if ($('btnMergeSel')) { $('btnMergeSel').disabled = selCount < 2; $('btnMergeSel').textContent = `Merge (${selCount})`; }
+      if ($('btnIgnoreClusters')) { $('btnIgnoreClusters').disabled = selCount === 0; $('btnIgnoreClusters').textContent = `Ignore (${selCount})`; }
+    }
+    const mmBtn = $('btnMergeMode');
+    if (mmBtn) {
+      mmBtn.textContent = state.personMergeMode ? 'Done' : 'Select / Merge';
+      mmBtn.className = 'btn btn-sm ' + (state.personMergeMode ? 'btn-primary' : 'btn-tonal');
+    }
+    const pmaSub = $('pmaSub');
+    if (pmaSub) pmaSub.textContent = selCount ? `Merge ${fmtNum(selCount)} selected into:` : 'Select people on left to merge';
+    const pmaListEl = $('pmaList');
+    if (pmaListEl) {
+      const rows = pmaListEl.querySelectorAll('.pma-item[data-npid]');
+      for (let i = 0; i < rows.length; i++) {
+        const r = rows[i];
+        const mBtn = r.querySelector('[data-pma-merge]');
+        if (!mBtn) continue;
+        mBtn.style.display = selCount >= 1 ? 'inline-flex' : 'none';
+        mBtn.disabled = !(selCount >= 1 && !state.selectedPeopleIds.has(r.dataset.npid));
+      }
+    }
+  }
+
+  const togglePersonSelect = (pid, idx, shiftKey) => {
+    if (shiftKey && state.lastPersonSelectedIdx >= 0 && idx >= 0) {
+      const a = Math.min(state.lastPersonSelectedIdx, idx);
+      const b = Math.max(state.lastPersonSelectedIdx, idx);
+      for (let i = a; i <= b; i++) state.selectedPeopleIds.add(visibleIds[i]);
+    } else {
+      if (state.selectedPeopleIds.has(pid)) state.selectedPeopleIds.delete(pid);
+      else state.selectedPeopleIds.add(pid);
+    }
+    state.lastPersonSelectedIdx = idx;
+    syncPeopleSelectionUI();
+  };
+
+  let marqueeJustEnded = false;
+  const makePersonCard = (e, idx, simPct = null) => {
     const p = e.person;
     const isSel = state.selectedPeopleIds.has(p.personId);
     const card = document.createElement('div');
     card.className = 'person-card' + (isSel ? ' selected' : '');
-    card.draggable = true;
-    card.title = 'Click to view & match · Drag onto another person to merge';
+    card.dataset.pid = p.personId;
+    card.dataset.idx = String(idx);
+    card.draggable = false;
+    card.title = 'Click to view · Drag across grid to multi-select';
     card.innerHTML = `
-      <input type="checkbox" class="person-select-cb" ${isSel ? 'checked' : ''} title="Select" />
+      <div class="person-cb-hit" title="Select (Shift+Click for range)"><input type="checkbox" class="person-select-cb" ${isSel ? 'checked' : ''} tabindex="-1" /></div>
       <button class="person-edit-btn" title="Rename & Categories">
         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.12 2.12 0 013 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
       </button>
-      <img class="person-avatar" loading="lazy" decoding="async" src="${e.avatarUrl}" alt="${escHtml(p.name)}" />
+      <img class="person-avatar" loading="lazy" decoding="async" draggable="false" src="${e.avatarUrl}" alt="${escHtml(p.name)}" />
       <div class="person-name" title="${escHtml(p.name)}">${escHtml(p.name)}</div>
       <div class="p-meta-row">
         <span class="person-count">${e.photoCount} ${e.photoCount===1?'photo':'photos'}</span>
@@ -7136,81 +7295,128 @@ async function renderPeopleView(cs = $('contentScroll')) {
       ${e.groups.length ? `<div class="cat-tags">${e.groups.slice(0,2).map(g => `<span class="pill-badge cat">${escHtml(g)}</span>`).join('')}</div>` : ''}
       ${e.isRecent ? `<span class="p-new-badge" title="Has recently added face(s)">New</span>` : ''}
     `;
-    card.querySelector('.person-select-cb').onclick = ev => {
+    card.querySelector('.person-cb-hit').onmousedown = ev => ev.stopPropagation();
+    card.querySelector('.person-cb-hit').onclick = ev => {
       ev.stopPropagation();
-      if (ev.target.checked) state.selectedPeopleIds.add(p.personId);
-      else state.selectedPeopleIds.delete(p.personId);
-      renderPeopleView(cs);
+      togglePersonSelect(p.personId, idx, ev.shiftKey);
     };
+    card.querySelector('.person-edit-btn').onmousedown = ev => ev.stopPropagation();
     card.querySelector('.person-edit-btn').onclick = ev => {
       ev.stopPropagation();
       openRenamePersonModal(p.personId, () => renderPeopleView(cs));
     };
     card.onclick = ev => {
+      if (marqueeJustEnded) return;
       if (state.personMergeMode || state.selectedPeopleIds.size > 0 || ev.ctrlKey || ev.metaKey || ev.shiftKey) {
-        if (state.selectedPeopleIds.has(p.personId)) state.selectedPeopleIds.delete(p.personId);
-        else state.selectedPeopleIds.add(p.personId);
-        renderPeopleView(cs);
+        togglePersonSelect(p.personId, idx, ev.shiftKey);
       } else {
         state.personDetailTab = 'photos';
         setView('personDetail', { activePersonId: p.personId });
       }
     };
-    card.ondragstart = ev => { state.dragPersonId = p.personId; card.classList.add('dragging'); ev.dataTransfer?.setData('text/plain', p.personId); };
-    card.ondragend = () => { state.dragPersonId = null; card.classList.remove('dragging'); (hostGrid || mount).querySelectorAll('.drop-target').forEach(el => el.classList.remove('drop-target')); };
-    card.ondragover = ev => { if (state.dragPersonId && state.dragPersonId !== p.personId) { ev.preventDefault(); card.classList.add('drop-target'); } };
-    card.ondragleave = () => card.classList.remove('drop-target');
-    card.ondrop = ev => {
-      ev.preventDefault();
-      card.classList.remove('drop-target');
-      const srcId = state.dragPersonId || ev.dataTransfer?.getData('text/plain');
-      state.dragPersonId = null;
-      if (srcId && srcId !== p.personId) openMergePeopleModal([p.personId, srcId]);
-    };
     return card;
   };
 
-  // Render People Grid (grouped side-by-side when sort === 'similar')
+  // Render People Grid with rubber-band drag-and-select (like selecting files in folders)
   const grid = document.createElement('div');
   grid.className = 'people-smart-grid' + (mergeActive ? ' merge-mode' : '');
-
-  // Likely duplicate cluster section removed for a cleaner People grid
-  for (const e of sortedSolos) grid.appendChild(makePersonCard(e, null, grid));
+  const gridFrag = document.createDocumentFragment();
+  sortedSolos.forEach((e, idx) => gridFrag.appendChild(makePersonCard(e, idx, null)));
+  grid.appendChild(gridFrag);
   mount.appendChild(grid);
 
-  const pmaList = $('pmaList');
-  if (pmaList && state.showNamedPane) {
-    const namedSorted = allEntries
-      .filter(e => e.named)
-      .sort((a, b) => (b.faces.length - a.faces.length) || (b.photoCount - a.photoCount) || (a.person.name || '').localeCompare(b.person.name || ''));
-    if (!namedSorted.length) {
-      pmaList.innerHTML = `<div style="font-size:12px;color:var(--text-muted);padding:8px 2px;">No named people yet.</div>`;
-    } else {
-      for (const np of namedSorted) {
-        const row = document.createElement('div');
-        row.className = 'pma-item';
-        const canMerge = selectedEntries.length >= 1 && !state.selectedPeopleIds.has(np.person.personId);
-        row.innerHTML = `
-          <img src="${np.avatarUrl}" loading="lazy" decoding="async" alt="" style="cursor:pointer;" title="Open ${escHtml(np.person.name)}" />
-          <div class="pma-meta" style="cursor:pointer;" title="Open ${escHtml(np.person.name)}">
-            <div class="pma-name">${escHtml(np.person.name)}</div>
-            <div class="pma-sub">${fmtNum(np.faces.length)} faces · ${fmtNum(np.photoCount)} photos</div>
-          </div>
-          ${selectedEntries.length >= 1 ? `<button type="button" class="btn btn-sm btn-primary" data-pma-merge ${canMerge ? '' : 'disabled'} style="height:26px;padding:0 8px;font-size:11px;">Merge</button>` : ''}`;
-        const openPerson = () => { state.personDetailTab = 'photos'; setView('personDetail', { activePersonId: np.person.personId }); };
-        row.querySelector('img').onclick = openPerson;
-        row.querySelector('.pma-meta').onclick = openPerson;
-        const mBtn = row.querySelector('[data-pma-merge]');
-        if (mBtn) mBtn.onclick = async ev => {
-          ev.stopPropagation();
-          const idsToMerge = Array.from(new Set([...state.selectedPeopleIds, np.person.personId]));
-          await mergePeople(idsToMerge, np.person.personId);
-          renderPeopleView(cs);
-        };
-        pmaList.appendChild(row);
+  // Marquee / rubber-band drag selection
+  mount.onmousedown = ev => {
+    if (ev.button !== 0) return;
+    if (ev.target.closest('button, input, select, textarea, .person-cb-hit, .person-edit-btn')) return;
+    const startX = ev.clientX;
+    const startY = ev.clientY;
+    const additive = ev.ctrlKey || ev.metaKey || ev.shiftKey;
+    const baseSelection = additive ? new Set(state.selectedPeopleIds) : new Set();
+    let active = false;
+    let boxEl = null;
+    let rafId = 0;
+    let lastClientX = startX;
+    let lastClientY = startY;
+
+    const updateMarquee = () => {
+      rafId = 0;
+      if (!boxEl) return;
+      const x1 = Math.min(startX, lastClientX);
+      const y1 = Math.min(startY, lastClientY);
+      const x2 = Math.max(startX, lastClientX);
+      const y2 = Math.max(startY, lastClientY);
+      boxEl.style.left = x1 + 'px';
+      boxEl.style.top = y1 + 'px';
+      boxEl.style.width = (x2 - x1) + 'px';
+      boxEl.style.height = (y2 - y1) + 'px';
+
+      const nextSel = new Set(baseSelection);
+      const cards = grid.children;
+      for (let i = 0; i < cards.length; i++) {
+        const c = cards[i];
+        const r = c.getBoundingClientRect();
+        if (r.right >= x1 && r.left <= x2 && r.bottom >= y1 && r.top <= y2) {
+          nextSel.add(c.dataset.pid);
+        }
       }
-    }
+      state.selectedPeopleIds = nextSel;
+      syncPeopleSelectionUI();
+
+      // Auto-scroll when dragging near top/bottom edge of scroll container
+      const csRect = cs.getBoundingClientRect();
+      if (lastClientY > csRect.bottom - 36) cs.scrollTop += 18;
+      else if (lastClientY < csRect.top + 36) cs.scrollTop -= 18;
+    };
+
+    const onMove = mv => {
+      lastClientX = mv.clientX;
+      lastClientY = mv.clientY;
+      if (!active) {
+        if (Math.hypot(lastClientX - startX, lastClientY - startY) < 6) return;
+        active = true;
+        grid.classList.add('marquee-active');
+        boxEl = document.createElement('div');
+        boxEl.className = 'people-marquee-box';
+        document.body.appendChild(boxEl);
+      }
+      if (!rafId) rafId = requestAnimationFrame(updateMarquee);
+    };
+
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+      if (active) {
+        updateMarquee();
+        if (boxEl) boxEl.remove();
+        grid.classList.remove('marquee-active');
+        marqueeJustEnded = true;
+        setTimeout(() => { marqueeJustEnded = false; }, 60);
+      }
+    };
+
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  // Named People right-side search wiring
+  if ($('pmaSearch')) {
+    $('pmaSearch').oninput = e => {
+      state.namedPaneSearch = e.target.value;
+      if ($('pmaSearchClear')) $('pmaSearchClear').style.display = state.namedPaneSearch ? 'flex' : 'none';
+      renderNamedPaneList();
+    };
   }
+  if ($('pmaSearchClear')) {
+    $('pmaSearchClear').onclick = () => {
+      state.namedPaneSearch = '';
+      if ($('pmaSearch')) { $('pmaSearch').value = ''; $('pmaSearch').focus(); }
+      $('pmaSearchClear').style.display = 'none';
+      renderNamedPaneList();
+    };
+  }
+  renderNamedPaneList();
 }
 
 // Top "Likely Matches to Merge" section rendered inside Person Detail
