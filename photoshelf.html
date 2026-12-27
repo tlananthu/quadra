@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>PhotoShelf — Offline Local Photo Organizer</title>
+<title>PhotoShelf v30 — Offline Local Photo Organizer</title>
 <style>
   :root {
     --bg: #0f1115;
@@ -639,6 +639,132 @@
   }
   .suggest-panel.dismissed { display: none; }
 
+
+  /* v30: Version badge, Global Undo button & Windows-copy style progress dialog */
+  .brand-ver {
+    font-size: 10.5px;
+    font-weight: 700;
+    padding: 2px 6px;
+    border-radius: 999px;
+    background: var(--bg-active);
+    color: var(--primary);
+    border: 1px solid rgba(99, 145, 255, 0.35);
+    letter-spacing: 0.02em;
+    line-height: 1.2;
+  }
+  #btnGlobalUndo.has-undo {
+    border-color: var(--primary);
+    color: var(--primary);
+    background: var(--bg-active);
+  }
+  .win-prog-card {
+    position: fixed;
+    right: 20px;
+    bottom: 20px;
+    width: min(390px, calc(100vw - 24px));
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    box-shadow: var(--shadow-lg);
+    z-index: 155;
+    display: none;
+    flex-direction: column;
+    overflow: hidden;
+    font-size: 12.5px;
+  }
+  .win-prog-card.open { display: flex; }
+  .win-prog-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 9px 12px;
+    background: var(--bg-surface-2);
+    border-bottom: 1px solid var(--border);
+  }
+  .win-prog-title {
+    font-weight: 600;
+    font-size: 12.5px;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .win-prog-body {
+    padding: 12px 14px 13px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .win-prog-card.minimized .win-prog-body { display: none; }
+  .win-prog-toprow {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .win-prog-pct {
+    font-size: 18px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    font-variant-numeric: tabular-nums;
+  }
+  .win-prog-rate {
+    font-size: 11.5px;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .win-prog-track {
+    width: 100%;
+    height: 14px;
+    border-radius: 4px;
+    background: var(--bg-surface-2);
+    border: 1px solid var(--border);
+    overflow: hidden;
+    position: relative;
+  }
+  .win-prog-fill {
+    height: 100%;
+    width: 0%;
+    background: linear-gradient(90deg, #16a34a, #22c55e, #3ecf8e);
+    transition: width 0.14s ease-out;
+    position: relative;
+  }
+  .win-prog-fill::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, transparent, rgba(255,255,255,0.28), transparent);
+    animation: winProgSheen 1.4s linear infinite;
+  }
+  @keyframes winProgSheen {
+    0% { transform: translateX(-100%); }
+    100% { transform: translateX(100%); }
+  }
+  .win-prog-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: 11.5px;
+    color: var(--text-muted);
+  }
+  .win-prog-meta span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .win-prog-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 2px;
+  }
+  .toast-wrap.shift-up { bottom: 168px; }
+
   /* v20: Startup DB loading overlay & bigger Merge Suggestion thumbnails */
   .db-loading-overlay {
     position: fixed;
@@ -753,6 +879,7 @@
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-6 6-2-2-5 5"/></svg>
       </div>
       <span>PhotoShelf</span>
+      <span class="brand-ver" id="appVersionBadge" title="Loaded build version">v30</span>
     </div>
 
     <div class="search-wrap" id="searchWrap">
@@ -780,6 +907,7 @@
     </div>
 
     <div class="topbar-actions">
+      <button class="btn btn-sm btn-outline" id="btnGlobalUndo" disabled title="Nothing to undo (Ctrl+Z)">↶ Undo</button>
       <button class="btn btn-sm btn-outline" id="btnAddFolderTop">+ Folder</button>
       <button class="btn btn-sm btn-primary" id="btnScanAllTop" title="Refresh folders (files, EXIF/place &amp; thumbnails only — face scanning runs separately)">Scan</button>
       <button class="btn btn-icon" id="btnTheme" title="Toggle light/dark theme">
@@ -947,6 +1075,33 @@
 <input type="file" id="importCitiesInput" accept="application/json,.json" multiple hidden />
 <input type="file" id="folderPhotoInput" accept="image/*" hidden />
 <input type="file" id="mobileFolderInput" webkitdirectory directory multiple accept="image/*,video/*" hidden />
+
+<div class="win-prog-card" id="winProgressCard" role="status" aria-live="polite">
+  <div class="win-prog-head">
+    <div class="win-prog-title">
+      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="var(--success)" stroke-width="2.2"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/></svg>
+      <span id="winProgTitle">Working…</span>
+    </div>
+    <div style="display:flex;align-items:center;gap:4px;">
+      <button type="button" class="btn-icon" id="winProgMin" style="width:24px;height:24px;font-size:13px;" title="Minimize / Expand">—</button>
+    </div>
+  </div>
+  <div class="win-prog-body">
+    <div class="win-prog-toprow">
+      <span class="win-prog-pct" id="winProgPct">0% complete</span>
+      <span class="win-prog-rate" id="winProgRate"></span>
+    </div>
+    <div class="win-prog-track"><div class="win-prog-fill" id="winProgFill"></div></div>
+    <div class="win-prog-meta">
+      <span id="winProgCount">Preparing…</span>
+      <span id="winProgDetail"></span>
+    </div>
+    <div class="win-prog-foot">
+      <span id="winProgElapsed" style="font-size:11px;color:var(--text-dim);"></span>
+      <button type="button" class="btn btn-sm btn-outline" id="winProgCancel" style="display:none;height:25px;font-size:11.5px;">Cancel</button>
+    </div>
+  </div>
+</div>
 
 <div class="toast-wrap" id="toastWrap"></div>
 <script>
@@ -1211,6 +1366,17 @@ const DB = {
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
+  },
+  async delMany(store, keys) {
+    if (!keys || !keys.length) return;
+    const db = await openDB();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(store, 'readwrite');
+      const st = tx.objectStore(store);
+      for (const k of keys) st.delete(k);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
   }
 };
 
@@ -1268,6 +1434,8 @@ const state = {
   lastFaceSelectedIdx: -1,
   dragPersonId: null,
   lastMergeUndo: null,
+  undoStack: [],
+  undoBusy: false,
   showSuggestions: true,
   showRecentFaces: localStorage.getItem('photoshelf-show-recent') !== '0',
   showPersonMatches: true,
@@ -1561,6 +1729,126 @@ function clearAllFilters() {
 }
 document.addEventListener('click', e => {
   if (e.target.closest('#btnClearFilters')) clearAllFilters();
+});
+
+
+/* ==================== WINDOWS-STYLE PROGRESS BAR & GLOBAL UNDO ==================== */
+const WinProgress = {
+  _startedAt: 0,
+  _total: 0,
+  _done: 0,
+  _hideTimer: null,
+  start({ title = 'Working…', total = 0, detail = '', onCancel = null } = {}) {
+    if (this._hideTimer) { clearTimeout(this._hideTimer); this._hideTimer = null; }
+    this._startedAt = Date.now();
+    this._total = Math.max(0, total || 0);
+    this._done = 0;
+    const card = $('winProgressCard');
+    if (!card) return;
+    card.classList.remove('minimized');
+    card.classList.add('open');
+    $('toastWrap')?.classList.add('shift-up');
+    $('winProgTitle').textContent = title;
+    $('winProgPct').textContent = total > 0 ? '0% complete' : 'Working…';
+    $('winProgRate').textContent = '';
+    $('winProgFill').style.width = total > 0 ? '2%' : '35%';
+    $('winProgCount').textContent = total > 0 ? `0 of ${fmtNum(total)} items` : 'Processing…';
+    $('winProgDetail').textContent = detail || '';
+    $('winProgElapsed').textContent = '0.0s elapsed';
+    const cBtn = $('winProgCancel');
+    if (cBtn) {
+      cBtn.style.display = onCancel ? 'inline-flex' : 'none';
+      cBtn.disabled = false;
+      cBtn.textContent = 'Cancel';
+      cBtn.onclick = onCancel ? () => { cBtn.disabled = true; cBtn.textContent = 'Stopping…'; onCancel(); } : null;
+    }
+    const minBtn = $('winProgMin');
+    if (minBtn) {
+      minBtn.textContent = '—';
+      minBtn.onclick = () => {
+        const min = card.classList.toggle('minimized');
+        minBtn.textContent = min ? '▢' : '—';
+      };
+    }
+  },
+  update({ done, total, detail, title } = {}) {
+    const card = $('winProgressCard');
+    if (!card || !card.classList.contains('open')) return;
+    if (typeof title === 'string') $('winProgTitle').textContent = title;
+    if (typeof total === 'number') this._total = Math.max(0, total);
+    if (typeof done === 'number') this._done = Math.max(0, done);
+    const pct = this._total > 0 ? Math.min(100, Math.round((this._done / this._total) * 100)) : 0;
+    const elapsedSec = Math.max(0.05, (Date.now() - this._startedAt) / 1000);
+    const rate = this._done > 0 ? Math.round(this._done / elapsedSec) : 0;
+    $('winProgPct').textContent = this._total > 0 ? `${pct}% complete` : `${fmtNum(this._done)} processed`;
+    $('winProgFill').style.width = `${this._total > 0 ? pct : 50}%`;
+    $('winProgCount').textContent = this._total > 0
+      ? `${fmtNum(this._done)} of ${fmtNum(this._total)} items`
+      : `${fmtNum(this._done)} items`;
+    $('winProgRate').textContent = rate > 0 ? `${fmtNum(rate)} items/s` : '';
+    if (typeof detail === 'string') $('winProgDetail').textContent = detail;
+    $('winProgElapsed').textContent = `${elapsedSec.toFixed(1)}s elapsed`;
+  },
+  finish(finalDetail = '') {
+    const card = $('winProgressCard');
+    if (!card) return;
+    if (finalDetail) {
+      $('winProgPct').textContent = '100% complete';
+      $('winProgFill').style.width = '100%';
+      $('winProgDetail').textContent = finalDetail;
+    }
+    this._hideTimer = setTimeout(() => {
+      card.classList.remove('open', 'minimized');
+      $('toastWrap')?.classList.remove('shift-up');
+      this._hideTimer = null;
+    }, finalDetail ? 650 : 120);
+  }
+};
+
+function syncUndoBtn() {
+  const btn = $('btnGlobalUndo');
+  if (!btn) return;
+  const top = state.undoStack.length ? state.undoStack[state.undoStack.length - 1] : null;
+  btn.disabled = !top || state.undoBusy;
+  btn.classList.toggle('has-undo', !!top && !state.undoBusy);
+  btn.title = top ? `Undo: ${top.label} (Ctrl+Z)` : 'Nothing to undo (Ctrl+Z)';
+  btn.textContent = top ? `↶ Undo` : '↶ Undo';
+}
+
+function pushUndo(label, undoFn) {
+  if (typeof undoFn !== 'function') return;
+  state.undoStack.push({ label, undoFn, ts: Date.now() });
+  if (state.undoStack.length > 25) state.undoStack.shift();
+  syncUndoBtn();
+}
+
+async function performLastUndo() {
+  if (state.undoBusy || !state.undoStack.length) return;
+  const entry = state.undoStack.pop();
+  state.undoBusy = true;
+  syncUndoBtn();
+  try {
+    await entry.undoFn();
+  } catch (e) {
+    toast(`Undo failed: ${e.message || e}`, 5000);
+  } finally {
+    state.undoBusy = false;
+    syncUndoBtn();
+  }
+}
+
+document.addEventListener('click', e => {
+  if (e.target.closest('#btnGlobalUndo')) performLastUndo();
+});
+document.addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z') {
+    const tag = (document.activeElement?.tagName || '').toLowerCase();
+    if (tag === 'input' || tag === 'textarea' || document.activeElement?.isContentEditable) return;
+    if (state.undoStack.length) {
+      e.preventDefault();
+      performLastUndo();
+    }
+  }
 });
 
 /* ==================== TOASTS & MODALS ==================== */
@@ -2262,7 +2550,9 @@ async function mergeCities(sourceCities, targetCity, { admin1 = '', country = ''
 
   if (updatedFiles.length) await DB.putMany('files', updatedFiles);
 
-  state.lastCityMergeUndo = { prevAliases, prevPlaces, targetCity: targetClean };
+  const citySnap = { prevAliases, prevPlaces, targetCity: targetClean };
+  state.lastCityMergeUndo = citySnap;
+  pushUndo(`Merge cities into "${targetClean}"`, async () => { state.lastCityMergeUndo = citySnap; await undoLastCityMerge(); });
   state.selectedCityKeys.clear();
   state.placeMergeMode = false;
   updatePlaceFilterOptions();
@@ -5018,13 +5308,18 @@ function findSuggestedMerges(entries, maxPairs = 8) {
 
 async function mergePeople(sourceIds, targetId, { newName } = {}) {
   const uniqueIds = Array.from(new Set([...sourceIds, targetId]));
+  const uniqueSet = new Set(uniqueIds);
   const target = state.peopleById.get(targetId);
   if (!target || uniqueIds.length < 2) return;
+
+  const showProg = uniqueIds.length >= 10;
+  if (showProg) WinProgress.start({ title: `Merging ${fmtNum(uniqueIds.length)} people into "${target.name}"…`, total: uniqueIds.length, detail: 'Collecting face clusters…' });
 
   const prevTargetName = target.name;
   const prevTargetCover = target.coverFaceId;
   const prevTargetGroups = [...(target.groups || [])];
   const prevPeople = [];
+  const delPeopleIds = [];
   const mergedGroups = new Set(prevTargetGroups);
 
   for (const sid of uniqueIds) {
@@ -5032,6 +5327,7 @@ async function mergePeople(sourceIds, targetId, { newName } = {}) {
       const sp = state.peopleById.get(sid);
       if (sp) {
         prevPeople.push({ ...sp, groups: [...(sp.groups || [])] });
+        delPeopleIds.push(sid);
         for (const g of (sp.groups || [])) mergedGroups.add(g);
       }
     }
@@ -5040,11 +5336,16 @@ async function mergePeople(sourceIds, targetId, { newName } = {}) {
   const movedFaces = [];
   const updatedFaces = [];
   for (const f of state.facesById.values()) {
-    if (uniqueIds.includes(f.personId) && f.personId !== targetId && !f.ignored) {
+    if (!f.ignored && f.personId !== targetId && uniqueSet.has(f.personId)) {
       movedFaces.push({ faceId: f.faceId, prevPersonId: f.personId });
       f.personId = targetId;
       updatedFaces.push(f);
     }
+  }
+
+  if (showProg) {
+    WinProgress.update({ done: Math.floor(uniqueIds.length * 0.5), detail: `Saving ${fmtNum(updatedFaces.length)} face(s) to IndexedDB…` });
+    await new Promise(r => setTimeout(r, 0));
   }
 
   if (newName && newName.trim()) target.name = newName.trim();
@@ -5054,18 +5355,24 @@ async function mergePeople(sourceIds, targetId, { newName } = {}) {
     if (first) target.coverFaceId = first.faceId;
   }
 
+  for (const sid of delPeopleIds) state.peopleById.delete(sid);
   await DB.put('people', target);
-  await DB.putMany('faces', updatedFaces);
-  for (const sid of uniqueIds) {
-    if (sid !== targetId) { state.peopleById.delete(sid); await DB.del('people', sid); }
-  }
+  if (updatedFaces.length) await DB.putMany('faces', updatedFaces);
+  if (delPeopleIds.length) await DB.delMany('people', delPeopleIds);
 
-  state.lastMergeUndo = { targetId, prevTargetName, prevTargetCover, prevTargetGroups, prevPeople, movedFaces };
+  const snap = { targetId, prevTargetName, prevTargetCover, prevTargetGroups, prevPeople, movedFaces };
+  state.lastMergeUndo = snap;
+  pushUndo(`Merge ${prevPeople.length + 1} people into "${target.name}"`, async () => {
+    state.lastMergeUndo = snap;
+    await undoLastMerge();
+  });
+
+  if (showProg) WinProgress.finish(`Merged into "${target.name}"`);
   markCentroidsDirty();
   state.selectedPeopleIds.clear();
   state.personMergeMode = false;
   updateNavCounts();
-  toastWithAction(`Merged ${prevPeople.length + 1} groups into "${target.name}".`, 'Undo', undoLastMerge, 9000);
+  toastWithAction(`Merged ${prevPeople.length + 1} groups into "${target.name}".`, 'Undo', performLastUndo, 9000);
 }
 
 async function undoLastMerge() {
@@ -5093,49 +5400,166 @@ async function undoLastMerge() {
   toast('Undid last merge.');
 }
 
-async function ignoreFacesByIds(faceIds, reason = 'manual') {
+async function ignoreFacesByIds(faceIds, reason = 'manual', { showProgress = null, label = '' } = {}) {
+  const totalFaces = faceIds.length;
+  if (!totalFaces) return;
+  const useProg = showProgress !== null ? showProgress : totalFaces >= 25;
+  if (useProg) {
+    WinProgress.start({
+      title: label || `Ignoring ${fmtNum(totalFaces)} face(s)…`,
+      total: totalFaces,
+      detail: 'Updating face records…'
+    });
+  }
+
   const updated = [];
+  const faceSnap = [];
   const touchedPeople = new Set();
-  for (const fid of faceIds) {
-    const f = state.facesById.get(fid);
-    if (!f) continue;
+  const CHUNK = 300;
+  for (let i = 0; i < totalFaces; i++) {
+    const f = state.facesById.get(faceIds[i]);
+    if (!f || f.ignored) continue;
     if (f.personId) touchedPeople.add(f.personId);
+    faceSnap.push({ faceId: f.faceId, prevPersonId: f.personId || null });
     f.prevPersonId = f.personId || null;
     f.personId = null;
     f.ignored = true;
     f.ignoredReason = reason;
     updated.push(f);
+    if (useProg && ((i + 1) % CHUNK === 0 || i === totalFaces - 1)) {
+      WinProgress.update({ done: Math.round((i + 1) * 0.45), total: totalFaces, detail: `Marked ${fmtNum(i + 1)} / ${fmtNum(totalFaces)} faces` });
+      await new Promise(r => setTimeout(r, 0));
+    }
   }
-  if (!updated.length) return;
-  await DB.putMany('faces', updated);
+  if (!updated.length) {
+    if (useProg) WinProgress.finish();
+    return;
+  }
 
-  // Clean up emptied person groups & update covers
+  // Single-pass scan over facesById to find remaining active faces for touchedPeople (O(F) instead of O(P * F))
+  const remainingByPerson = new Map();
+  if (touchedPeople.size) {
+    for (const f of state.facesById.values()) {
+      if (f.ignored || !f.personId || !touchedPeople.has(f.personId)) continue;
+      const rec = state.filesById.get(f.fileId);
+      if (!rec || rec.trashed) continue;
+      let list = remainingByPerson.get(f.personId);
+      if (!list) { list = []; remainingByPerson.set(f.personId, list); }
+      list.push(f);
+    }
+  }
+
+  const deletedPeopleSnap = [];
+  const updatedPeopleSnap = [];
+  const delPeopleIds = [];
+  const updPeople = [];
   for (const pid of touchedPeople) {
     const p = state.peopleById.get(pid);
     if (!p) continue;
-    const rem = getActiveFacesForPerson(pid);
+    const rem = remainingByPerson.get(pid) || [];
     if (!rem.length) {
+      deletedPeopleSnap.push({ ...p, groups: [...(p.groups || [])] });
       state.peopleById.delete(pid);
-      await DB.del('people', pid);
+      delPeopleIds.push(pid);
     } else if (!rem.some(x => x.faceId === p.coverFaceId)) {
+      updatedPeopleSnap.push({ personId: p.personId, prevCoverFaceId: p.coverFaceId });
       p.coverFaceId = rem[0].faceId;
-      await DB.put('people', p);
+      updPeople.push(p);
     }
   }
+
+  if (useProg) {
+    WinProgress.update({ done: Math.round(totalFaces * 0.7), total: totalFaces, detail: `Saving ${fmtNum(updated.length)} face(s) & updating ${fmtNum(delPeopleIds.length + updPeople.length)} profile(s) in IndexedDB…` });
+    await new Promise(r => setTimeout(r, 0));
+  }
+
+  // Batch IndexedDB writes in chunks so UI stays responsive
+  const DB_CHUNK = 500;
+  for (let i = 0; i < updated.length; i += DB_CHUNK) {
+    await DB.putMany('faces', updated.slice(i, i + DB_CHUNK));
+    if (useProg) {
+      const donePct = 0.7 + 0.22 * Math.min(1, (i + DB_CHUNK) / updated.length);
+      WinProgress.update({ done: Math.round(totalFaces * donePct), total: totalFaces, detail: `Saved ${fmtNum(Math.min(i + DB_CHUNK, updated.length))} / ${fmtNum(updated.length)} faces…` });
+      await new Promise(r => setTimeout(r, 0));
+    }
+  }
+  if (delPeopleIds.length) await DB.delMany('people', delPeopleIds);
+  if (updPeople.length) await DB.putMany('people', updPeople);
+
+  const undoLabel = delPeopleIds.length
+    ? `Ignore ${fmtNum(delPeopleIds.length)} ${delPeopleIds.length === 1 ? 'person' : 'people'} (${fmtNum(updated.length)} faces)`
+    : `Ignore ${fmtNum(updated.length)} face(s)`;
+
+  pushUndo(undoLabel, async () => {
+    const undoProg = faceSnap.length >= 25 || deletedPeopleSnap.length >= 15;
+    if (undoProg) WinProgress.start({ title: `Undoing: ${undoLabel}`, total: faceSnap.length, detail: 'Restoring profiles & faces…' });
+    if (deletedPeopleSnap.length) {
+      for (const dp of deletedPeopleSnap) state.peopleById.set(dp.personId, dp);
+      await DB.putMany('people', deletedPeopleSnap);
+    }
+    const coverRestore = [];
+    for (const up of updatedPeopleSnap) {
+      const p = state.peopleById.get(up.personId);
+      if (p) { p.coverFaceId = up.prevCoverFaceId; coverRestore.push(p); }
+    }
+    if (coverRestore.length) await DB.putMany('people', coverRestore);
+    const restoredFaces = [];
+    for (const fs of faceSnap) {
+      const f = state.facesById.get(fs.faceId);
+      if (!f) continue;
+      f.ignored = false;
+      delete f.ignoredReason;
+      f.personId = fs.prevPersonId;
+      restoredFaces.push(f);
+    }
+    for (let i = 0; i < restoredFaces.length; i += DB_CHUNK) {
+      await DB.putMany('faces', restoredFaces.slice(i, i + DB_CHUNK));
+      if (undoProg) {
+        WinProgress.update({ done: Math.min(i + DB_CHUNK, restoredFaces.length), total: faceSnap.length, detail: 'Restoring faces to IndexedDB…' });
+        await new Promise(r => setTimeout(r, 0));
+      }
+    }
+    if (undoProg) WinProgress.finish(`Restored ${fmtNum(restoredFaces.length)} face(s)`);
+    markCentroidsDirty();
+    updateNavCounts();
+    refreshAllUI(false);
+    toast(`Undid: ${undoLabel}`);
+  });
+
+  if (useProg) WinProgress.finish(`Ignored ${fmtNum(updated.length)} face(s)`);
   state.selectedFaceIds.clear();
   markCentroidsDirty();
   updateNavCounts();
-  toastWithAction(`Marked ${updated.length} face(s) as not tracked.`, 'Undo', () => restoreIgnoredFaces(updated.map(x => x.faceId)), 8000);
+  toastWithAction(`Marked ${fmtNum(updated.length)} face(s) as not tracked.`, 'Undo', performLastUndo, 9000);
 }
 
 async function ignorePeopleClusters(personIds) {
-  const fids = [];
-  for (const pid of personIds) {
-    for (const f of getActiveFacesForPerson(pid)) fids.push(f.faceId);
+  const pidSet = new Set(personIds);
+  if (!pidSet.size) return;
+  const useProg = pidSet.size >= 10;
+  if (useProg) {
+    WinProgress.start({
+      title: `Ignoring ${fmtNum(pidSet.size)} people…`,
+      total: pidSet.size,
+      detail: 'Collecting faces across selected clusters…'
+    });
+    await new Promise(r => setTimeout(r, 0));
   }
-  if (!fids.length) return;
+  const fids = [];
+  for (const f of state.facesById.values()) {
+    if (f.ignored || !f.personId || !pidSet.has(f.personId)) continue;
+    const rec = state.filesById.get(f.fileId);
+    if (rec && !rec.trashed) fids.push(f.faceId);
+  }
+  if (!fids.length) {
+    if (useProg) WinProgress.finish();
+    return;
+  }
   state.selectedPeopleIds.clear();
-  await ignoreFacesByIds(fids, 'cluster');
+  await ignoreFacesByIds(fids, 'cluster', {
+    showProgress: useProg || fids.length >= 25,
+    label: `Ignoring ${fmtNum(pidSet.size)} ${pidSet.size === 1 ? 'person' : 'people'} (${fmtNum(fids.length)} faces)…`
+  });
 }
 
 async function restoreIgnoredFaces(faceIds) {
@@ -5450,9 +5874,20 @@ function openRenamePersonModal(personId, onDone) {
       { label: 'Save', cls: 'btn-primary', onClick: async () => {
         const name = $('rpName').value.trim();
         if (!name) return;
+        const prevName = p.name;
+        const prevGroups = [...(p.groups || [])];
         p.name = name;
         p.groups = Array.from(selectedGroups);
         await DB.put('people', p);
+        pushUndo(`Rename "${prevName}" → "${name}"`, async () => {
+          p.name = prevName;
+          p.groups = prevGroups;
+          await DB.put('people', p);
+          markCentroidsDirty();
+          updateNavCounts();
+          refreshAllUI(false);
+          toast(`Restored "${prevName}".`);
+        });
         markCentroidsDirty();
         closeModal();
         updateNavCounts();
@@ -5718,7 +6153,7 @@ function updateNavCounts() {
   for (const r of all) if (r.place && r.place.city) placeSet.add(r.place.city);
   const activePeople = new Set();
   for (const f of state.facesById.values()) {
-    if (f.ignored || !f.personId) continue;
+    if (f.ignored || !f.personId || !state.peopleById.has(f.personId)) continue;
     const rec = state.filesById.get(f.fileId);
     if (rec && !rec.trashed) activePeople.add(f.personId);
   }
@@ -6445,8 +6880,14 @@ function refreshAllUI(resetScroll = false) {
     renderGroupedTimeline(items, cs);
   } else if (state.view === 'people') {
     $('viewTitle').textContent = 'People';
-    const ignCount = getIgnoredFaces().length;
-    $('viewSub').textContent = `${state.facesById.size.toLocaleString('en-IN')} detected faces (${ignCount} ignored)`;
+    let activeFaceCnt = 0;
+    const activePeopleSet = new Set();
+    for (const f of state.facesById.values()) {
+      if (f.ignored || !f.personId || !state.peopleById.has(f.personId)) continue;
+      const rec = state.filesById.get(f.fileId);
+      if (rec && !rec.trashed) { activeFaceCnt++; activePeopleSet.add(f.personId); }
+    }
+    $('viewSub').textContent = `${fmtNum(activePeopleSet.size)} people · ${fmtNum(activeFaceCnt)} active faces`;
     const totalImgsP = getActiveFiles().filter(r => r.type === 'image' && NATIVE_IMG_EXTS.has(r.ext)).length;
     const scannedImgsP = getActiveFiles().filter(r => r.type === 'image' && NATIVE_IMG_EXTS.has(r.ext) && r.faceScanned).length;
     tools.innerHTML = `
@@ -8441,9 +8882,11 @@ async function exportFilesToFolder(items, label) {
     const safeDir = label.replace(/[\\/:*?"<>|]/g, '_').trim() || 'Export';
     const targetDir = await destRoot.getDirectoryHandle(safeDir, { create: true });
     let copied = 0, skipped = 0, failed = 0;
+    WinProgress.start({ title: `Exporting to "${safeDir}"`, total: items.length, detail: 'Starting copy…' });
     for (let i = 0; i < items.length; i++) {
       const r = items[i];
       setTaskDock(true, `Exporting ${safeDir}`, `${i + 1} / ${items.length} · ${r.name}`, ((i + 1) / items.length) * 100);
+      WinProgress.update({ done: i + 1, total: items.length, detail: `Item: ${r.name}` });
       try {
         const src = await getFileFromRec(r, true);
         if (!src) { failed++; continue; }
@@ -8463,6 +8906,7 @@ async function exportFilesToFolder(items, label) {
       } catch (_) { failed++; }
     }
     setTaskDock(false);
+    WinProgress.finish(`Exported ${fmtNum(copied)} file(s)`);
     toast(`Exported ${copied} file(s) to "${safeDir}"${skipped ? `, ${skipped} skipped` : ''}${failed ? `, ${failed} failed` : ''}.`);
   } catch (e) {
     setTaskDock(false);
