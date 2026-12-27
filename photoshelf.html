@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>PhotoShelf v33 — Offline Local Photo Organizer</title>
+<title>PhotoShelf v34 — Offline Local Photo Organizer</title>
 <style>
   :root {
     --bg: #0f1115;
@@ -640,6 +640,131 @@
   .suggest-panel.dismissed { display: none; }
 
 
+
+  /* v34: Places Interactive Map (Leaflet) */
+  .places-map-wrap {
+    position: relative;
+    width: 100%;
+    height: calc(100vh - 250px);
+    min-height: 420px;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border);
+    overflow: hidden;
+    background: var(--bg-surface);
+  }
+  .places-map-canvas {
+    width: 100%;
+    height: 100%;
+    z-index: 1;
+  }
+  [data-theme="dark"] .places-map-canvas.dark-tiles .leaflet-tile-pane {
+    filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(90%);
+  }
+  .places-map-toolbar {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    z-index: 500;
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 5px 8px;
+    box-shadow: var(--shadow-lg);
+    font-size: 12px;
+  }
+  .map-photo-pin {
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    border: 2.5px solid #ffffff;
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.45);
+    background: var(--primary);
+    background-size: cover;
+    background-position: center;
+    position: relative;
+    cursor: pointer;
+    transition: transform 0.12s;
+  }
+  .map-photo-pin:hover {
+    transform: scale(1.12);
+    z-index: 900 !important;
+  }
+  .map-photo-pin .mp-cnt {
+    position: absolute;
+    top: -6px;
+    right: -7px;
+    min-width: 20px;
+    height: 20px;
+    padding: 0 5px;
+    border-radius: 10px;
+    background: var(--primary);
+    color: var(--primary-text);
+    font-size: 10.5px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 1.5px solid #ffffff;
+  }
+  .map-saved-pin {
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    background: var(--warn);
+    color: #111;
+    border: 2px solid #fff;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.4);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 14px;
+  }
+  .map-popup-card {
+    min-width: 200px;
+    max-width: 260px;
+    font-family: inherit;
+    color: #161920;
+  }
+  .map-popup-title {
+    font-weight: 700;
+    font-size: 13.5px;
+    margin-bottom: 2px;
+  }
+  .map-popup-sub {
+    font-size: 11px;
+    color: #586173;
+    margin-bottom: 7px;
+  }
+  .map-popup-thumbs {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 4px;
+    margin-bottom: 8px;
+  }
+  .map-popup-thumbs img {
+    width: 100%;
+    aspect-ratio: 1;
+    object-fit: cover;
+    border-radius: 5px;
+    cursor: pointer;
+    background: #eef0f4;
+  }
+  .map-popup-btn {
+    width: 100%;
+    padding: 6px 10px;
+    border-radius: 7px;
+    background: #2563eb;
+    color: #ffffff;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    border: none;
+  }
+  .map-popup-btn:hover { background: #1d4ed8; }
+
   /* v30: Version badge, Global Undo button & Windows-copy style progress dialog */
   .brand-ver {
     font-size: 10.5px;
@@ -879,7 +1004,7 @@
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-6 6-2-2-5 5"/></svg>
       </div>
       <span>PhotoShelf</span>
-      <span class="brand-ver" id="appVersionBadge" title="Loaded build version">v33</span>
+      <span class="brand-ver" id="appVersionBadge" title="Loaded build version">v34</span>
     </div>
 
     <div class="search-wrap" id="searchWrap">
@@ -7733,6 +7858,7 @@ function refreshAllUI(resetScroll = false) {
         <button class="seg-btn ${state.placeGroupBy==='city'?'active':''}" data-pg="city">Cities</button>
         <button class="seg-btn ${state.placeGroupBy==='state'?'active':''}" data-pg="state">States</button>
         <button class="seg-btn ${state.placeGroupBy==='country'?'active':''}" data-pg="country">Countries</button>
+        <button class="seg-btn ${state.placeGroupBy==='map'?'active':''}" data-pg="map">Map</button>
       </div>`;
     tools.querySelectorAll('[data-pg]').forEach(b => b.onclick = () => {
       state.placeGroupBy = b.dataset.pg;
@@ -9203,7 +9329,15 @@ async function renderPlacesView(cs) {
     if (state.placeGroupBy === 'city' && r.place.originalCity && r.place.originalCity !== key) g.mergedFrom.add(r.place.originalCity);
     if (r.place.distKm > 0) { g.avgDist += r.place.distKm; g.distCnt++; }
   }
+  if (state._placesMap) {
+    try { state._placesMap.remove(); } catch (_) {}
+    state._placesMap = null;
+  }
   const mount = $('placesGridMount');
+  if (state.placeGroupBy === 'map') {
+    await renderPlacesMap(mount);
+    return;
+  }
   if (!groups.size) {
     mount.innerHTML = `<div class="empty-state"><h2>No places resolved yet</h2><p>Click <strong>Download Cities DB</strong> above (one-time cache in IndexedDB) or import local <code>cities.json</code> + <code>admin1.json</code> to match GPS tags completely offline.</p></div>`;
     return;
@@ -9265,6 +9399,211 @@ async function renderPlacesView(cs) {
     grid.appendChild(card);
   }
   mount.appendChild(grid);
+}
+
+
+const LEAFLET_VER = '1.9.4';
+const LEAFLET_CSS_URL = `https://cdn.jsdelivr.net/npm/leaflet@${LEAFLET_VER}/dist/leaflet.css`;
+const LEAFLET_JS_URL = `https://cdn.jsdelivr.net/npm/leaflet@${LEAFLET_VER}/dist/leaflet.js`;
+
+async function ensureLeafletLoaded() {
+  if (window.L && typeof window.L.map === 'function') return true;
+  if (state._leafletLoading) return state._leafletLoading;
+  state._leafletLoading = (async () => {
+    try {
+      const [cssBlob, jsBlob] = await Promise.all([
+        cachedAssetFetch(LEAFLET_CSS_URL),
+        cachedAssetFetch(LEAFLET_JS_URL)
+      ]);
+      if (!document.getElementById('leafletCachedCss')) {
+        const style = document.createElement('style');
+        style.id = 'leafletCachedCss';
+        style.textContent = await cssBlob.text();
+        document.head.appendChild(style);
+      }
+      if (!window.L) {
+        const scriptUrl = URL.createObjectURL(new Blob([await jsBlob.text()], { type: 'text/javascript' }));
+        await new Promise((resolve, reject) => {
+          const s = document.createElement('script');
+          s.src = scriptUrl;
+          s.onload = () => { URL.revokeObjectURL(scriptUrl); resolve(); };
+          s.onerror = () => { URL.revokeObjectURL(scriptUrl); reject(new Error('Failed to load Leaflet script')); };
+          document.head.appendChild(s);
+        });
+      }
+      return !!(window.L && typeof window.L.map === 'function');
+    } catch (e) {
+      console.warn('Leaflet load failed:', e);
+      return false;
+    } finally {
+      state._leafletLoading = null;
+    }
+  })();
+  return state._leafletLoading;
+}
+
+function lookupCityCoordsOffline(cityName) {
+  if (!cityName || !state.geoIndex || !state.geoIndex.grid) return null;
+  const target = cityName.trim().toLowerCase();
+  for (const bucket of state.geoIndex.grid.values()) {
+    for (const c of bucket) {
+      if (c.n && c.n.toLowerCase() === target) return { lat: c.lat, lon: c.lon };
+    }
+  }
+  return null;
+}
+
+async function renderPlacesMap(mount) {
+  mount.innerHTML = `<div class="empty-state" style="padding:36px 20px;"><div class="db-spinner"></div><p>Loading interactive map (Leaflet v${LEAFLET_VER})…</p></div>`;
+  const ok = await ensureLeafletLoaded();
+  if (!ok) {
+    mount.innerHTML = `<div class="empty-state"><h2>Map library unavailable offline</h2><p>Connect to the internet once so PhotoShelf can cache Leaflet v${LEAFLET_VER} in IndexedDB.</p></div>`;
+    return;
+  }
+
+  // Group geotagged photos (and city-named photos if GeoNames is loaded) into map clusters
+  const active = applySearchAndFilters(getActiveFiles());
+  const clusters = new Map();
+  const cityCoordCache = new Map();
+
+  for (const r of active) {
+    let lat = (typeof r.lat === 'number' && Number.isFinite(r.lat)) ? r.lat : null;
+    let lon = (typeof r.lon === 'number' && Number.isFinite(r.lon)) ? r.lon : null;
+    const city = r.place?.city || '';
+    if ((lat === null || lon === null) && city) {
+      if (!cityCoordCache.has(city)) cityCoordCache.set(city, lookupCityCoordsOffline(city));
+      const c = cityCoordCache.get(city);
+      if (c) { lat = c.lat; lon = c.lon; }
+    }
+    if (lat === null || lon === null) continue;
+
+    // Cluster by city name when available, otherwise by ~1.1 km coordinate bucket
+    const key = city ? `city:${city}` : `gps:${lat.toFixed(2)},${lon.toFixed(2)}`;
+    let g = clusters.get(key);
+    if (!g) {
+      g = {
+        key,
+        city,
+        label: r.place?.label || city || `${lat.toFixed(4)}, ${lon.toFixed(4)}`,
+        latSum: 0,
+        lonSum: 0,
+        photos: []
+      };
+      clusters.set(key, g);
+    }
+    g.latSum += lat;
+    g.lonSum += lon;
+    g.photos.push(r);
+  }
+
+  const clusterList = Array.from(clusters.values()).map(g => {
+    g.photos.sort((a, b) => (b.dateTaken || 0) - (a.dateTaken || 0));
+    return {
+      ...g,
+      lat: g.latSum / g.photos.length,
+      lon: g.lonSum / g.photos.length
+    };
+  });
+
+  const totalMappedPhotos = clusterList.reduce((s, c) => s + c.photos.length, 0);
+  const useDarkTiles = localStorage.getItem('photoshelf-map-dark') !== '0';
+
+  mount.innerHTML = `
+    <div class="places-map-wrap">
+      <div class="places-map-toolbar">
+        <span style="color:var(--text-muted);"><strong>${fmtNum(clusterList.length)}</strong> spot${clusterList.length === 1 ? '' : 's'} · <strong>${fmtNum(totalMappedPhotos)}</strong> photo${totalMappedPhotos === 1 ? '' : 's'}</span>
+        <button type="button" class="btn btn-sm btn-outline" id="mapFitAll" style="height:24px;padding:0 8px;font-size:11px;">Fit All</button>
+        <button type="button" class="btn btn-sm btn-outline" id="mapTileTheme" style="height:24px;padding:0 8px;font-size:11px;" title="Toggle dark/light map tiles">${useDarkTiles ? 'Light Map' : 'Dark Map'}</button>
+      </div>
+      <div class="places-map-canvas ${useDarkTiles ? 'dark-tiles' : ''}" id="placesMapCanvas"></div>
+    </div>
+  `;
+
+  const mapEl = $('placesMapCanvas');
+  const map = L.map(mapEl, { zoomControl: true, scrollWheelZoom: true, worldCopyJump: true });
+  state._placesMap = map;
+
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19,
+    attribution: '&copy; OpenStreetMap contributors'
+  }).addTo(map);
+
+  const bounds = [];
+
+  for (const cl of clusterList) {
+    bounds.push([cl.lat, cl.lon]);
+    const thumbUrl = await getThumbUrl(cl.photos[0].id);
+    const pinStyle = thumbUrl ? `background-image:url('${thumbUrl.replace(/'/g, "\\'")}')` : '';
+    const icon = L.divIcon({
+      className: '',
+      iconSize: [44, 44],
+      iconAnchor: [22, 22],
+      popupAnchor: [0, -24],
+      html: `<div class="map-photo-pin" style="${pinStyle}" title="${escHtml(cl.label)} (${fmtNum(cl.photos.length)})"><span class="mp-cnt">${cl.photos.length > 999 ? '999+' : cl.photos.length}</span></div>`
+    });
+    const marker = L.marker([cl.lat, cl.lon], { icon }).addTo(map);
+    marker.on('click', async () => {
+      const top4 = cl.photos.slice(0, 4);
+      const urls = await Promise.all(top4.map(p => getThumbUrl(p.id)));
+      const pop = document.createElement('div');
+      pop.className = 'map-popup-card';
+      pop.innerHTML = `
+        <div class="map-popup-title">${escHtml(cl.label)}</div>
+        <div class="map-popup-sub">${fmtNum(cl.photos.length)} photo${cl.photos.length === 1 ? '' : 's'} · ${cl.lat.toFixed(4)}, ${cl.lon.toFixed(4)}</div>
+        <div class="map-popup-thumbs">
+          ${top4.map((p, i) => `<img src="${urls[i] || ''}" data-open-idx="${i}" alt="${escHtml(p.name)}" title="${escHtml(p.name)}" />`).join('')}
+        </div>
+        <button type="button" class="map-popup-btn" data-view-cluster>${cl.city ? `Open ${escHtml(cl.city)}` : `View ${fmtNum(cl.photos.length)} Photo(s)`}</button>
+      `;
+      pop.querySelectorAll('img[data-open-idx]').forEach(img => {
+        img.onclick = () => {
+          const p = top4[Number(img.dataset.openIdx)];
+          if (p) { state.filteredItems = cl.photos; openLightboxById(p.id); }
+        };
+      });
+      pop.querySelector('[data-view-cluster]').onclick = () => {
+        if (cl.city) {
+          state.placeGroupBy = 'city';
+          setView('placeDetail', { activePlaceKey: cl.city });
+        } else {
+          state.filteredItems = cl.photos;
+          openLightboxById(cl.photos[0].id);
+        }
+      };
+      marker.bindPopup(pop, { maxWidth: 270 }).openPopup();
+    });
+  }
+
+  // Also plot Saved Pins
+  for (const pin of (state.savedPins || [])) {
+    if (!Number.isFinite(+pin.lat) || !Number.isFinite(+pin.lon)) continue;
+    bounds.push([+pin.lat, +pin.lon]);
+    const pIcon = L.divIcon({
+      className: '',
+      iconSize: [28, 28],
+      iconAnchor: [14, 14],
+      html: `<div class="map-saved-pin" title="${escHtml(pin.label)}">📍</div>`
+    });
+    L.marker([+pin.lat, +pin.lon], { icon: pIcon })
+      .addTo(map)
+      .bindPopup(`<strong>📍 ${escHtml(pin.label)}</strong><br><span style="font-size:11px;color:#586173;">Saved Pin · ${pin.radiusKm} km radius<br>${(+pin.lat).toFixed(4)}, ${(+pin.lon).toFixed(4)}</span>`);
+  }
+
+  const fitAll = () => {
+    if (bounds.length > 1) map.fitBounds(bounds, { padding: [36, 36], maxZoom: 13 });
+    else if (bounds.length === 1) map.setView(bounds[0], 12);
+    else map.setView([20.5937, 78.9629], 4);
+  };
+  fitAll();
+
+  $('mapFitAll').onclick = fitAll;
+  $('mapTileTheme').onclick = () => {
+    const isDark = mapEl.classList.toggle('dark-tiles');
+    try { localStorage.setItem('photoshelf-map-dark', isDark ? '1' : '0'); } catch (_) {}
+    $('mapTileTheme').textContent = isDark ? 'Light Map' : 'Dark Map';
+  };
+
+  setTimeout(() => { try { map.invalidateSize(); } catch (_) {} }, 120);
 }
 
 function openAddPinModal(prefillLat = '', prefillLon = '') {
