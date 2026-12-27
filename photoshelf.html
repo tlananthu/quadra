@@ -728,6 +728,7 @@
       <select id="cameraFilter" class="select-pill" title="Filter camera">
         <option value="all">All cameras</option>
       </select>
+      <button type="button" class="btn btn-sm btn-outline" id="btnClearFilters" style="display:none;height:30px;border-radius:15px;font-size:11.5px;border-color:var(--primary);color:var(--primary);" title="Reset search &amp; all filters">Clear filters</button>
     </div>
 
     <div class="topbar-actions">
@@ -1473,6 +1474,42 @@ document.addEventListener('click', e => {
   if (btn && state.lbIdx >= 0 && state.filteredItems[state.lbIdx]) {
     shareMediaRec(state.filteredItems[state.lbIdx]);
   }
+});
+
+
+function hasActiveFilters() {
+  return !!(
+    (state.search && state.search.trim()) ||
+    state.typeFilter !== 'all' ||
+    state.sourceFilter !== 'all' ||
+    state.placeFilter !== 'all' ||
+    state.cameraFilter !== 'all'
+  );
+}
+function syncClearFiltersBtn() {
+  const btn = $('btnClearFilters');
+  if (!btn) return;
+  btn.style.display = hasActiveFilters() ? 'inline-flex' : 'none';
+}
+function clearAllFilters() {
+  state.search = '';
+  state.typeFilter = 'all';
+  state.sourceFilter = 'all';
+  state.placeFilter = 'all';
+  state.cameraFilter = 'all';
+  if ($('searchInput')) $('searchInput').value = '';
+  if ($('searchWrap')) $('searchWrap').classList.remove('has-val');
+  if ($('typeFilter')) $('typeFilter').value = 'all';
+  if ($('sourceFilter')) $('sourceFilter').value = 'all';
+  if ($('placeFilter')) $('placeFilter').value = 'all';
+  if ($('cameraFilter')) $('cameraFilter').value = 'all';
+  syncClearFiltersBtn();
+  renderSidebarSources();
+  refreshAllUI(true);
+  toast('Cleared all filters.');
+}
+document.addEventListener('click', e => {
+  if (e.target.closest('#btnClearFilters')) clearAllFilters();
 });
 
 /* ==================== TOASTS & MODALS ==================== */
@@ -5721,6 +5758,10 @@ function buildPhotoTile(rec, idx, listForRange) {
 
   const badges = document.createElement('div');
   badges.className = 'tile-badges';
+  const tileRoot = state.rootsById.get(rec.rootId);
+  if (tileRoot && tileRoot.status !== 'connected') {
+    badges.innerHTML += `<span class="tile-badge" style="background:rgba(167,139,250,0.82);" title="Drive offline — showing cached thumbnail">Offline</span>`;
+  }
   if (rec.fav) badges.innerHTML += `<span class="tile-badge fav">♥</span>`;
   if (rec.type === 'video') badges.innerHTML += `<span class="tile-badge">▶ ${escHtml(rec.ext.toUpperCase())}</span>`;
   else if (!NATIVE_IMG_EXTS.has(rec.ext)) badges.innerHTML += `<span class="tile-badge">${escHtml(rec.ext.toUpperCase())}</span>`;
@@ -5777,7 +5818,7 @@ function renderGroupedTimeline(items, container) {
           </div>
           ${!window.showDirectoryPicker ? `<div class="banner-warn" style="margin-top:12px;">Your browser context does not expose the File System Access API. Open this file via <strong>HTTPS</strong> or <strong>http://localhost</strong> in desktop Chrome or Edge.</div>` : ''}
         </div>`
-      : `<div class="empty-state"><h2>No matching items</h2><p>Try clearing search or changing the folder, place, or media filter.</p></div>`;
+      : `<div class="empty-state"><h2>No matching items</h2><p>Try clearing search or changing the folder, place, or media filter.</p>${hasActiveFilters() ? `<button type="button" class="btn btn-sm btn-primary" onclick="document.getElementById('btnClearFilters')?.click()">Clear all filters</button>` : ''}</div>`;
     if ($('esAddFolder')) $('esAddFolder').onclick = () => addNewFolder(false);
     return;
   }
@@ -6102,6 +6143,7 @@ function openJumpDateModal(items) {
 
 /* ==================== MAIN VIEW DISPATCHER ==================== */
 function refreshAllUI(resetScroll = false) {
+  syncClearFiltersBtn();
   updateNavCounts();
   renderSidebarSources();
   const cs = $('contentScroll');
@@ -8570,6 +8612,34 @@ async function renderLightbox() {
   }
   updateLightboxFacePill(rec);
   if (state.lbShowInfo) renderLightboxInfo();
+
+  // Silent on-open place tagging: resolve GPS/XMP if missing and update UI once identified
+  if (!rec.place && (file || (rec.lat !== null && rec.lon !== null))) {
+    (async () => {
+      try {
+        let updated = false;
+        if ((rec.lat === null || rec.lon === null || rec.lat === undefined || rec.lon === undefined) && file && rec.type === 'image' && (rec.ext === 'jpg' || rec.ext === 'jpeg')) {
+          const meta = await extractMediaMetadata(file, rec.ext, rec.type);
+          if (meta.lat !== null && meta.lon !== null) { rec.lat = meta.lat; rec.lon = meta.lon; updated = true; }
+          if (meta.place) { rec.place = meta.place; updated = true; }
+        }
+        if (!rec.place && rec.lat !== null && rec.lon !== null && state.geoIndex) {
+          const pl = resolvePlaceOffline(rec.lat, rec.lon);
+          if (pl) { rec.place = pl; updated = true; }
+        }
+        if (updated) {
+          await DB.put('files', rec);
+          updatePlaceFilterOptions();
+          const cur = state.filteredItems[state.lbIdx];
+          if (cur && cur.id === rec.id) {
+            if (state.lbShowInfo) renderLightboxInfo();
+            if (rec.place && rec.place.label) toast(`📍 ${rec.place.label}`, 3000);
+          }
+        }
+      } catch (_) {}
+    })();
+  }
+
 
   // Priority On-Open face scan for both photos AND videos (reuses already-opened File object)
   const canScanOpen = rec.type === 'video' || (rec.type === 'image' && NATIVE_IMG_EXTS.has(rec.ext));
