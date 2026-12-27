@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>PhotoShelf v30 — Offline Local Photo Organizer</title>
+<title>PhotoShelf v31 — Offline Local Photo Organizer</title>
 <style>
   :root {
     --bg: #0f1115;
@@ -879,7 +879,7 @@
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-6 6-2-2-5 5"/></svg>
       </div>
       <span>PhotoShelf</span>
-      <span class="brand-ver" id="appVersionBadge" title="Loaded build version">v30</span>
+      <span class="brand-ver" id="appVersionBadge" title="Loaded build version">v31</span>
     </div>
 
     <div class="search-wrap" id="searchWrap">
@@ -1020,6 +1020,7 @@
       <button class="btn btn-sm btn-primary" id="selAlbums">Albums</button>
       <button class="btn btn-sm btn-tonal" id="selTags">Tags</button>
       <button class="btn btn-sm btn-outline" id="selFav">Fav</button>
+      <button class="btn btn-sm btn-outline" id="selHide">Hide</button>
       <button class="btn btn-sm btn-outline" id="selExcludeCat" style="display:none;">Exclude</button>
       <button class="btn btn-sm btn-outline" id="selExport">Export</button>
       <button class="btn btn-sm btn-danger-outline" id="selTrash">Trash</button>
@@ -1040,6 +1041,7 @@
       <button class="btn btn-icon" id="lbFav" title="Favourite (F)">♥</button>
       <button class="btn btn-sm btn-outline" id="lbTags" style="height:30px;color:#fff;border-color:rgba(255,255,255,0.22);background:transparent;">Tags</button>
       <button class="btn btn-sm btn-outline" id="lbAlbums" style="height:30px;color:#fff;border-color:rgba(255,255,255,0.22);background:transparent;">Albums</button>
+      <button class="btn btn-sm btn-outline" id="lbHide" title="Hide / Unhide photo (H)" style="height:30px;color:#fff;border-color:rgba(255,255,255,0.22);background:transparent;">Hide</button>
       <div class="lb-zoom-group" title="Photo zoom (click image or scroll wheel)">
         <button type="button" id="lbZoomOut" title="Zoom out (−)">−</button>
         <span class="lb-zoom-pct" id="lbZoomPct" title="Click to reset zoom">100%</span>
@@ -1117,6 +1119,7 @@ const HUMAN_MODEL_BASE = `https://cdn.jsdelivr.net/npm/@vladmandic/human@${HUMAN
 const CITIES_VERSIONS = ['1.1.67', '1.1.66'];
 const DISMISSED_MERGES_KEY = 'photoshelf-dismissed-merges';
 const DEFAULT_CATEGORIES = ['Family', 'Friends', 'Work', 'Travel'];
+const HIDDEN_ALBUM_ID = 'sys_hidden';
 
 const IMAGE_EXTS = new Set(['jpg','jpeg','png','webp','gif','bmp','avif','heic','heif','tif','tiff','raw','dng','cr2','cr3','nef','arw','orf','rw2']);
 const VIDEO_EXTS = new Set(['mp4','mov','m4v','webm','mkv','avi','3gp','mts','m2ts']);
@@ -1462,6 +1465,9 @@ const state = {
   dragCityKey: null,
   lastCityMergeUndo: null,
   customCategories: [],
+  syncPairs: [],                // [{ id, sourceRootId, destRootId, destName, mediaOnly, lastSyncedAt, lastStats }]
+  syncActive: false,
+  syncAbort: false,
 
   // Task / Worker state
   scanActive: false,
@@ -3145,12 +3151,561 @@ async function reconnectRoot(rootId, silent = false) {
   }
   clearBgSkippedForRoot(root.rootId);
   if (!silent) {
-    toast(`Reconnected "${root.name}"${root.accessMode === 'read' ? ' (read-only)' : ''} — no rescan needed.`);
+    const syncPair = state.syncPairs.find(p => p.sourceRootId === root.rootId && state.rootsById.has(p.destRootId));
+    if (syncPair) {
+      const dName = state.rootsById.get(syncPair.destRootId)?.name || syncPair.destName || 'destination';
+      toastWithAction(
+        `Connected "${root.name}" — ready to sync to "${dName}/${root.name}".`,
+        'Sync Now',
+        () => runFolderSync({ sourceRootId: syncPair.sourceRootId, destRootId: syncPair.destRootId, mediaOnly: syncPair.mediaOnly !== false, pairId: syncPair.id }),
+        10000
+      );
+    } else {
+      toast(`Reconnected "${root.name}"${root.accessMode === 'read' ? ' (read-only)' : ''} — no rescan needed.`);
+    }
   }
   if (state.bgFaceScanEnabled && !state.bgFacePaused && !state.scanActive) {
     scheduleBgFaceTick(500);
   }
   return true;
+}
+
+
+/* ==================== HIDDEN ALBUM HELPERS ==================== */
+function isHiddenAlbum(alb) {
+  return !!(alb && (alb.albumId === HIDDEN_ALBUM_ID || alb.isSystemHidden));
+}
+
+function isPhotoHidden(rec) {
+  return !!(rec && Array.isArray(rec.albums) && rec.albums.includes(HIDDEN_ALBUM_ID));
+}
+
+async function ensureHiddenAlbum(coverId = null) {
+  let alb = state.albumsById.get(HIDDEN_ALBUM_ID);
+  if (!alb) {
+    alb = {
+      albumId: HIDDEN_ALBUM_ID,
+      name: 'Hidden',
+      coverId: coverId || null,
+      hideFromTimeline: true,
+      isSystemHidden: true,
+      createdAt: Date.now()
+    };
+    await saveAlbumDB(alb);
+  } else if (!alb.hideFromTimeline || !alb.isSystemHidden) {
+    alb.hideFromTimeline = true;
+    alb.isSystemHidden = true;
+    if (!alb.coverId && coverId) alb.coverId = coverId;
+    await saveAlbumDB(alb);
+  }
+  return alb;
+}
+
+async function toggleHidePhotos(recs, forceHide = null) {
+  const list = (recs || []).filter(Boolean);
+  if (!list.length) return;
+  const shouldHide = forceHide !== null ? !!forceHide : !list.every(isPhotoHidden);
+  if (shouldHide) await ensureHiddenAlbum(list[0].id);
+
+  const prevSnap = list.map(r => ({ id: r.id, albums: [...(r.albums || [])] }));
+  for (const r of list) {
+    const s = new Set(r.albums || []);
+    if (shouldHide) s.add(HIDDEN_ALBUM_ID);
+    else s.delete(HIDDEN_ALBUM_ID);
+    r.albums = Array.from(s);
+  }
+  await DB.putMany('files', list);
+
+  const label = shouldHide
+    ? `Hide ${fmtNum(list.length)} photo${list.length === 1 ? '' : 's'}`
+    : `Unhide ${fmtNum(list.length)} photo${list.length === 1 ? '' : 's'}`;
+
+  pushUndo(label, async () => {
+    const restored = [];
+    for (const item of prevSnap) {
+      const rec = state.filesById.get(item.id);
+      if (rec) { rec.albums = item.albums; restored.push(rec); }
+    }
+    if (restored.length) await DB.putMany('files', restored);
+    updateNavCounts();
+    refreshAllUI(false);
+    if (state.lbIdx >= 0) renderLightbox();
+    toast(`Undid: ${label}`);
+  });
+
+  updateNavCounts();
+  toastWithAction(
+    shouldHide
+      ? `Hidden ${fmtNum(list.length)} item(s) — moved to "Hidden" album.`
+      : `Unhidden ${fmtNum(list.length)} item(s) — restored to Timeline.`,
+    'Undo',
+    performLastUndo,
+    8000
+  );
+}
+
+/* ==================== PHONE / FOLDER SYNC (COPY WITH METADATA CHECK) ==================== */
+async function saveSyncPairs() {
+  await DB.put('settings', { key: 'syncPairs', value: state.syncPairs });
+}
+
+async function quickFileEdgeHash(file) {
+  const EDGE = 64 * 1024;
+  let buf;
+  if (file.size <= EDGE * 2) {
+    buf = await file.arrayBuffer();
+  } else {
+    const head = new Uint8Array(await file.slice(0, EDGE).arrayBuffer());
+    const tail = new Uint8Array(await file.slice(file.size - EDGE, file.size).arrayBuffer());
+    const merged = new Uint8Array(head.length + tail.length);
+    merged.set(head, 0);
+    merged.set(tail, head.length);
+    buf = merged.buffer;
+  }
+  const digest = await crypto.subtle.digest('SHA-256', buf);
+  return Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function compareFileMetadataForSync(srcFile, destFile, ext) {
+  const srcInfo = { size: srcFile.size, lastModified: srcFile.lastModified, dateTaken: null, camera: null, dims: '' };
+  const destInfo = { size: destFile.size, lastModified: destFile.lastModified, dateTaken: null, camera: null, dims: '' };
+
+  if (srcFile.size !== destFile.size) {
+    return {
+      same: false,
+      reason: `Size differs (source ${fmtBytes(srcFile.size)} vs destination ${fmtBytes(destFile.size)})`,
+      srcInfo, destInfo
+    };
+  }
+
+  // For JPEGs, compare embedded EXIF metadata (dateTaken, camera, dimensions)
+  if (ext === 'jpg' || ext === 'jpeg') {
+    try {
+      const [sb, db] = await Promise.all([
+        srcFile.slice(0, Math.min(srcFile.size, 256 * 1024)).arrayBuffer(),
+        destFile.slice(0, Math.min(destFile.size, 256 * 1024)).arrayBuffer()
+      ]);
+      const sp = parseJpegExifAndXmp(sb);
+      const dp = parseJpegExifAndXmp(db);
+      srcInfo.dateTaken = sp.dateTaken;
+      destInfo.dateTaken = dp.dateTaken;
+      srcInfo.camera = sp.camera;
+      destInfo.camera = dp.camera;
+      if (sp.width && sp.height) srcInfo.dims = `${sp.width}×${sp.height}`;
+      if (dp.width && dp.height) destInfo.dims = `${dp.width}×${dp.height}`;
+
+      if (sp.dateTaken && dp.dateTaken && sp.dateTaken !== dp.dateTaken) {
+        return {
+          same: false,
+          reason: `EXIF date differs (${fmtDateTime(sp.dateTaken)} vs ${fmtDateTime(dp.dateTaken)})`,
+          srcInfo, destInfo
+        };
+      }
+      if ((sp.camera || '') !== (dp.camera || '')) {
+        return {
+          same: false,
+          reason: `Camera EXIF differs (${sp.camera || 'none'} vs ${dp.camera || 'none'})`,
+          srcInfo, destInfo
+        };
+      }
+      if (sp.width && dp.width && (sp.width !== dp.width || sp.height !== dp.height)) {
+        return {
+          same: false,
+          reason: `Dimensions differ (${srcInfo.dims} vs ${destInfo.dims})`,
+          srcInfo, destInfo
+        };
+      }
+    } catch (_) {}
+  }
+
+  // If sizes & EXIF match and mtime also matches, treat as identical
+  if (srcFile.lastModified === destFile.lastModified) {
+    return { same: true, reason: 'Same size & modified time', srcInfo, destInfo };
+  }
+
+  // Browser copy updates destination mtime; verify file header+tail hash so genuine re-syncs skip cleanly while different files trigger error
+  try {
+    const [sh, dh] = await Promise.all([quickFileEdgeHash(srcFile), quickFileEdgeHash(destFile)]);
+    if (sh === dh) return { same: true, reason: 'Same size, metadata & content fingerprint', srcInfo, destInfo };
+    return {
+      same: false,
+      reason: `Same filename & size (${fmtBytes(srcFile.size)}), but file metadata/content differs`,
+      srcInfo, destInfo
+    };
+  } catch (e) {
+    return { same: false, reason: `Could not verify metadata: ${e.message}`, srcInfo, destInfo };
+  }
+}
+
+async function walkAllFilesForSync(dirHandle, relPrefix, outList, mediaOnly = true) {
+  let it;
+  try { it = dirHandle.entries(); } catch (_) { return; }
+  while (true) {
+    if (state.syncAbort) return;
+    let step;
+    try { step = await it.next(); } catch (_) { return; }
+    if (step.done) break;
+    const [name, entry] = step.value;
+    if (entry.kind === 'directory') {
+      if (IGNORED_DIRS.has(name.toLowerCase()) || name.startsWith('.')) continue;
+      await walkAllFilesForSync(entry, relPrefix ? `${relPrefix}/${name}` : name, outList, mediaOnly);
+    } else if (entry.kind === 'file') {
+      const ext = getExt(name);
+      if (mediaOnly && !IMAGE_EXTS.has(ext) && !VIDEO_EXTS.has(ext)) continue;
+      const relPath = relPrefix ? `${relPrefix}/${name}` : name;
+      outList.push({ handle: entry, name, ext, relPath, relFolder: relPrefix || '' });
+    }
+  }
+}
+
+async function getOrCreateSubDir(rootDir, relFolder, cache) {
+  const clean = (relFolder || '').replace(/^\/+|\/+$/g, '');
+  if (!clean) return rootDir;
+  if (cache.has(clean)) return cache.get(clean);
+  let cur = rootDir;
+  let acc = '';
+  for (const part of clean.split('/').filter(Boolean)) {
+    acc = acc ? `${acc}/${part}` : part;
+    if (cache.has(acc)) { cur = cache.get(acc); continue; }
+    cur = await cur.getDirectoryHandle(part, { create: true });
+    cache.set(acc, cur);
+  }
+  return cur;
+}
+
+async function runFolderSync({ sourceRootId, destRootId = null, destHandle = null, destName = '', mediaOnly = true, pairId = null }) {
+  if (state.syncActive) return toast('A folder sync is already running.');
+  const srcRoot = state.rootsById.get(sourceRootId);
+  if (!srcRoot || !srcRoot.handle) return toast('Source folder is not available.');
+
+  const srcOk = await ensureRootPermission(srcRoot, true, false);
+  if (!srcOk || !(await probeRootAccessible(srcRoot))) {
+    renderSidebarSources();
+    return toast(`Cannot access source "${srcRoot.name}". Connect the phone/drive and try again.`, 5500);
+  }
+
+  let targetParentHandle = destHandle;
+  let targetParentName = destName;
+  let destRoot = destRootId ? state.rootsById.get(destRootId) : null;
+  if (destRoot) {
+    const destOk = await ensureRootPermission(destRoot, true, true);
+    if (!destOk || !(await probeRootAccessible(destRoot))) {
+      renderSidebarSources();
+      return toast(`Destination "${destRoot.name}" needs read-write access. Connect it and grant write permission.`, 5500);
+    }
+    targetParentHandle = destRoot.handle;
+    targetParentName = destRoot.name;
+  }
+  if (!targetParentHandle) return toast('Please choose a destination folder.');
+
+  // Prevent syncing a folder into itself
+  try {
+    if (await srcRoot.handle.isSameEntry(targetParentHandle)) {
+      return toast('Source and destination cannot be the same folder.', 5000);
+    }
+  } catch (_) {}
+
+  state.syncActive = true;
+  state.syncAbort = false;
+  acquireWakeLock();
+
+  const destFolderName = srcRoot.name;
+  let copied = 0, skipped = 0;
+  const errors = [];
+
+  try {
+    WinProgress.start({
+      title: `Syncing "${srcRoot.name}" → "${targetParentName}/${destFolderName}"`,
+      total: 0,
+      detail: 'Listing files in source folder…',
+      onCancel: () => { state.syncAbort = true; }
+    });
+
+    const files = [];
+    await walkAllFilesForSync(srcRoot.handle, '', files, mediaOnly);
+    if (state.syncAbort) {
+      WinProgress.finish('Sync cancelled');
+      toast('Folder sync cancelled.');
+      return;
+    }
+
+    if (!files.length) {
+      WinProgress.finish('No files to sync');
+      toast(`No ${mediaOnly ? 'media ' : ''}files found in "${srcRoot.name}".`);
+      return;
+    }
+
+    const destTopDir = await targetParentHandle.getDirectoryHandle(destFolderName, { create: true });
+    const dirCache = new Map();
+
+    WinProgress.update({ done: 0, total: files.length, detail: `Preparing ${fmtNum(files.length)} file(s)…` });
+
+    for (let i = 0; i < files.length; i++) {
+      if (state.syncAbort) break;
+      const item = files[i];
+      WinProgress.update({
+        done: i,
+        total: files.length,
+        detail: `${item.relPath} · ${fmtNum(copied)} copied, ${fmtNum(skipped)} skipped${errors.length ? `, ${fmtNum(errors.length)} error(s)` : ''}`
+      });
+
+      try {
+        const srcFile = await item.handle.getFile();
+        const targetSubDir = await getOrCreateSubDir(destTopDir, item.relFolder, dirCache);
+
+        let existingHandle = null;
+        try {
+          existingHandle = await targetSubDir.getFileHandle(item.name);
+        } catch (nf) {
+          if (!nf || nf.name !== 'NotFoundError') throw nf;
+        }
+
+        if (existingHandle) {
+          const destFile = await existingHandle.getFile();
+          const cmp = await compareFileMetadataForSync(srcFile, destFile, item.ext);
+          if (cmp.same) {
+            skipped++;
+          } else {
+            errors.push({
+              relPath: item.relPath,
+              reason: cmp.reason,
+              srcSize: srcFile.size,
+              destSize: destFile.size,
+              srcDate: cmp.srcInfo.dateTaken || srcFile.lastModified,
+              destDate: cmp.destInfo.dateTaken || destFile.lastModified
+            });
+          }
+        } else {
+          const newFh = await targetSubDir.getFileHandle(item.name, { create: true });
+          const writable = await newFh.createWritable();
+          try {
+            if (srcFile.stream && writable.getWriter) {
+              await srcFile.stream().pipeTo(writable);
+            } else {
+              await writable.write(srcFile);
+              await writable.close();
+            }
+          } catch (wErr) {
+            try { await writable.abort(); } catch (_) {}
+            throw wErr;
+          }
+          copied++;
+        }
+      } catch (err) {
+        errors.push({
+          relPath: item.relPath,
+          reason: err?.message || String(err),
+          srcSize: null,
+          destSize: null
+        });
+      }
+
+      if (i % 5 === 0) await new Promise(r => setTimeout(r, 0));
+    }
+
+    WinProgress.update({ done: files.length, total: files.length, detail: 'Finalizing…' });
+    WinProgress.finish(state.syncAbort ? 'Sync stopped' : `Copied ${fmtNum(copied)}, skipped ${fmtNum(skipped)}, ${fmtNum(errors.length)} error(s)`);
+
+    // Update saved sync pair stats if present
+    const pair = pairId
+      ? state.syncPairs.find(p => p.id === pairId)
+      : state.syncPairs.find(p => p.sourceRootId === sourceRootId && ((destRootId && p.destRootId === destRootId) || (!destRootId && p.destName === targetParentName)));
+    if (pair) {
+      pair.lastSyncedAt = Date.now();
+      pair.lastStats = { copied, skipped, errors: errors.length };
+      await saveSyncPairs();
+    }
+    if (state.view === 'folders') renderFoldersView($('contentScroll'));
+
+    if (errors.length > 0) {
+      openSyncReportModal({
+        sourceName: srcRoot.name,
+        destPath: `${targetParentName}/${destFolderName}`,
+        copied, skipped, errors,
+        aborted: state.syncAbort,
+        destRootId: destRoot ? destRoot.rootId : null
+      });
+    } else if (destRoot && copied > 0) {
+      toastWithAction(
+        `Synced "${srcRoot.name}" → "${targetParentName}/${destFolderName}": ${fmtNum(copied)} copied, ${fmtNum(skipped)} skipped.`,
+        'Scan Destination',
+        () => scanRoot(destRoot.rootId),
+        10000
+      );
+    } else {
+      toast(`Synced "${srcRoot.name}" → "${targetParentName}/${destFolderName}": ${fmtNum(copied)} copied, ${fmtNum(skipped)} unchanged (ignored).`, 6000);
+    }
+  } finally {
+    state.syncActive = false;
+    state.syncAbort = false;
+    if (!state.scanActive && !state.faceScanActive) releaseWakeLock();
+  }
+}
+
+function openSyncReportModal({ sourceName, destPath, copied, skipped, errors, aborted, destRootId }) {
+  const buttons = [];
+  if (destRootId && copied > 0) {
+    buttons.push({ label: 'Scan Destination', cls: 'btn-tonal', onClick: () => { closeModal(); scanRoot(destRootId); } });
+  }
+  buttons.push({ label: 'Close', cls: 'btn-primary', onClick: closeModal });
+
+  openModal(
+    aborted ? 'Sync Stopped with Errors' : `Sync Finished — ${fmtNum(errors.length)} Error(s)`,
+    `
+      <div class="row-flex" style="gap:10px;flex-wrap:wrap;">
+        <span class="pill-badge ok">Copied: ${fmtNum(copied)}</span>
+        <span class="pill-badge">Ignored (same metadata): ${fmtNum(skipped)}</span>
+        <span class="pill-badge danger">Errors / Conflicts: ${fmtNum(errors.length)}</span>
+      </div>
+      <div style="font-size:12.5px;color:var(--text-muted);line-height:1.45;">
+        Source: <strong>${escHtml(sourceName)}</strong> → Destination: <code>${escHtml(destPath)}</code>.<br>
+        Conflicting files were <strong>not overwritten</strong>. Review each mismatch below:
+      </div>
+      <div class="table-wrap" style="max-height:48vh;overflow:auto;">
+        <table>
+          <thead><tr><th>File</th><th>Error / Metadata Mismatch</th></tr></thead>
+          <tbody>
+            ${errors.map(e => `
+              <tr>
+                <td><code>${escHtml(e.relPath)}</code></td>
+                <td style="color:var(--danger);">${escHtml(e.reason)}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    `,
+    buttons,
+    { xl: true }
+  );
+}
+
+function openFolderSyncModal(preselectSourceId = null) {
+  const roots = Array.from(state.rootsById.values()).filter(r => r.handle);
+  if (!roots.length) return toast('Add your phone/source folder in Folders first.');
+
+  const srcIdInit = preselectSourceId && state.rootsById.has(preselectSourceId)
+    ? preselectSourceId
+    : roots[0].rootId;
+  const existingPair = state.syncPairs.find(p => p.sourceRootId === srcIdInit);
+  const destCandidates = roots.filter(r => r.rootId !== srcIdInit);
+  let pickedCustomHandle = null;
+  let pickedCustomName = '';
+
+  openModal(
+    'Sync / Copy Folder from Phone or Drive',
+    `
+      <div style="font-size:12.5px;color:var(--text-muted);line-height:1.45;">
+        Copies contents from a connected source folder into <code>&lt;Destination&gt;/&lt;Source Folder Name&gt;</code>.
+        If a file with the same name exists, metadata is compared — identical files are ignored, mismatches are reported as errors without overwriting.
+      </div>
+      <div style="display:flex;flex-direction:column;gap:6px;">
+        <label style="font-size:12px;color:var(--text-muted);">Source folder (e.g. Phone DCIM / Camera)</label>
+        <select id="sySourceSel" class="text-input">
+          ${roots.map(r => `<option value="${escHtml(r.rootId)}" ${r.rootId === srcIdInit ? 'selected' : ''}>${escHtml(r.name)} (${r.status === 'connected' ? 'Connected' : r.status})</option>`).join('')}
+        </select>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:6px;">
+        <label style="font-size:12px;color:var(--text-muted);">Destination parent folder</label>
+        <div class="row-flex">
+          <select id="syDestSel" class="text-input" style="flex:1;">
+            <option value="">— Pick a custom destination folder —</option>
+            ${destCandidates.map(r => `<option value="${escHtml(r.rootId)}" ${existingPair && existingPair.destRootId === r.rootId ? 'selected' : ''}>${escHtml(r.name)} (${r.status === 'connected' ? 'Connected' : r.status})</option>`).join('')}
+          </select>
+          <button type="button" class="btn btn-sm btn-outline" id="syPickDest">Browse…</button>
+        </div>
+        <div id="syDestPreview" style="font-size:11.5px;color:var(--primary);"></div>
+      </div>
+      <label class="row-flex" style="font-size:12.5px;cursor:pointer;">
+        <input type="checkbox" id="syMediaOnly" ${existingPair ? (existingPair.mediaOnly !== false ? 'checked' : '') : 'checked'} style="accent-color:var(--primary);" />
+        <span>Copy photos &amp; videos only (skip non-media system files)</span>
+      </label>
+      <label class="row-flex" style="font-size:12.5px;cursor:pointer;">
+        <input type="checkbox" id="sySavePair" checked style="accent-color:var(--primary);" />
+        <span>Remember this sync pair (prompts to sync when source folder connects)</span>
+      </label>
+    `,
+    [
+      { label: 'Cancel', cls: 'btn-outline', onClick: closeModal },
+      { label: 'Start Sync Now', cls: 'btn-primary', onClick: async () => {
+        const srcId = $('sySourceSel').value;
+        const destId = $('syDestSel').value || null;
+        const mediaOnly = $('syMediaOnly').checked;
+        const savePair = $('sySavePair').checked;
+        if (!srcId) return toast('Select a source folder.');
+        if (!destId && !pickedCustomHandle) {
+          return toast('Choose a destination folder from the dropdown or click Browse…');
+        }
+        if (destId && destId === srcId) {
+          return toast('Destination must be different from source.');
+        }
+
+        let pairId = null;
+        if (savePair && destId) {
+          const destRootObj = state.rootsById.get(destId);
+          let pair = state.syncPairs.find(p => p.sourceRootId === srcId && p.destRootId === destId);
+          if (!pair) {
+            pair = { id: uid('sync'), sourceRootId: srcId, destRootId: destId, destName: destRootObj?.name || '', mediaOnly, lastSyncedAt: 0, lastStats: null };
+            state.syncPairs.push(pair);
+          } else {
+            pair.mediaOnly = mediaOnly;
+            pair.destName = destRootObj?.name || pair.destName;
+          }
+          pairId = pair.id;
+          await saveSyncPairs();
+        }
+
+        closeModal();
+        await runFolderSync({
+          sourceRootId: srcId,
+          destRootId: destId,
+          destHandle: destId ? null : pickedCustomHandle,
+          destName: destId ? '' : pickedCustomName,
+          mediaOnly,
+          pairId
+        });
+      }}
+    ],
+    { wide: true }
+  );
+
+  const updatePreview = () => {
+    const srcObj = state.rootsById.get($('sySourceSel').value);
+    const destId = $('syDestSel').value;
+    const destObj = destId ? state.rootsById.get(destId) : null;
+    const destLbl = destObj ? destObj.name : pickedCustomName;
+    $('syDestPreview').textContent = srcObj && destLbl
+      ? `Will copy into: ${destLbl}/${srcObj.name}/`
+      : 'Select or browse a destination folder.';
+  };
+
+  $('sySourceSel').onchange = () => {
+    const sid = $('sySourceSel').value;
+    const prevDest = $('syDestSel').value;
+    const cands = roots.filter(r => r.rootId !== sid);
+    const pair = state.syncPairs.find(p => p.sourceRootId === sid);
+    const pickId = pair && cands.some(c => c.rootId === pair.destRootId) ? pair.destRootId : (cands.some(c => c.rootId === prevDest) ? prevDest : '');
+    $('syDestSel').innerHTML = `<option value="">— Pick a custom destination folder —</option>` +
+      cands.map(r => `<option value="${escHtml(r.rootId)}" ${r.rootId === pickId ? 'selected' : ''}>${escHtml(r.name)} (${r.status === 'connected' ? 'Connected' : r.status})</option>`).join('');
+    updatePreview();
+  };
+  $('syDestSel').onchange = () => {
+    if ($('syDestSel').value) { pickedCustomHandle = null; pickedCustomName = ''; }
+    updatePreview();
+  };
+  $('syPickDest').onclick = async () => {
+    if (!window.showDirectoryPicker) return toast('Folder picker requires Chrome or Edge.');
+    try {
+      const h = await window.showDirectoryPicker({ mode: 'readwrite' });
+      pickedCustomHandle = h;
+      pickedCustomName = h.name;
+      $('syDestSel').value = '';
+      updatePreview();
+    } catch (e) {
+      if (e.name !== 'AbortError') toast(`Could not pick destination: ${e.message}`);
+    }
+  };
+  updatePreview();
 }
 
 async function getDirHandleFor(rootId, relFolder) {
@@ -5626,7 +6181,12 @@ function openAlbumsModal(fileIds) {
   let query = '';
 
   const render = () => {
-    const albums = Array.from(state.albumsById.values()).sort((a, b) => a.name.localeCompare(b.name));
+    const albums = Array.from(state.albumsById.values()).sort((a, b) => {
+      const ah = isHiddenAlbum(a) ? 1 : 0;
+      const bh = isHiddenAlbum(b) ? 1 : 0;
+      if (ah !== bh) return ah - bh;
+      return a.name.localeCompare(b.name);
+    });
     const q = query.trim().toLowerCase();
     const list = albums.filter(a => !q || a.name.toLowerCase().includes(q));
     const body = $('albTagList');
@@ -6288,6 +6848,11 @@ function syncSelectionBar() {
   bar.classList.toggle('open', n > 0 && state.view !== 'trash');
   $('selCount').textContent = `${n} selected`;
   $('selExcludeCat').style.display = state.view === 'catDetail' ? 'inline-flex' : 'none';
+  if ($('selHide')) {
+    const selRecs = Array.from(state.selectedIds).map(id => state.filesById.get(id)).filter(Boolean);
+    const allHidden = selRecs.length > 0 && selRecs.every(isPhotoHidden);
+    $('selHide').textContent = allHidden ? 'Unhide' : 'Hide';
+  }
   $('contentScroll').classList.toggle('select-mode', n > 0);
 }
 
@@ -6799,16 +7364,24 @@ function refreshAllUI(resetScroll = false) {
     state.filteredItems = items;
     $('viewTitle').textContent = alb.name;
     $('viewSub').textContent = `${items.length} items`;
+    const isSysHid = isHiddenAlbum(alb);
     tools.innerHTML = `<button class="btn btn-sm btn-outline" id="adBack">← Albums</button>
-      <label class="toggle-pill ${alb.hideFromTimeline ? 'on' : ''}" title="Hide photos in this album from the main Timeline view">
-        <input type="checkbox" id="adHideTl" ${alb.hideFromTimeline ? 'checked' : ''} /> Hide from Timeline
-      </label>
+      ${isSysHid
+        ? `<button class="btn btn-sm btn-outline" id="adUnhideAll" ${items.length ? '' : 'disabled'}>Unhide All</button>`
+        : `<label class="toggle-pill ${alb.hideFromTimeline ? 'on' : ''}" title="Hide photos in this album from the main Timeline view">
+            <input type="checkbox" id="adHideTl" ${alb.hideFromTimeline ? 'checked' : ''} /> Hide from Timeline
+          </label>`}
       <button class="btn btn-sm btn-tonal" id="adExport">Export Folder</button>
-      <button class="btn btn-sm btn-outline" id="adRename">Rename</button>
-      <button class="btn btn-sm btn-danger-outline" id="adDel">Delete</button>`;
+      ${isSysHid ? '' : `<button class="btn btn-sm btn-outline" id="adRename">Rename</button>
+      <button class="btn btn-sm btn-danger-outline" id="adDel">Delete</button>`}`;
     addTileSlider();
     $('adBack').onclick = () => setView('albums');
-    $('adHideTl').onchange = async e => {
+    if ($('adUnhideAll')) $('adUnhideAll').onclick = async () => {
+      if (!await confirmModal('Unhide All Photos?', `Move all ${fmtNum(items.length)} photo(s) out of Hidden back to Timeline?`, 'Unhide All')) return;
+      await toggleHidePhotos(items, false);
+      refreshAllUI(false);
+    };
+    if ($('adHideTl')) $('adHideTl').onchange = async e => {
       alb.hideFromTimeline = e.target.checked;
       await saveAlbumDB(alb);
       updateNavCounts();
@@ -6816,11 +7389,11 @@ function refreshAllUI(resetScroll = false) {
       toast(alb.hideFromTimeline ? `"${alb.name}" photos are now hidden from Timeline.` : `"${alb.name}" photos are now shown in Timeline.`);
     };
     $('adExport').onclick = () => exportFilesToFolder(items, alb.name);
-    $('adRename').onclick = async () => {
+    if ($('adRename')) $('adRename').onclick = async () => {
       const nm = await promptModal('Rename Album', 'New name:', alb.name);
       if (nm) { alb.name = nm; await saveAlbumDB(alb); refreshAllUI(false); }
     };
-    $('adDel').onclick = async () => {
+    if ($('adDel')) $('adDel').onclick = async () => {
       if (!await confirmModal('Delete Album?', `Delete virtual album "${alb.name}"? Original photos stay untouched on disk.`, 'Delete Album', true)) return;
       const chg = [];
       for (const r of state.filesById.values()) {
@@ -7011,6 +7584,13 @@ function refreshAllUI(resetScroll = false) {
     bAddRO.onclick = () => addNewFolder(true);
     tools.appendChild(bAddRO);
     if (state.rootsById.size > 0) {
+      const bSync = document.createElement('button');
+      bSync.className = 'btn btn-sm btn-outline';
+      bSync.textContent = '⇄ Sync / Copy Folder';
+      bSync.title = 'Copy photos from a connected phone/source folder to a destination folder with metadata check';
+      bSync.onclick = () => openFolderSyncModal();
+      tools.appendChild(bSync);
+
       const bScanAll = document.createElement('button');
       bScanAll.className = 'btn btn-sm btn-tonal';
       bScanAll.textContent = 'Scan All Connected';
@@ -7094,7 +7674,12 @@ function renderAlbumsView(cs) {
   sec2.textContent = 'My Albums';
   cs.appendChild(sec2);
 
-  const albums = Array.from(state.albumsById.values()).sort((a, b) => a.name.localeCompare(b.name));
+  const albums = Array.from(state.albumsById.values()).sort((a, b) => {
+    const ah = isHiddenAlbum(a) ? 1 : 0;
+    const bh = isHiddenAlbum(b) ? 1 : 0;
+    if (ah !== bh) return ah - bh;
+    return a.name.localeCompare(b.name);
+  });
   if (!albums.length) {
     const empty = document.createElement('div');
     empty.className = 'panel';
@@ -7106,9 +7691,10 @@ function renderAlbumsView(cs) {
   grid.className = 'card-grid';
   for (const a of albums) {
     const photos = getActiveFiles().filter(r => (r.albums || []).includes(a.albumId)).sort((x, y) => (y.dateTaken||0) - (x.dateTaken||0));
+    const sysHid = isHiddenAlbum(a);
     const card = document.createElement('div');
     card.className = 'col-card';
-    card.innerHTML = `<div class="col-cover"></div><div class="col-meta"><div class="col-name">${escHtml(a.name)}${a.hideFromTimeline ? ` <span class="pill-badge warn" style="font-size:10px;vertical-align:middle;margin-left:4px;">Hidden in TL</span>` : ''}</div><div class="col-sub">${photos.length} ${photos.length===1?'photo':'photos'}</div></div>`;
+    card.innerHTML = `<div class="col-cover"></div><div class="col-meta"><div class="col-name">${sysHid ? '🔒 ' : ''}${escHtml(a.name)}${sysHid ? ` <span class="pill-badge warn" style="font-size:10px;vertical-align:middle;margin-left:4px;">Hidden</span>` : (a.hideFromTimeline ? ` <span class="pill-badge warn" style="font-size:10px;vertical-align:middle;margin-left:4px;">Hidden in TL</span>` : '')}</div><div class="col-sub">${photos.length} ${photos.length===1?'photo':'photos'}</div></div>`;
     fillCoverEl(card.querySelector('.col-cover'), photos);
     card.onclick = () => setView('albumDetail', { activeAlbumId: a.albumId });
     grid.appendChild(card);
@@ -8507,6 +9093,7 @@ function renderFoldersView(cs = $('contentScroll')) {
   }
 
   let html = `<div class="card-grid" style="grid-template-columns:repeat(auto-fill,minmax(300px,1fr));" id="rootCardsGrid"></div>`;
+  html += `<div id="syncPairsMount"></div>`;
   html += `<div class="section-title"><span>Subfolder Browser</span></div><div id="subfolderTree"></div>`;
   cs.innerHTML = html;
 
@@ -8538,6 +9125,11 @@ function renderFoldersView(cs = $('contentScroll')) {
         ${r.status !== 'connected' ? `<button class="btn btn-sm btn-primary" data-reconnect title="Restore access without rescanning files">Reconnect</button>` : `<button class="btn btn-sm btn-outline" data-unmount title="Stop all file activity so drive can be safely removed">Unmount</button>`}
         ${isRO ? `<button class="btn btn-sm btn-tonal" data-rw title="Request read/write access (needed for Trash/Restore)">Enable Write</button>` : ''}
         <button class="btn btn-sm ${r.status === 'connected' ? 'btn-primary' : 'btn-tonal'}" data-scan>Scan</button>
+        ${(() => {
+          const sp = state.syncPairs.find(p => p.sourceRootId === r.rootId && state.rootsById.has(p.destRootId));
+          if (sp && r.status === 'connected') return `<button class="btn btn-sm btn-tonal" data-syncnow title="Sync to ${escHtml(state.rootsById.get(sp.destRootId)?.name || sp.destName)}/${escHtml(r.name)}">⇄ Sync Now</button>`;
+          return `<button class="btn btn-sm btn-outline" data-syncto title="Copy / sync contents to a destination folder">⇄ Sync to…</button>`;
+        })()}
         <button class="btn btn-sm btn-outline" data-photo>${r.photoDataUrl ? 'Change Photo' : 'Add Photo'}</button>
         ${r.photoDataUrl ? `<button class="btn btn-sm btn-outline" data-clrphoto>Clear Photo</button>` : ''}
         <button class="btn btn-sm btn-outline" data-relink>Relink Moved</button>
@@ -8572,6 +9164,15 @@ function renderFoldersView(cs = $('contentScroll')) {
       };
     }
     card.querySelector('[data-scan]').onclick = () => scanRoot(r.rootId);
+    if (card.querySelector('[data-syncnow]')) {
+      card.querySelector('[data-syncnow]').onclick = () => {
+        const sp = state.syncPairs.find(p => p.sourceRootId === r.rootId && state.rootsById.has(p.destRootId));
+        if (sp) runFolderSync({ sourceRootId: sp.sourceRootId, destRootId: sp.destRootId, mediaOnly: sp.mediaOnly !== false, pairId: sp.id });
+      };
+    }
+    if (card.querySelector('[data-syncto]')) {
+      card.querySelector('[data-syncto]').onclick = () => openFolderSyncModal(r.rootId);
+    }
     card.querySelector('[data-relink]').onclick = () => relinkMovedRoot(r.rootId);
     card.querySelector('[data-rename]').onclick = async () => {
       const nm = await promptModal('Rename Source Label', 'Display name in PhotoShelf (does not rename disk folder):', r.name);
@@ -8592,6 +9193,43 @@ function renderFoldersView(cs = $('contentScroll')) {
       toast(`Removed "${r.name}" from PhotoShelf.`);
     };
     grid.appendChild(card);
+  }
+
+  // Saved Phone / Folder Sync Pairs
+  const spMount = $('syncPairsMount');
+  const validPairs = (state.syncPairs || []).filter(p => state.rootsById.has(p.sourceRootId) && state.rootsById.has(p.destRootId));
+  if (spMount && validPairs.length) {
+    spMount.innerHTML = `<div class="section-title"><span>Saved Phone / Folder Syncs (${validPairs.length})</span><button type="button" class="btn btn-sm btn-outline" id="btnAddSyncPair">+ New Sync</button></div>
+      <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:18px;" id="syncPairsList"></div>`;
+    $('btnAddSyncPair').onclick = () => openFolderSyncModal();
+    const listEl = $('syncPairsList');
+    for (const sp of validPairs) {
+      const sRoot = state.rootsById.get(sp.sourceRootId);
+      const dRoot = state.rootsById.get(sp.destRootId);
+      const canRun = sRoot && sRoot.status === 'connected';
+      const stTxt = sp.lastStats
+        ? `Last sync: ${fmtDateTime(sp.lastSyncedAt)} (${fmtNum(sp.lastStats.copied)} copied, ${fmtNum(sp.lastStats.skipped)} skipped${sp.lastStats.errors ? `, ${fmtNum(sp.lastStats.errors)} error(s)` : ''})`
+        : 'Not synced yet';
+      const row = document.createElement('div');
+      row.className = 'panel';
+      row.style.marginBottom = '0';
+      row.innerHTML = `
+        <div class="panel-info">
+          <strong>${escHtml(sRoot.name)} → ${escHtml(dRoot.name)}/${escHtml(sRoot.name)}</strong>
+          <span>${escHtml(stTxt)} · ${sp.mediaOnly !== false ? 'Photos & videos' : 'All files'} · Source: ${sRoot.status === 'connected' ? 'Connected' : sRoot.status}</span>
+        </div>
+        <div class="row-flex">
+          <button type="button" class="btn btn-sm ${canRun ? 'btn-primary' : 'btn-outline'}" data-run-sp>${canRun ? '⇄ Sync Now' : 'Connect & Sync'}</button>
+          <button type="button" class="btn btn-sm btn-danger-outline" data-del-sp>Remove</button>
+        </div>`;
+      row.querySelector('[data-run-sp]').onclick = () => runFolderSync({ sourceRootId: sp.sourceRootId, destRootId: sp.destRootId, mediaOnly: sp.mediaOnly !== false, pairId: sp.id });
+      row.querySelector('[data-del-sp]').onclick = async () => {
+        state.syncPairs = state.syncPairs.filter(x => x.id !== sp.id);
+        await saveSyncPairs();
+        renderFoldersView(cs);
+      };
+      listEl.appendChild(row);
+    }
   }
 
   // Subfolder summary table
@@ -9303,6 +9941,12 @@ async function renderLightbox() {
   $('lbTitle').textContent = `${rec.name} (${state.lbIdx + 1} / ${state.filteredItems.length})`;
   $('lbFav').classList.toggle('active', !!rec.fav);
   $('lbInfo').classList.toggle('active', state.lbShowInfo);
+  if ($('lbHide')) {
+    const hid = isPhotoHidden(rec);
+    $('lbHide').textContent = hid ? 'Unhide' : 'Hide';
+    $('lbHide').style.borderColor = hid ? 'var(--warn)' : 'rgba(255,255,255,0.22)';
+    $('lbHide').style.color = hid ? 'var(--warn)' : '#fff';
+  }
 
   const wrap = $('lbMediaWrap');
   if (state.lbBlobUrl) { URL.revokeObjectURL(state.lbBlobUrl); state.lbBlobUrl = null; }
@@ -9840,6 +10484,7 @@ async function loadStateFromDB() {
   if (typeof setMap.get('autoTagObjects') === 'boolean') state.autoTagObjects = setMap.get('autoTagObjects');
   if (typeof setMap.get('bgScanPace') === 'string') state.bgScanPace = setMap.get('bgScanPace');
   if (Array.isArray(setMap.get('savedPins'))) state.savedPins = setMap.get('savedPins');
+  if (Array.isArray(setMap.get('syncPairs'))) state.syncPairs = setMap.get('syncPairs');
   if (setMap.get('cityAliases') && typeof setMap.get('cityAliases') === 'object') state.cityAliases = setMap.get('cityAliases');
   if (Array.isArray(setMap.get('customCategories'))) state.customCategories = setMap.get('customCategories');
 
@@ -9932,6 +10577,14 @@ function wireUI() {
     await DB.putMany('files', recs);
     refreshAllUI(false);
     toast(allFav ? `Removed ${recs.length} from Favourites.` : `Added ${recs.length} to Favourites.`);
+  };
+  $('selHide').onclick = async () => {
+    const recs = Array.from(state.selectedIds).map(id => state.filesById.get(id)).filter(Boolean);
+    if (!recs.length) return;
+    await toggleHidePhotos(recs);
+    state.selectedIds.clear();
+    syncSelectionBar();
+    refreshAllUI(false);
   };
   $('selExcludeCat').onclick = async () => {
     const cat = state.activeCategory;
@@ -10069,6 +10722,23 @@ function wireUI() {
   };
   $('lbTags').onclick = () => { const rec = state.filteredItems[state.lbIdx]; if (rec) openTagsModal([rec.id]); };
   $('lbAlbums').onclick = () => { const rec = state.filteredItems[state.lbIdx]; if (rec) openAlbumsModal([rec.id]); };
+  $('lbHide').onclick = async () => {
+    const rec = state.filteredItems[state.lbIdx];
+    if (!rec) return;
+    const willHide = !isPhotoHidden(rec);
+    await toggleHidePhotos([rec], willHide);
+    if ((willHide && state.view === 'timeline') || (!willHide && state.view === 'albumDetail' && state.activeAlbumId === HIDDEN_ALBUM_ID)) {
+      state.filteredItems.splice(state.lbIdx, 1);
+      if (state.lbIdx >= state.filteredItems.length) state.lbIdx = state.filteredItems.length - 1;
+      if (state.lbIdx < 0) closeLightbox();
+      else renderLightbox();
+      refreshAllUI(false);
+    } else {
+      renderLightbox();
+      if (state.lbShowInfo) renderLightboxInfo();
+      refreshAllUI(false);
+    }
+  };
   $('lbTrash').onclick = async () => {
     const rec = state.filteredItems[state.lbIdx];
     if (!rec) return;
