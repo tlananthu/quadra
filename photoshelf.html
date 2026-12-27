@@ -585,12 +585,23 @@
     left: calc(var(--sidebar-w) + 18px);
     bottom: 14px;
     transform: none;
-    z-index: 38;
+    z-index: 42;
     margin-bottom: 0;
-    max-width: min(620px, calc(70vw - var(--sidebar-w)));
-    background: var(--bg-surface);
+    display: inline-flex;
+    flex-wrap: nowrap;
+    white-space: nowrap;
+    width: auto;
+    max-width: calc(100vw - var(--sidebar-w) - 36px);
+    overflow-x: auto;
+    background: var(--bg-active);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
     box-shadow: var(--shadow-lg);
-    padding: 8px 12px;
+    padding: 6px 12px;
+  }
+  .merge-bar.floating-bar .row-flex {
+    flex-wrap: nowrap;
+    white-space: nowrap;
   }
   .suggest-panel.dismissed { display: none; }
 
