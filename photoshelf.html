@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>PhotoShelf v34 — Offline Local Photo Organizer</title>
+<title>PhotoShelf v35 — Offline Local Photo Organizer</title>
 <style>
   :root {
     --bg: #0f1115;
@@ -1004,7 +1004,7 @@
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-6 6-2-2-5 5"/></svg>
       </div>
       <span>PhotoShelf</span>
-      <span class="brand-ver" id="appVersionBadge" title="Loaded build version">v34</span>
+      <span class="brand-ver" id="appVersionBadge" title="Loaded build version">v35</span>
     </div>
 
     <div class="search-wrap" id="searchWrap">
@@ -3483,6 +3483,15 @@ async function walkAllFilesForSync(dirHandle, relPrefix, outList, mediaOnly = tr
   }
 }
 
+const SYNC_MONTH_NAMES = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+function getSyncYearMonthFolder(ts) {
+  const d = new Date(ts || 0);
+  if (!ts || Number.isNaN(d.getTime()) || d.getFullYear() < 1970 || d.getFullYear() > 2100) return 'Unknown-Date';
+  const y = String(d.getFullYear());
+  const m = d.getMonth();
+  return `${y}/${String(m + 1).padStart(2, '0')}-${SYNC_MONTH_NAMES[m]}`;
+}
+
 async function getOrCreateSubDir(rootDir, relFolder, cache) {
   const clean = (relFolder || '').replace(/^\/+|\/+$/g, '');
   if (!clean) return rootDir;
@@ -3576,7 +3585,10 @@ async function runFolderSync({ sourceRootId, destRootId = null, destHandle = nul
 
       try {
         const srcFile = await item.handle.getFile();
-        const targetSubDir = await getOrCreateSubDir(destTopDir, item.relFolder, dirCache);
+        const mediaType = VIDEO_EXTS.has(item.ext) ? 'video' : 'image';
+        const meta = await extractMediaMetadata(srcFile, item.ext, mediaType);
+        const ymFolder = getSyncYearMonthFolder(meta.dateTaken || srcFile.lastModified);
+        const targetSubDir = await getOrCreateSubDir(destTopDir, ymFolder, dirCache);
 
         let existingHandle = null;
         try {
@@ -3592,7 +3604,7 @@ async function runFolderSync({ sourceRootId, destRootId = null, destHandle = nul
             skipped++;
           } else {
             errors.push({
-              relPath: item.relPath,
+              relPath: `${ymFolder}/${item.name}`,
               reason: cmp.reason,
               srcSize: srcFile.size,
               destSize: destFile.size,
@@ -3721,7 +3733,7 @@ function openFolderSyncModal(preselectSourceId = null) {
     'Sync / Copy Folder from Phone or Drive',
     `
       <div style="font-size:12.5px;color:var(--text-muted);line-height:1.45;">
-        Copies contents from a connected source folder into <code>&lt;Destination&gt;/&lt;Source Folder Name&gt;</code>.
+        Copies contents from a connected source folder into <code>&lt;Destination&gt;/&lt;Source Folder Name&gt;/&lt;Year&gt;/&lt;MM-Month&gt;/</code> (e.g. <code>2026/01-January</code>) based on when each photo/video was taken.
         If a file with the same name exists, metadata is compared — identical files are ignored, mismatches are reported as errors without overwriting.
       </div>
       <div style="display:flex;flex-direction:column;gap:6px;">
@@ -3800,7 +3812,7 @@ function openFolderSyncModal(preselectSourceId = null) {
     const destObj = destId ? state.rootsById.get(destId) : null;
     const destLbl = destObj ? destObj.name : pickedCustomName;
     $('syDestPreview').textContent = srcObj && destLbl
-      ? `Will copy into: ${destLbl}/${srcObj.name}/`
+      ? `Will copy into: ${destLbl}/${srcObj.name}/<Year>/<MM-Month>/`
       : 'Select or browse a destination folder.';
   };
 
@@ -9523,10 +9535,22 @@ async function renderPlacesMap(mount) {
   const map = L.map(mapEl, { zoomControl: true, scrollWheelZoom: true, worldCopyJump: true });
   state._placesMap = map;
 
-  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    maxZoom: 19,
-    attribution: '&copy; OpenStreetMap contributors'
-  }).addTo(map);
+  const indiaRoadLayer = L.tileLayer('https://mt{s}.google.com/vt/lyrs=m&hl=en&gl=IN&x={x}&y={y}&z={z}', {
+    subdomains: ['0', '1', '2', '3'],
+    maxZoom: 20,
+    attribution: 'Map data &copy; Google (India)'
+  });
+  const indiaHybridLayer = L.tileLayer('https://mt{s}.google.com/vt/lyrs=y&hl=en&gl=IN&x={x}&y={y}&z={z}', {
+    subdomains: ['0', '1', '2', '3'],
+    maxZoom: 20,
+    attribution: 'Imagery &amp; Map data &copy; Google (India)'
+  });
+  indiaRoadLayer.addTo(map);
+  L.control.layers(
+    { 'India Map': indiaRoadLayer, 'Satellite (India)': indiaHybridLayer },
+    null,
+    { position: 'bottomleft' }
+  ).addTo(map);
 
   const bounds = [];
 
