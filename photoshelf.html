@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>PhotoShelf v32 — Offline Local Photo Organizer</title>
+<title>PhotoShelf v33 — Offline Local Photo Organizer</title>
 <style>
   :root {
     --bg: #0f1115;
@@ -879,7 +879,7 @@
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-6 6-2-2-5 5"/></svg>
       </div>
       <span>PhotoShelf</span>
-      <span class="brand-ver" id="appVersionBadge" title="Loaded build version">v32</span>
+      <span class="brand-ver" id="appVersionBadge" title="Loaded build version">v33</span>
     </div>
 
     <div class="search-wrap" id="searchWrap">
@@ -4464,19 +4464,104 @@ function cosineSim(a, b) {
   return d ? dot / d : 0;
 }
 
+function faceQualityWeight(f) {
+  if (!f) return 1;
+  const score = Math.max(0.35, Math.min(1, Number(f.score) || 0.65));
+  let areaBoost = 1;
+  if (Array.isArray(f.box) && f.box.length >= 4) {
+    const area = Math.max(0, (f.box[2] || 0) * (f.box[3] || 0));
+    areaBoost = Math.max(0.55, Math.min(1.6, 0.65 + Math.sqrt(area) * 2.2));
+  }
+  const confirmBoost = f.confirmed ? 2.5 : 1.0;
+  return score * areaBoost * confirmBoost;
+}
+
 function computeCentroid(faces) {
   const valid = (faces || []).filter(f => Array.isArray(f.descriptor) && f.descriptor.length > 0);
   if (!valid.length) return null;
   const len = valid[0].descriptor.length;
   const out = new Array(len).fill(0);
+  let totalW = 0;
   for (const f of valid) {
-    for (let i = 0; i < len; i++) out[i] += f.descriptor[i];
+    const w = faceQualityWeight(f);
+    totalW += w;
+    for (let i = 0; i < len; i++) out[i] += f.descriptor[i] * w;
   }
+  if (!totalW) totalW = 1;
   let norm = 0;
-  for (let i = 0; i < len; i++) { out[i] /= valid.length; norm += out[i] * out[i]; }
+  for (let i = 0; i < len; i++) { out[i] /= totalW; norm += out[i] * out[i]; }
   norm = Math.sqrt(norm) || 1;
   for (let i = 0; i < len; i++) out[i] /= norm;
   return out;
+}
+
+function computePersonPrototypes(faces) {
+  const valid = (faces || []).filter(f => Array.isArray(f.descriptor) && f.descriptor.length > 0);
+  if (!valid.length) return [];
+  const base = computeCentroid(valid);
+  if (valid.length < 6) return base ? [base] : [];
+
+  const k = valid.length >= 50 ? 6 : (valid.length >= 20 ? 4 : 3);
+  const pool = valid.length > 120
+    ? [...valid].sort((a, b) => faceQualityWeight(b) - faceQualityWeight(a)).slice(0, 120)
+    : valid;
+
+  // Farthest-point seeding starting from highest-quality face
+  let bestIdx = 0, bestW = -1;
+  for (let i = 0; i < pool.length; i++) {
+    const w = faceQualityWeight(pool[i]);
+    if (w > bestW) { bestW = w; bestIdx = i; }
+  }
+  const seeds = [pool[bestIdx].descriptor.slice()];
+  while (seeds.length < k) {
+    let farIdx = -1, minMaxSim = Infinity;
+    for (let i = 0; i < pool.length; i++) {
+      const d = pool[i].descriptor;
+      let maxS = -1;
+      for (const s of seeds) {
+        const sim = cosineSim(d, s);
+        if (sim > maxS) maxS = sim;
+      }
+      if (maxS < minMaxSim) { minMaxSim = maxS; farIdx = i; }
+    }
+    if (farIdx < 0 || minMaxSim > 0.92) break;
+    seeds.push(pool[farIdx].descriptor.slice());
+  }
+
+  // 2 fast weighted k-means refinement passes
+  let protos = seeds;
+  for (let iter = 0; iter < 2; iter++) {
+    const buckets = protos.map(() => []);
+    for (const f of pool) {
+      let bi = 0, bs = -2;
+      for (let j = 0; j < protos.length; j++) {
+        const s = cosineSim(f.descriptor, protos[j]);
+        if (s > bs) { bs = s; bi = j; }
+      }
+      buckets[bi].push(f);
+    }
+    const next = [];
+    for (const b of buckets) {
+      if (b.length) {
+        const c = computeCentroid(b);
+        if (c) next.push(c);
+      }
+    }
+    if (next.length) protos = next;
+  }
+  return protos.length ? protos : (base ? [base] : []);
+}
+
+function maxPrototypeSim(descriptor, prototypes, fallbackCentroid) {
+  if (!descriptor) return 0;
+  let best = fallbackCentroid ? cosineSim(descriptor, fallbackCentroid) : 0;
+  if (Array.isArray(prototypes)) {
+    for (let i = 0; i < prototypes.length; i++) {
+      const s = cosineSim(descriptor, prototypes[i]);
+      if (s > best) best = s;
+    }
+  }
+  return best;
 }
 
 function bestClusterSimilarity(srcCentroid, targetFaces, targetCentroid) {
@@ -4883,12 +4968,35 @@ function assignDescriptorToPerson(descriptor, peopleCentroids, ignoredDescriptor
       }
     }
   }
-  let bestPid = null, bestSim = 0;
+  let bestPid = null, bestSim = 0, bestNamed = false;
+  let secondSim = 0;
   for (const pc of peopleCentroids) {
-    // Slightly stricter bar for auto-matching existing named profiles
-    const req = pc.named ? Math.max(state.faceThreshold, state.faceThreshold + 0.03) : state.faceThreshold;
-    const sim = cosineSim(descriptor, pc.centroid);
-    if (sim >= req && sim > bestSim) { bestSim = sim; bestPid = pc.personId; }
+    const sim = maxPrototypeSim(descriptor, pc.prototypes, pc.centroid);
+    // Block if this face is closer to a hard negative the user previously removed from this person
+    if (pc.negDescriptors && pc.negDescriptors.length) {
+      let blocked = false;
+      for (let i = 0; i < pc.negDescriptors.length; i++) {
+        const negSim = cosineSim(descriptor, pc.negDescriptors[i]);
+        if (negSim >= 0.78 || (negSim >= sim - 0.02 && negSim >= 0.56)) { blocked = true; break; }
+      }
+      if (blocked) continue;
+    }
+    // Slightly stricter bar for auto-matching existing named profiles unless they have many confirmed looks
+    const req = pc.named ? Math.max(state.faceThreshold, state.faceThreshold + (pc.count >= 12 ? 0.01 : 0.03)) : state.faceThreshold;
+    if (sim >= req) {
+      if (sim > bestSim) {
+        secondSim = bestSim;
+        bestSim = sim;
+        bestPid = pc.personId;
+        bestNamed = !!pc.named;
+      } else if (sim > secondSim) {
+        secondSim = sim;
+      }
+    }
+  }
+  // Ambiguity margin check: avoid blindly guessing when two profiles are almost tied
+  if (bestPid && bestNamed && secondSim > 0 && (bestSim - secondSim) < 0.035 && bestSim < 0.78) {
+    return { ignored: false, personId: null };
   }
   return { ignored: false, personId: bestPid };
 }
@@ -4922,11 +5030,54 @@ function getCentroidCache() {
   for (const p of state.peopleById.values()) {
     const fl = facesByPid.get(p.personId) || [];
     const c = computeCentroid(fl);
-    if (c) peopleCentroids.push({ personId: p.personId, named: isNamedPerson(p), centroid: c, count: fl.length });
+    if (c) {
+      const prototypes = computePersonPrototypes(fl);
+      peopleCentroids.push({
+        personId: p.personId,
+        named: isNamedPerson(p),
+        centroid: c,
+        prototypes,
+        negDescriptors: Array.isArray(p.negDescriptors) ? p.negDescriptors : [],
+        count: fl.length
+      });
+    }
   }
   state.centroidCache = { peopleCentroids, ignoredDescriptors, nextNum: getNextPersonNumber() };
   state.centroidsDirty = false;
   return state.centroidCache;
+}
+
+async function autoSweepUnnamedForPerson(personId) {
+  const target = state.peopleById.get(personId);
+  if (!target || !isNamedPerson(target) || hasIgnoredCategory(target)) return 0;
+  markCentroidsDirty();
+  const cc = getCentroidCache();
+  const targetPc = cc.peopleCentroids.find(x => x.personId === personId);
+  if (!targetPc) return 0;
+  const otherNamed = cc.peopleCentroids.filter(x => x.named && x.personId !== personId);
+  const minSim = Math.max(0.68, state.faceThreshold + 0.10);
+  const autoMergeIds = [];
+
+  for (const cand of cc.peopleCentroids) {
+    if (cand.named || cand.personId === personId) continue;
+    const candP = state.peopleById.get(cand.personId);
+    if (!candP || hasIgnoredCategory(candP)) continue;
+    const sim = maxPrototypeSim(cand.centroid, targetPc.prototypes, targetPc.centroid);
+    if (sim < minSim) continue;
+    if (targetPc.negDescriptors && targetPc.negDescriptors.length) {
+      if (targetPc.negDescriptors.some(nd => cosineSim(cand.centroid, nd) >= sim - 0.02)) continue;
+    }
+    let bestOther = 0;
+    for (const on of otherNamed) {
+      const os = maxPrototypeSim(cand.centroid, on.prototypes, on.centroid);
+      if (os > bestOther) bestOther = os;
+    }
+    if ((sim - bestOther) < 0.05) continue;
+    autoMergeIds.push(cand.personId);
+  }
+  if (!autoMergeIds.length) return 0;
+  await mergePeople([...autoMergeIds, personId], personId, { skipSweep: true });
+  return autoMergeIds.length;
 }
 
 function getFaceScanProgressStats() {
@@ -5870,7 +6021,7 @@ function findSuggestedMerges(entries, maxPairs = 8) {
   return pairs.slice(0, maxPairs);
 }
 
-async function mergePeople(sourceIds, targetId, { newName } = {}) {
+async function mergePeople(sourceIds, targetId, { newName, skipSweep = false } = {}) {
   const uniqueIds = Array.from(new Set([...sourceIds, targetId]));
   const uniqueSet = new Set(uniqueIds);
   const target = state.peopleById.get(targetId);
@@ -5903,6 +6054,7 @@ async function mergePeople(sourceIds, targetId, { newName } = {}) {
     if (!f.ignored && f.personId !== targetId && uniqueSet.has(f.personId)) {
       movedFaces.push({ faceId: f.faceId, prevPersonId: f.personId });
       f.personId = targetId;
+      f.confirmed = true;
       updatedFaces.push(f);
     }
   }
@@ -5937,6 +6089,15 @@ async function mergePeople(sourceIds, targetId, { newName } = {}) {
   state.personMergeMode = false;
   updateNavCounts();
   toastWithAction(`Merged ${prevPeople.length + 1} groups into "${target.name}".`, 'Undo', performLastUndo, 9000);
+  if (!skipSweep && isNamedPerson(target)) {
+    setTimeout(async () => {
+      const swept = await autoSweepUnnamedForPerson(targetId);
+      if (swept > 0) {
+        toast(`Auto-matched ${fmtNum(swept)} more unnamed group${swept === 1 ? '' : 's'} into "${target.name}".`, 5000);
+        if (state.view === 'people' || state.view === 'personDetail') refreshAllUI(false);
+      }
+    }, 120);
+  }
 }
 
 async function undoLastMerge() {
@@ -6461,6 +6622,15 @@ function openRenamePersonModal(personId, onDone) {
         closeModal();
         updateNavCounts();
         if (onDone) onDone();
+        if (isNamedPerson(p)) {
+          setTimeout(async () => {
+            const swept = await autoSweepUnnamedForPerson(p.personId);
+            if (swept > 0) {
+              toast(`Auto-matched ${fmtNum(swept)} unnamed group${swept === 1 ? '' : 's'} into "${p.name}".`, 5000);
+              if (state.view === 'people' || state.view === 'personDetail') refreshAllUI(false);
+            }
+          }, 120);
+        }
       }}
     ]
   );
@@ -6619,13 +6789,22 @@ async function moveFacesToPerson(faceIds, targetId, newName) {
     await DB.put('people', np);
   }
   const touched = new Set();
+  const removedDescByOldPid = new Map();
   const updated = [];
   for (const fid of faceIds) {
     const f = state.facesById.get(fid);
     if (!f) continue;
-    if (f.personId && f.personId !== tid) touched.add(f.personId);
+    if (f.personId && f.personId !== tid) {
+      touched.add(f.personId);
+      if (Array.isArray(f.descriptor) && f.descriptor.length) {
+        let arr = removedDescByOldPid.get(f.personId);
+        if (!arr) { arr = []; removedDescByOldPid.set(f.personId, arr); }
+        arr.push(f.descriptor);
+      }
+    }
     f.personId = tid;
     f.ignored = false;
+    f.confirmed = true;
     updated.push(f);
   }
   await DB.putMany('faces', updated);
@@ -6634,7 +6813,20 @@ async function moveFacesToPerson(faceIds, targetId, newName) {
     if (!op) continue;
     const rem = getActiveFacesForPerson(oldPid);
     if (!rem.length) { state.peopleById.delete(oldPid); await DB.del('people', oldPid); }
-    else if (!rem.some(x => x.faceId === op.coverFaceId)) { op.coverFaceId = rem[0].faceId; await DB.put('people', op); }
+    else {
+      let dirtyOld = false;
+      if (!rem.some(x => x.faceId === op.coverFaceId)) { op.coverFaceId = rem[0].faceId; dirtyOld = true; }
+      const negs = removedDescByOldPid.get(oldPid);
+      if (negs && negs.length && isNamedPerson(op)) {
+        const curNegs = Array.isArray(op.negDescriptors) ? op.negDescriptors : [];
+        for (const nd of negs) {
+          if (!curNegs.some(ex => cosineSim(ex, nd) >= 0.92)) curNegs.push(nd);
+        }
+        op.negDescriptors = curNegs.slice(-12);
+        dirtyOld = true;
+      }
+      if (dirtyOld) await DB.put('people', op);
+    }
   }
   state.selectedFaceIds.clear();
   markCentroidsDirty();
