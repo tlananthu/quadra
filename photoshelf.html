@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>PhotoShelf v31 — Offline Local Photo Organizer</title>
+<title>PhotoShelf v32 — Offline Local Photo Organizer</title>
 <style>
   :root {
     --bg: #0f1115;
@@ -879,7 +879,7 @@
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-6 6-2-2-5 5"/></svg>
       </div>
       <span>PhotoShelf</span>
-      <span class="brand-ver" id="appVersionBadge" title="Loaded build version">v31</span>
+      <span class="brand-ver" id="appVersionBadge" title="Loaded build version">v32</span>
     </div>
 
     <div class="search-wrap" id="searchWrap">
@@ -5791,6 +5791,13 @@ function groupLikelyDuplicateEntries(entries, maxGroupSize = 4) {
   return { clusters, solos };
 }
 
+function hasIgnoredCategory(entryOrPerson) {
+  const groups = Array.isArray(entryOrPerson?.groups)
+    ? entryOrPerson.groups
+    : (Array.isArray(entryOrPerson?.person?.groups) ? entryOrPerson.person.groups : []);
+  return groups.some(g => /^ignor(e|ed)$/i.test(String(g || '').trim()));
+}
+
 function findLikelyMatchesForPerson(personId, { maxResults = 8, includeDismissed = false, lowerThreshold = false } = {}) {
   const all = getPersonEntries();
   const self = all.find(e => e.person.personId === personId);
@@ -5803,6 +5810,7 @@ function findLikelyMatchesForPerson(personId, { maxResults = 8, includeDismissed
   for (const cand of all) {
     if (cand.person.personId === personId || !cand.centroid) continue;
     if (cand.named) continue; // Do not show named people in Likely Matches for Merge
+    if (hasIgnoredCategory(cand)) continue; // Do not show people from ignored categories
     const key = [personId, cand.person.personId].sort().join('|');
     const isSkipped = dismissed.has(key);
     const sim = bestClusterSimilarity(self.centroid, cand.faces, cand.centroid);
@@ -5832,7 +5840,8 @@ function dismissMergePair(idA, idB) {
 
 function findSuggestedMerges(entries, maxPairs = 8) {
   if (entries.length < 2) return [];
-  const pool = [...entries.filter(e => e.named), ...entries.filter(e => !e.named)].slice(0, 220);
+  const eligible = entries.filter(e => !hasIgnoredCategory(e));
+  const pool = [...eligible.filter(e => e.named), ...eligible.filter(e => !e.named)].slice(0, 220);
   const dismissed = loadDismissedMerges();
   const minSim = Math.max(0.45, state.faceThreshold - 0.14);
   const pairs = [];
@@ -7949,7 +7958,7 @@ async function renderPeopleView(cs = $('contentScroll')) {
           <button type="button" class="btn-icon" id="btnCloseNamedPane" style="width:24px;height:24px;font-size:14px;" title="Close named people pane">✕</button>
         </div>
         <div style="position:relative;">
-          <input id="pmaSearch" class="text-input" style="height:30px;font-size:12px;padding-right:24px;" placeholder="Search named people…" value="${escHtml(state.namedPaneSearch)}" autocomplete="off" />
+          <input id="pmaSearch" class="text-input" style="height:30px;font-size:12px;padding-right:24px;" placeholder="Search name or category (e.g. family)…" value="${escHtml(state.namedPaneSearch)}" autocomplete="off" />
           <button type="button" id="pmaSearchClear" style="position:absolute;right:5px;top:50%;transform:translateY(-50%);width:20px;height:20px;border-radius:50%;color:var(--text-muted);display:${state.namedPaneSearch ? 'flex' : 'none'};align-items:center;justify-content:center;" title="Clear">×</button>
         </div>
         <div id="pmaList" style="display:flex;flex-direction:column;gap:6px;"></div>
@@ -8184,20 +8193,35 @@ async function renderPeopleView(cs = $('contentScroll')) {
     .filter(e => e.named)
     .sort((a, b) => (b.faces.length - a.faces.length) || (b.photoCount - a.photoCount) || (a.person.name || '').localeCompare(b.person.name || ''));
 
+  const allSortedForPane = [...allEntries]
+    .sort((a, b) => (b.named - a.named) || (b.faces.length - a.faces.length) || (b.photoCount - a.photoCount) || (a.person.name || '').localeCompare(b.person.name || ''));
+
   const renderNamedPaneList = () => {
     const pmaList = $('pmaList');
     if (!pmaList || !state.showNamedPane) return;
     const nq = (state.namedPaneSearch || '').trim().toLowerCase();
+    const nqTerms = nq ? nq.split(/\s+/).filter(Boolean) : [];
     const filteredNamed = nq
-      ? namedSortedAll.filter(e => (e.person.name || '').toLowerCase().includes(nq) || e.groups.some(g => g.toLowerCase().includes(nq)))
+      ? allSortedForPane.filter(e => {
+          const cats = Array.isArray(e.groups) ? e.groups : (Array.isArray(e.person?.groups) ? e.person.groups : []);
+          const catMatch = cats.some(g => g.toLowerCase().includes(nq));
+          if (catMatch) return true;
+          if (!e.named) return false;
+          const hay = `${e.person.name || ''} ${cats.join(' ')}`.toLowerCase();
+          return nqTerms.every(t => hay.includes(t));
+        })
       : namedSortedAll;
     const selCount = state.selectedPeopleIds.size;
     const pmaSub = $('pmaSub');
-    if (pmaSub) pmaSub.textContent = selCount ? `Merge ${fmtNum(selCount)} selected into:` : 'Select people on left to merge';
+    if (pmaSub) {
+      pmaSub.textContent = selCount
+        ? `Merge ${fmtNum(selCount)} selected into:${nq ? ` (${fmtNum(filteredNamed.length)} match)` : ''}`
+        : (nq ? `${fmtNum(filteredNamed.length)} matching ${filteredNamed.length === 1 ? 'person' : 'people'}` : 'Select people on left to merge');
+    }
 
     pmaList.innerHTML = '';
     if (!filteredNamed.length) {
-      pmaList.innerHTML = `<div style="font-size:12px;color:var(--text-muted);padding:8px 2px;">${nq ? 'No matching named people.' : 'No named people yet.'}</div>`;
+      pmaList.innerHTML = `<div style="font-size:12px;color:var(--text-muted);padding:8px 2px;">${nq ? 'No matching people or categories.' : 'No named people yet.'}</div>`;
       return;
     }
     const frag = document.createDocumentFragment();
@@ -8206,11 +8230,13 @@ async function renderPeopleView(cs = $('contentScroll')) {
       row.className = 'pma-item';
       row.dataset.npid = np.person.personId;
       const canMerge = selCount >= 1 && !state.selectedPeopleIds.has(np.person.personId);
+      const cats = Array.isArray(np.groups) ? np.groups : [];
+      const catSuffix = cats.length ? ` · ${escHtml(cats.join(', '))}` : '';
       row.innerHTML = `
         <img src="${np.avatarUrl}" loading="lazy" decoding="async" alt="" style="cursor:pointer;" title="Open ${escHtml(np.person.name)}" />
         <div class="pma-meta" style="cursor:pointer;" title="Open ${escHtml(np.person.name)}">
           <div class="pma-name">${escHtml(np.person.name)}</div>
-          <div class="pma-sub">${fmtNum(np.faces.length)} faces · ${fmtNum(np.photoCount)} photos</div>
+          <div class="pma-sub">${fmtNum(np.faces.length)} faces · ${fmtNum(np.photoCount)} photos${catSuffix}</div>
         </div>
         <button type="button" class="btn btn-sm btn-primary" data-pma-merge ${canMerge ? '' : 'disabled'} style="display:${selCount >= 1 ? 'inline-flex' : 'none'};height:26px;padding:0 8px;font-size:11px;">Merge</button>`;
       const openPerson = () => { state.personDetailTab = 'photos'; setView('personDetail', { activePersonId: np.person.personId }); };
@@ -10058,6 +10084,8 @@ function renderLightboxInfo() {
   const panel = $('lbInfoPanel');
   const rootName = state.rootsById.get(rec.rootId)?.name || '';
   const faces = Array.from(state.facesByFile.get(rec.id) || []).map(fid => state.facesById.get(fid)).filter(Boolean);
+  const activeFacesInPhoto = faces.filter(f => !f.ignored);
+  const ignoredFacesInPhoto = faces.filter(f => f.ignored);
   const albumNames = (rec.albums || []).map(aid => state.albumsById.get(aid)).filter(Boolean);
 
   panel.innerHTML = `
@@ -10083,7 +10111,7 @@ function renderLightboxInfo() {
 
     <div class="info-block">
       <div class="info-label">
-        <span>People in ${rec.type === 'video' ? 'Video' : 'Photo'} (${faces.length})</span>
+        <span>People in ${rec.type === 'video' ? 'Video' : 'Photo'} (${activeFacesInPhoto.length})</span>
         ${(rec.type === 'video' || (rec.type === 'image' && NATIVE_IMG_EXTS.has(rec.ext))) ? `<button class="btn-sm btn-outline" id="lbScanThis" style="height:22px;padding:0 7px;font-size:11px;" ${state.faceStatusMap.get(rec.id)==='scanning'?'disabled':''}>${state.faceStatusMap.get(rec.id)==='scanning' ? 'Scanning…' : (rec.faceScanned ? 'Rescan' : 'Scan now')}</button>` : ''}
       </div>
       ${faces.length ? `<div style="display:flex;flex-direction:column;gap:7px;" id="lbFaceList"></div>` : `<span style="font-size:12px;color:var(--text-muted);">${state.faceStatusMap.get(rec.id)==='scanning' ? 'Detecting faces locally in Web Worker…' : (rec.faceScanned ? 'No faces detected' : 'Not scanned for faces yet')}</span>`}
@@ -10202,23 +10230,27 @@ function renderLightboxInfo() {
 
   const fList = $('lbFaceList');
   if (fList) {
-    // Precompute person centroids once for fast top-3 suggestions
-    const allPeopleEntries = getPersonEntries();
-    for (const f of faces) {
+    // Precompute person centroids once for fast top-3 suggestions (excluding ignored-category profiles)
+    const allPeopleEntries = getPersonEntries().filter(e => !hasIgnoredCategory(e));
+
+    const buildLbFaceChip = f => {
       const p = f.personId ? state.peopleById.get(f.personId) : null;
+      const isMatched = !f.ignored && !!(p && isNamedPerson(p));
       const chip = document.createElement('div');
       chip.className = 'lb-face-chip';
       chip.style.flexDirection = 'column';
       chip.style.alignItems = 'stretch';
       chip.style.gap = '6px';
       chip.innerHTML = `
-        <img src="${getFaceThumbUrl(f)}" alt="" />
-        <div class="lb-face-meta">
-          <strong>${f.ignored ? 'Ignored (Not Tracked)' : escHtml(p ? p.name : 'Unassigned')}</strong>
-          <div class="lb-face-btns" style="margin-top:4px;">
-            ${!f.ignored && p ? `<button class="btn-sm btn-outline" style="height:22px;padding:0 6px;font-size:11px;" data-openp>Open</button>` : ''}
-            <button class="btn-sm btn-tonal" style="height:22px;padding:0 6px;font-size:11px;" data-movep>Move…</button>
-            <button class="btn-sm btn-outline" style="height:22px;padding:0 6px;font-size:11px;" data-ignp>${f.ignored ? 'Restore' : 'Ignore'}</button>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <img src="${getFaceThumbUrl(f)}" alt="" />
+          <div class="lb-face-meta">
+            <strong>${f.ignored ? 'Ignored (Not Tracked)' : escHtml(p ? p.name : 'Unassigned')}</strong>
+            <div class="lb-face-btns" style="margin-top:4px;">
+              ${!f.ignored && p ? `<button class="btn-sm btn-outline" style="height:22px;padding:0 6px;font-size:11px;" data-openp>Open</button>` : ''}
+              <button class="btn-sm btn-tonal" style="height:22px;padding:0 6px;font-size:11px;" data-movep>Move…</button>
+              <button class="btn-sm btn-outline" style="height:22px;padding:0 6px;font-size:11px;" data-ignp>${f.ignored ? 'Restore' : 'Ignore'}</button>
+            </div>
           </div>
         </div>`;
       if (chip.querySelector('[data-openp]')) chip.querySelector('[data-openp]').onclick = () => {
@@ -10242,8 +10274,8 @@ function renderLightboxInfo() {
         else await ignoreFacesByIds([f.faceId], 'manual');
         renderLightboxInfo();
       };
-            // Top 3 suggestions for this face (sorted by similarity, preferring named profiles)
-      if (!f.ignored && f.descriptor && f.descriptor.length) {
+      // Top 3 suggestions ONLY for unmatched (unnamed) active faces
+      if (!f.ignored && !isMatched && f.descriptor && f.descriptor.length) {
         const cands = allPeopleEntries
           .filter(e => e.person.personId !== f.personId && e.centroid)
           .map(e => ({ entry: e, sim: bestClusterSimilarity(f.descriptor, e.faces, e.centroid) }))
@@ -10269,7 +10301,27 @@ function renderLightboxInfo() {
           chip.appendChild(sugRow);
         }
       }
-      fList.appendChild(chip);
+      return chip;
+    };
+
+    // Active faces first (matched named faces, then unnamed)
+    const sortedActive = [...activeFacesInPhoto].sort((a, b) => {
+      const an = a.personId && isNamedPerson(state.peopleById.get(a.personId)) ? 1 : 0;
+      const bn = b.personId && isNamedPerson(state.peopleById.get(b.personId)) ? 1 : 0;
+      return bn - an;
+    });
+    for (const f of sortedActive) fList.appendChild(buildLbFaceChip(f));
+
+    // Ignored faces grouped at the very last as "Ignored (N)"
+    if (ignoredFacesInPhoto.length) {
+      const det = document.createElement('details');
+      det.style.cssText = 'margin-top:4px;border:1px solid var(--border);border-radius:8px;padding:6px 8px;background:var(--bg);';
+      det.innerHTML = `<summary style="cursor:pointer;font-size:12px;font-weight:600;color:var(--text-muted);user-select:none;">Ignored (${fmtNum(ignoredFacesInPhoto.length)})</summary>`;
+      const ignWrap = document.createElement('div');
+      ignWrap.style.cssText = 'display:flex;flex-direction:column;gap:6px;margin-top:7px;';
+      for (const f of ignoredFacesInPhoto) ignWrap.appendChild(buildLbFaceChip(f));
+      det.appendChild(ignWrap);
+      fList.appendChild(det);
     }
   }
 }
