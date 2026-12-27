@@ -582,7 +582,7 @@
   /* v21: Floating/fixed merge bar, instant right pane on 1+ selection, closable suggestions, toggleable Find Similar */
   .merge-bar.floating-bar {
     position: fixed;
-    left: calc(var(--sidebar-w) + 18px);
+    left: calc(var(--sidebar-w) + 20px);
     bottom: 14px;
     transform: none;
     z-index: 42;
@@ -590,14 +590,17 @@
     display: inline-flex;
     flex-wrap: nowrap;
     white-space: nowrap;
-    width: auto;
-    max-width: calc(100vw - var(--sidebar-w) - 36px);
+    width: fit-content;
+    max-width: calc(70vw - var(--sidebar-w) - 24px);
     overflow-x: auto;
-    background: var(--bg-active);
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
+    background: rgba(23, 26, 33, 0.72);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
     box-shadow: var(--shadow-lg);
     padding: 6px 12px;
+  }
+  [data-theme="light"] .merge-bar.floating-bar {
+    background: rgba(255, 255, 255, 0.78);
   }
   .merge-bar.floating-bar .row-flex {
     flex-wrap: nowrap;
