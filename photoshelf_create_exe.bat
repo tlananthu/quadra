@@ -1,0 +1,1 @@
+pyinstaller --onedir --noconsole --name PhotoShelf --add-data "photoshelf.html;." photoshelf_app.py

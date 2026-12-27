@@ -1,1 +1,14 @@
 js/Untitled-1.js
+
+photoshelf_data/
+photoshelf-full-dump*.json
+build/
+dist/
+*.spec
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+Thumbs.db
+.DS_Store
+.vscode/
