@@ -40,7 +40,7 @@ except ImportError:
     np = None
     HAS_CV2 = False
 
-APP_VERSION = 'v7 Qt'
+APP_VERSION = 'v8 Qt'
 IMAGE_EXTS = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif', 'tif', 'tiff'}
 VIDEO_EXTS = {'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', '3gp', 'mts', 'm2ts'}
 IGNORED_DIRS = {'_trash', '$recycle.bin', 'system volume information', '.thumbnails', '.trashes', '@eadir'}
@@ -781,6 +781,25 @@ class ScanWorker(QThread):
                 except OSError:
                     continue
 
+                if name.lower().startswith('.trash'):
+                    trash_rel = f'_Trash/{rel_path}'
+                    dst = os.path.normpath(os.path.join(root_path, '_Trash', rel_path))
+                    try:
+                        os.makedirs(os.path.dirname(dst), exist_ok=True)
+                        shutil.move(full_path, dst)
+                        mtime_ms = int(st.st_mtime * 1000)
+                        ftype = 'video' if ext in VIDEO_EXTS else 'image'
+                        with get_db() as conn:
+                            conn.execute('''
+                                INSERT INTO files
+                                (id, rootId, relPath, name, folder, ext, type, size, lastModified, dateTaken, trashed, trashPath)
+                                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+                                ON CONFLICT(id) DO UPDATE SET trashed=1, trashPath=excluded.trashPath
+                            ''', (fid, root_id, rel_path, name, folder, ext, ftype, st.st_size, mtime_ms, mtime_ms, trash_rel))
+                    except Exception:
+                        pass
+                    continue
+
                 mtime_ms = int(st.st_mtime * 1000)
                 prev = existing_map.get(fid)
                 if prev and prev[0] == st.st_size and prev[1] == mtime_ms:
@@ -1400,7 +1419,8 @@ class GroupedPhotoView(QAbstractScrollArea):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.thumb_cache.ready.connect(lambda _fid: self.viewport().update())
 
-    def set_items(self, items, group_by=None):
+    def set_items(self, items, group_by=None, reset_scroll=False):
+        prev_scroll = self.verticalScrollBar().value()
         self.items = list(items)
         self.id_to_idx = {r['id']: i for i, r in enumerate(self.items)}
         valid = set(self.id_to_idx.keys())
@@ -1408,7 +1428,11 @@ class GroupedPhotoView(QAbstractScrollArea):
         if group_by is not None:
             self.group_by = group_by
         self._rebuild_layout()
-        self.verticalScrollBar().setValue(0)
+        if reset_scroll:
+            self.verticalScrollBar().setValue(0)
+        else:
+            sb = self.verticalScrollBar()
+            sb.setValue(min(prev_scroll, sb.maximum()))
         self.viewport().update()
         self.selection_changed.emit()
 
@@ -2609,6 +2633,10 @@ class LightboxDialog(QDialog):
         self.lbl_people_info = QLabel()
         self.lbl_people_info.setWordWrap(True)
         info_lay.addWidget(self.lbl_people_info)
+        self.btn_fix_face = QPushButton('Not This Person / Fix Face...')
+        self.btn_fix_face.setVisible(False)
+        self.btn_fix_face.clicked.connect(self._fix_face_in_lightbox)
+        info_lay.addWidget(self.btn_fix_face)
 
         info_lay.addWidget(QLabel('Notes / Description:'))
         self.notes_edit = QTextEdit()
@@ -2736,11 +2764,36 @@ class LightboxDialog(QDialog):
         )
         p_names = self.main_win.people_names_for_file(rec['id'])
         self.lbl_people_info.setText('<b>People:</b> ' + (', '.join(p_names) if p_names else 'None'))
+        self.btn_fix_face.setVisible(len(p_names) > 0)
         self.notes_edit.setPlainText(rec.get('notes') or '')
         tags = rec.get('tags') or []
         self.lbl_tags_info.setText('<b>Tags:</b> ' + (', '.join(f'#{t}' for t in tags) if tags else 'None'))
         albs = [self.main_win.albums_by_id[a]['name'] for a in (rec.get('albums') or []) if a in self.main_win.albums_by_id]
         self.lbl_albums_info.setText('<b>Albums:</b> ' + (', '.join(albs) if albs else 'None'))
+
+    def _fix_face_in_lightbox(self):
+        rec = self._current()
+        if not rec:
+            return
+        pids = []
+        seen = set()
+        for fid in self.main_win.faces_by_file.get(rec['id'], []):
+            fc = self.main_win.faces_by_id.get(fid)
+            if fc and fc.get('personId') in self.main_win.people_by_id and fc['personId'] not in seen:
+                seen.add(fc['personId'])
+                pids.append(fc['personId'])
+        if not pids:
+            return
+        if len(pids) == 1:
+            pid = pids[0]
+        else:
+            names = [self.main_win.people_by_id[p]['name'] for p in pids]
+            chosen, ok = QInputDialog.getItem(self, 'Select Wrong Person', 'Which identified person is incorrect?', names, 0, False)
+            if not ok:
+                return
+            pid = pids[names.index(chosen)]
+        self.main_win.remove_person_from_files(pid, [rec])
+        self._refresh_info(rec)
 
     def _toggle_hide(self):
         rec = self._current()
@@ -2980,7 +3033,8 @@ class PhotoShelfWindow(QMainWindow):
         self._build_ui()
         self._apply_theme(True)
         self.load_from_db()
-        QTimer.singleShot(350, self.start_thumb_pregen)
+        QTimer.singleShot(200, self._sweep_dot_trash_files)
+        QTimer.singleShot(500, self.start_thumb_pregen)
 
     def _build_ui(self):
         central = QWidget()
@@ -3287,6 +3341,11 @@ class PhotoShelfWindow(QMainWindow):
         self.lbl_sel_cnt.setStyleSheet('font-weight: 700;')
         bb.addWidget(self.lbl_sel_cnt)
         bb.addStretch(1)
+        self.btn_bulk_not_person = QPushButton('Not This Person')
+        self.btn_bulk_not_person.setObjectName('dangerBtn')
+        self.btn_bulk_not_person.setVisible(False)
+        self.btn_bulk_not_person.clicked.connect(self._bulk_not_this_person)
+        bb.addWidget(self.btn_bulk_not_person)
         for lbl, fn, obj in [
             ('Albums', self._bulk_albums, 'primaryBtn'),
             ('Tags', self._bulk_tags, 'tonalBtn'),
@@ -3599,9 +3658,9 @@ class PhotoShelfWindow(QMainWindow):
         self.active_category = kwargs.get('category')
         self.grid_view.clear_selection()
         self._refresh_nav_badges()
-        self.refresh_view()
+        self.refresh_view(reset_scroll=True)
 
-    def refresh_view(self):
+    def refresh_view(self, reset_scroll=False):
         self._clear_header_actions()
         v = self.current_view
         is_grid = v in ('timeline', 'favourites', 'albumDetail', 'catDetail', 'tagDetail', 'personDetail', 'placeDetail')
@@ -3704,11 +3763,12 @@ class PhotoShelfWindow(QMainWindow):
                 bg.clicked.connect(lambda _=False, k=gk: self._set_timeline_group(k))
                 self.hdr_actions.addWidget(bg)
             filtered = self._apply_filters(base)
-            self.grid_view.set_items(filtered, group_by=self.timeline_group_by)
+            self.grid_view.set_items(filtered, group_by=self.timeline_group_by, reset_scroll=reset_scroll)
             self.lbl_view_sub.setText(f'{fmt_num(len(filtered))} items across {len(self.roots_by_id)} folder(s)')
             self._sync_bulk_bar()
             return
 
+        prev_page_scroll = 0 if reset_scroll else self.scroll_page.verticalScrollBar().value()
         self.stack.setCurrentIndex(1)
         self._clear_page_layout()
         if v == 'albums':
@@ -3727,6 +3787,10 @@ class PhotoShelfWindow(QMainWindow):
             self._render_trash_page()
         elif v == 'settings':
             self._render_settings_page()
+        if not reset_scroll and prev_page_scroll > 0:
+            QTimer.singleShot(0, lambda val=prev_page_scroll: self.scroll_page.verticalScrollBar().setValue(
+                min(val, self.scroll_page.verticalScrollBar().maximum())
+            ))
 
     def _add_collage_card_grid(self, cards_spec):
         wrap = QWidget()
@@ -4716,6 +4780,7 @@ class PhotoShelfWindow(QMainWindow):
     def _sync_bulk_bar(self):
         sel = self._selected_records()
         self.bulk_bar.setVisible(len(sel) > 0 and self.stack.currentIndex() == 0)
+        self.btn_bulk_not_person.setVisible(self.current_view == 'personDetail' and len(sel) > 0)
         self.lbl_sel_cnt.setText(f'{fmt_num(len(sel))} selected')
 
     def _on_grid_open_idx(self, row_idx):
@@ -4736,6 +4801,9 @@ class PhotoShelfWindow(QMainWindow):
         menu.addAction('Add / Remove Albums...', lambda: self.open_albums_dialog(sel))
         menu.addAction('Add / Remove Tags...', lambda: self.open_tags_dialog(sel))
         menu.addAction('Toggle Favourite', lambda: self.toggle_favourite(sel))
+        if self.current_view == 'personDetail' and self.active_person_id in self.people_by_id:
+            pname = self.people_by_id[self.active_person_id]['name']
+            menu.addAction(f'Not "{pname}" (Remove / Reassign)...', lambda: self.remove_person_from_files(self.active_person_id, sel))
         all_hid = all(HIDDEN_ALBUM_ID in r['albums'] for r in sel)
         menu.addAction('Unhide from Timeline' if all_hid else 'Hide from Timeline', lambda: self.toggle_hide_photos(sel))
         menu.addAction('Export Selected...', lambda: self.export_files(sel, 'PhotoShelf_Export'))
@@ -4876,6 +4944,37 @@ class PhotoShelfWindow(QMainWindow):
         self.statusBar().showMessage(summary, 6000)
         self.load_from_db()
         self.start_thumb_pregen()
+
+
+    def _sweep_dot_trash_files(self):
+        targets = [f for f in self.active_files() if (f.get('name') or '').lower().startswith('.trash')]
+        if not targets:
+            return
+        moved, updates = 0, []
+        for rec in targets:
+            r = self.roots_by_id.get(rec['rootId'])
+            if not r:
+                continue
+            src_p = os.path.normpath(os.path.join(r['path'], rec['relPath']))
+            trash_rel = f"_Trash/{rec['relPath']}"
+            dst_p = os.path.normpath(os.path.join(r['path'], '_Trash', rec['relPath']))
+            if not os.path.isfile(src_p):
+                continue
+            try:
+                os.makedirs(os.path.dirname(dst_p), exist_ok=True)
+                shutil.move(src_p, dst_p)
+                rec['trashed'] = True
+                rec['trashPath'] = trash_rel
+                updates.append((trash_rel, rec['id']))
+                moved += 1
+            except Exception:
+                pass
+        if updates:
+            with get_db() as conn:
+                conn.executemany('UPDATE files SET trashed = 1, trashPath = ? WHERE id = ?', updates)
+            self._refresh_combos_and_sidebar()
+            self.refresh_view()
+            self.statusBar().showMessage(f'Auto-moved {fmt_num(moved)} ".trash*" file(s) to _Trash.', 6000)
 
     def start_thumb_pregen(self):
         if any(w and w.isRunning() for w in (self.scan_worker, self.pregen_worker, self.face_worker, self.things_worker)):
@@ -5250,6 +5349,103 @@ class PhotoShelfWindow(QMainWindow):
         self._refresh_nav_badges()
         self.refresh_view()
         self.statusBar().showMessage(f'Updated categories for {len(people)} person(s).', 3500)
+
+
+    def _bulk_not_this_person(self):
+        if self.current_view == 'personDetail' and self.active_person_id:
+            self.remove_person_from_files(self.active_person_id, self._selected_records())
+
+    def remove_person_from_files(self, person_id, recs):
+        if not recs or person_id not in self.people_by_id:
+            return
+        p_name = self.people_by_id[person_id]['name']
+        file_ids = {r['id'] for r in recs}
+        target_faces = [
+            fc for fc in self.faces_by_id.values()
+            if fc.get('personId') == person_id and fc.get('fileId') in file_ids
+        ]
+        if not target_faces:
+            return
+
+        dlg = QDialog(self)
+        dlg.setWindowTitle(f'Not "{p_name}"')
+        dlg.resize(410, 175)
+        vl = QVBoxLayout(dlg)
+        vl.setSpacing(10)
+        lbl = QLabel(f'Remove <b>{fmt_num(len(target_faces))}</b> face(s) in <b>{fmt_num(len(file_ids))}</b> photo(s) from <b>{p_name}</b>?')
+        lbl.setWordWrap(True)
+        vl.addWidget(lbl)
+        vl.addWidget(QLabel('<span style="color:#98a2b3;">Choose what to do with the removed face(s):</span>'))
+
+        choice = {'action': None}
+        row = QHBoxLayout()
+        b_re = QPushButton('Reassign Person...')
+        b_re.setObjectName('primaryBtn')
+        b_re.clicked.connect(lambda: (choice.update(action='reassign'), dlg.accept()))
+        b_new = QPushButton('Move to New Person')
+        b_new.setObjectName('tonalBtn')
+        b_new.clicked.connect(lambda: (choice.update(action='new'), dlg.accept()))
+        b_ign = QPushButton('Ignore Face')
+        b_ign.setObjectName('dangerBtn')
+        b_ign.clicked.connect(lambda: (choice.update(action='ignore'), dlg.accept()))
+        b_can = QPushButton('Cancel')
+        b_can.clicked.connect(dlg.reject)
+        for b in (b_re, b_new, b_ign, b_can):
+            row.addWidget(b)
+        vl.addLayout(row)
+
+        if dlg.exec() != QDialog.DialogCode.Accepted or not choice['action']:
+            return
+
+        act = choice['action']
+        face_ids = [fc['faceId'] for fc in target_faces]
+
+        if act == 'ignore':
+            with get_db() as conn:
+                conn.executemany('UPDATE faces SET ignored = 1, personId = NULL WHERE faceId = ?', [(fid,) for fid in face_ids])
+            msg = f'Ignored {fmt_num(len(face_ids))} face(s) removed from "{p_name}".'
+        elif act == 'reassign':
+            entries = self._active_people_entries()
+            src_vec = None
+            if np is not None and target_faces[0].get('embedding'):
+                try:
+                    src_vec = np.array(json.loads(target_faces[0]['embedding']), dtype=np.float32)
+                except Exception:
+                    src_vec = None
+            pdlg = PersonPickerDialog(
+                'Reassign Face(s) To...',
+                'Choose the correct person for the removed face(s).',
+                entries,
+                exclude_ids=[person_id],
+                source_vec=src_vec,
+                confirm_label='Assign To Selected',
+                parent=self
+            )
+            if pdlg.exec() != QDialog.DialogCode.Accepted or not pdlg.selected_pid:
+                return
+            new_pid = pdlg.selected_pid
+            with get_db() as conn:
+                conn.executemany('UPDATE faces SET personId = ? WHERE faceId = ?', [(new_pid, fid) for fid in face_ids])
+            msg = f'Reassigned {fmt_num(len(face_ids))} face(s) to "{self.people_by_id[new_pid]["name"]}".'
+        else:
+            max_num = 0
+            for p in self.people_by_id.values():
+                nm = p['name'] or ''
+                if nm.startswith('Person ') and nm[7:].isdigit():
+                    max_num = max(max_num, int(nm[7:]))
+            new_pid = 'person_' + hashlib.md5(f'{face_ids[0]}_{time.time()}'.encode('utf-8')).hexdigest()[:10]
+            new_name = f'Person {max_num + 1}'
+            with get_db() as conn:
+                conn.execute(
+                    'INSERT INTO people (personId, name, coverFaceId, categories, ignored, createdAt) VALUES (?, ?, ?, "[]", 0, ?)',
+                    (new_pid, new_name, face_ids[0], int(time.time() * 1000))
+                )
+                conn.executemany('UPDATE faces SET personId = ? WHERE faceId = ?', [(new_pid, fid) for fid in face_ids])
+            msg = f'Moved {fmt_num(len(face_ids))} face(s) to new cluster "{new_name}".'
+
+        self.grid_view.clear_selection()
+        self.load_from_db()
+        self.statusBar().showMessage(msg, 5000)
 
     def _bulk_albums(self): self.open_albums_dialog(self._selected_records())
     def _bulk_tags(self): self.open_tags_dialog(self._selected_records())
