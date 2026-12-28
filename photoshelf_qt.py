@@ -40,7 +40,7 @@ except ImportError:
     np = None
     HAS_CV2 = False
 
-APP_VERSION = 'v8 Qt'
+APP_VERSION = 'v9 Qt'
 IMAGE_EXTS = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif', 'tif', 'tiff'}
 VIDEO_EXTS = {'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', '3gp', 'mts', 'm2ts'}
 IGNORED_DIRS = {'_trash', '$recycle.bin', 'system volume information', '.thumbnails', '.trashes', '@eadir'}
@@ -100,7 +100,10 @@ THING_TAG_MAP = {
     'sheep': ('animals', 'animal:sheep'),
     'pottedplant': ('flowers', 'flower:plant'),
 }
-AUTO_TAG_SET = {'vehicles', 'animals', 'flowers', 'screenshot', 'document'} | {
+AUTO_TAG_SET = {
+    'vehicles', 'animals', 'flowers', 'screenshot', 'document',
+    'id_document', 'id:aadhaar', 'id:pan', 'id:license', 'id:passport', 'id:voter_id', 'id:card'
+} | {
     v[1] for v in THING_TAG_MAP.values()
 }
 
@@ -299,19 +302,101 @@ def parse_exif_info(full_path, ext):
 
 
 def rule_auto_tags(name, folder, ext, camera, width, height):
-    tags = []
+    tags = set()
     n = (name or '').lower()
     f = (folder or '').lower()
-    if any(k in n for k in ('screenshot', 'screen_shot', 'screencap', 'snip')) or 'screenshot' in f:
-        tags.append('screenshot')
+    hay = f'{n} {f}'
+
+    # Screenshots
+    if any(k in hay for k in ('screenshot', 'screen_shot', 'screencap', 'screen_capture', 'snip', 'screenshots')):
+        tags.add('screenshot')
     elif ext == 'png' and not camera and width and height:
         ratio = max(width, height) / max(1, min(width, height))
-        if 1.55 <= ratio <= 2.35 and min(width, height) >= 480:
-            tags.append('screenshot')
-    if any(k in n for k in ('receipt', 'invoice', 'bill', 'ticket', 'document', 'scan', 'certificate', 'statement', 'passport')):
-        tags.append('document')
-    elif any(k in f for k in ('document', 'scan', 'receipt', 'invoice', 'bills')):
-        tags.append('document')
+        if 1.50 <= ratio <= 2.35 and min(width, height) >= 480:
+            tags.add('screenshot')
+
+    # ID Documents (Aadhaar, PAN, License, Passport, Voter ID, generic ID cards)
+    id_rules = [
+        ('id:aadhaar', ('aadhaar', 'aadhar', 'uidai', 'eaadhaar', 'e-aadhaar')),
+        ('id:pan', ('pancard', 'pan_card', 'pan-card', 'pan card', 'incometax', 'nsdl_pan')),
+        ('id:license', ('license', 'licence', 'driving_lic', 'driving lic', 'dl_front', 'dl_back', 'driver_lic')),
+        ('id:passport', ('passport', 'visa_page')),
+        ('id:voter_id', ('voter', 'epic_card', 'election_id')),
+        ('id:card', ('id_card', 'idcard', 'id-card', 'identity', 'ration_card', 'rc_book', 'rc_card', 'health_card', 'employee_id', 'student_id', 'smart_card')),
+    ]
+    for sub_tag, kws in id_rules:
+        if any(k in hay for k in kws):
+            tags.add('id_document')
+            tags.add('document')
+            tags.add(sub_tag)
+
+    # General Documents
+    doc_kws = (
+        'receipt', 'invoice', 'bill', 'ticket', 'document', 'scan', 'certificate',
+        'statement', 'letter', 'form', 'cheque', 'check', 'agreement', 'policy',
+        'marksheet', 'resume', 'camscanner', 'adobescan', 'doc_', 'tax', 'bank', 'payslip'
+    )
+    if any(k in n for k in doc_kws) or any(k in f for k in ('document', 'docs', 'scan', 'receipt', 'invoice', 'bills', 'id', 'ids', 'kyc', 'certificates')):
+        tags.add('document')
+
+    return sorted(tags)
+
+
+def detect_visual_doc_tags(img_path, ext, camera, width, height, has_face=False):
+    """Offline visual heuristic (OpenCV) to detect paper documents, screenshots, and ID cards."""
+    tags = set()
+    if not HAS_CV2 or not img_path or not os.path.isfile(img_path):
+        return tags
+    try:
+        bgr = cv2.imread(img_path)
+        if bgr is None or bgr.size == 0:
+            return tags
+        h, w = bgr.shape[:2]
+        if w < 64 or h < 64:
+            return tags
+        scale = min(1.0, 320.0 / max(w, h))
+        if scale < 1.0:
+            bgr = cv2.resize(bgr, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_AREA)
+
+        hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
+        gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+        sat = hsv[:, :, 1]
+        val = hsv[:, :, 2]
+
+        # Paper / bright low-saturation ratio
+        paper_mask = (val > 175) & (sat < 45)
+        paper_ratio = float(np.mean(paper_mask))
+        low_sat_ratio = float(np.mean(sat < 55))
+
+        # High-frequency text-like edges
+        edges = cv2.Canny(gray, 80, 180)
+        edge_density = float(np.mean(edges > 0))
+
+        # Sharp horizontal/vertical UI lines (screenshots)
+        if not camera and width and height:
+            ratio = max(width, height) / max(1, min(width, height))
+            if ext in ('png', 'webp', 'jpg', 'jpeg') and 1.60 <= ratio <= 2.30 and min(width, height) >= 480:
+                # Screenshots often have very uniform flat color bands
+                lap_var = float(cv2.Laplacian(gray, cv2.CV_64F).var())
+                flat_ratio = float(np.mean(edges == 0))
+                if flat_ratio > 0.84 and lap_var > 40:
+                    if ext == 'png' or (paper_ratio > 0.48 and edge_density > 0.03):
+                        tags.add('screenshot')
+
+        # Document heuristic: bright paper background + text-like edges
+        is_doc = (paper_ratio > 0.52 and 0.025 <= edge_density <= 0.24) or (
+            low_sat_ratio > 0.72 and paper_ratio > 0.40 and 0.035 <= edge_density <= 0.22
+        )
+        if is_doc and 'screenshot' not in tags:
+            tags.add('document')
+            # ID card heuristic: document + standard card aspect ratio (~1.42–1.72) or face present on card
+            if width and height:
+                ar = max(width, height) / max(1, min(width, height))
+                if has_face and 1.25 <= ar <= 1.85:
+                    tags.add('id_document')
+                    tags.add('id:card')
+    except Exception:
+        pass
     return tags
 
 
@@ -551,7 +636,8 @@ def init_db():
                 placeState TEXT DEFAULT '',
                 placeCountry TEXT DEFAULT '',
                 faceScanned INTEGER DEFAULT 0,
-                thingsScanned INTEGER DEFAULT 0
+                thingsScanned INTEGER DEFAULT 0,
+                docScanned INTEGER DEFAULT 0
             );
             CREATE TABLE IF NOT EXISTS albums (
                 albumId TEXT PRIMARY KEY,
@@ -602,6 +688,7 @@ def init_db():
             ('placeCountry', "TEXT DEFAULT ''"),
             ('faceScanned', 'INTEGER DEFAULT 0'),
             ('thingsScanned', 'INTEGER DEFAULT 0'),
+            ('docScanned', 'INTEGER DEFAULT 0'),
         ]
         for col, col_def in migrations:
             if col not in cols:
@@ -1313,6 +1400,93 @@ class ThingsScanWorker(QThread):
 
         self.finished_things.emit(
             f'Things scan {"stopped" if self._cancel else "complete"}: auto-tagged {fmt_num(tagged_photos)} photo(s){model_warn}.'
+        )
+
+
+
+
+class DocScanWorker(QThread):
+    progress = Signal(str, str, int, int, str)
+    finished_docs = Signal(str)
+
+    def __init__(self, rescan=False, gentle_delay=0.0):
+        super().__init__()
+        self.rescan = rescan
+        self.gentle_delay = gentle_delay
+        self._cancel = False
+
+    def cancel(self):
+        self._cancel = True
+
+    def run(self):
+        with get_db() as conn:
+            if self.rescan:
+                conn.execute('UPDATE files SET docScanned = 0')
+            rows = conn.execute('''
+                SELECT f.id, f.name, f.folder, f.ext, f.camera, f.width, f.height, f.tags, r.path AS rootPath, f.relPath
+                FROM files f
+                JOIN roots r ON r.rootId = f.rootId
+                WHERE f.trashed = 0 AND f.type = 'image' AND COALESCE(f.docScanned, 0) = 0
+                ORDER BY f.dateTaken DESC
+            ''').fetchall()
+            face_files = {
+                r['fileId'] for r in conn.execute('SELECT DISTINCT fileId FROM faces WHERE ignored = 0').fetchall()
+            }
+
+        if not rows:
+            self.finished_docs.emit('All photos are already scanned for documents, screenshots & IDs.')
+            return
+
+        total = len(rows)
+        tagged_cnt = 0
+        batch = []
+        last_emit = 0.0
+
+        for idx, r in enumerate(rows, 1):
+            if self._cancel:
+                break
+            fp = os.path.normpath(os.path.join(r['rootPath'], r['relPath']))
+            cur_tags = set(parse_json_list(r['tags']))
+            before = len(cur_tags)
+
+            for t in rule_auto_tags(r['name'], r['folder'], r['ext'], r['camera'], r['width'], r['height']):
+                cur_tags.add(t)
+
+            if os.path.isfile(fp):
+                tpath = ensure_thumb_file(r['id'], fp) or fp
+                vtags = detect_visual_doc_tags(
+                    tpath, r['ext'], r['camera'], r['width'], r['height'],
+                    has_face=(r['id'] in face_files)
+                )
+                cur_tags.update(vtags)
+
+            if len(cur_tags) > before:
+                tagged_cnt += 1
+            batch.append((json.dumps(sorted(cur_tags)), r['id']))
+
+            if len(batch) >= 60:
+                with get_db() as conn:
+                    conn.executemany('UPDATE files SET tags = ?, docScanned = 1 WHERE id = ?', batch)
+                batch.clear()
+            if self.gentle_delay > 0:
+                time.sleep(self.gentle_delay)
+
+            now = time.monotonic()
+            if idx == 1 or idx == total or (now - last_emit) >= 0.18:
+                last_emit = now
+                tp = thumb_path_for(r['id'])
+                self.progress.emit(
+                    'Scanning Docs, Screenshots & IDs',
+                    f'{fmt_num(idx)} / {fmt_num(total)} · {fmt_num(tagged_cnt)} tagged · {r["name"]}',
+                    idx, total, tp if os.path.exists(tp) else ''
+                )
+
+        if batch:
+            with get_db() as conn:
+                conn.executemany('UPDATE files SET tags = ?, docScanned = 1 WHERE id = ?', batch)
+
+        self.finished_docs.emit(
+            f'Docs & IDs scan {"stopped" if self._cancel else "complete"}: tagged {fmt_num(tagged_cnt)} photo(s).'
         )
 
 
@@ -3019,6 +3193,7 @@ class PhotoShelfWindow(QMainWindow):
         self.pregen_worker = None
         self.face_worker = None
         self.things_worker = None
+        self.doc_worker = None
         self.place_worker = None
         self.dup_worker = None
 
@@ -3902,6 +4077,11 @@ class PhotoShelfWindow(QMainWindow):
 
     def _render_tags_page(self):
         self.lbl_view_title.setText('Tags & Things')
+        b_scan_docs = QPushButton('Scan Docs & IDs')
+        b_scan_docs.setObjectName('tonalBtn')
+        b_scan_docs.clicked.connect(lambda: self.start_doc_scan(rescan=True))
+        self.hdr_actions.addWidget(b_scan_docs)
+
         b_scan_things = QPushButton('Scan Things (AI)')
         b_scan_things.setObjectName('primaryBtn')
         b_scan_things.clicked.connect(self.start_things_scan)
@@ -4435,20 +4615,44 @@ class PhotoShelfWindow(QMainWindow):
         b_all.clicked.connect(lambda: self.restore_from_trash(trashed))
         self.hdr_actions.addWidget(b_all)
 
-        tbl = QTableWidget(len(trashed), 5)
-        tbl.setHorizontalHeaderLabels(['File', 'Source', 'Original Folder', 'Size', ''])
-        tbl.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        tbl.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        tbl = QTableWidget(len(trashed), 6)
+        tbl.setHorizontalHeaderLabels(['Preview', 'File', 'Source', 'Original Folder', 'Size', ''])
+        tbl.verticalHeader().setVisible(False)
+        tbl.setColumnWidth(0, 76)
+        tbl.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        tbl.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
         tbl.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        tbl.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        tbl.cellDoubleClicked.connect(lambda r, _c, items=list(trashed): LightboxDialog(self, items, r).exec())
         for row, rec in enumerate(trashed):
+            tbl.setRowHeight(row, 70)
+            thumb_lbl = QLabel()
+            thumb_lbl.setFixedSize(62, 62)
+            thumb_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            thumb_lbl.setStyleSheet('border-radius: 6px; background: #1f242e;')
+            tpath = thumb_path_for(rec['id'])
+            if not os.path.exists(tpath):
+                tpath = ensure_thumb_file(rec['id'], self.full_path_for(rec)) or ''
+            if tpath and os.path.exists(tpath):
+                pm = QPixmap(tpath)
+                if not pm.isNull():
+                    thumb_lbl.setPixmap(pm.scaled(62, 62, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation))
+            else:
+                thumb_lbl.setText('▶' if rec['type'] == 'video' else rec['ext'].upper())
+            tw = QWidget()
+            tl = QHBoxLayout(tw)
+            tl.setContentsMargins(6, 4, 6, 4)
+            tl.addWidget(thumb_lbl)
+            tbl.setCellWidget(row, 0, tw)
+
             rname = self.roots_by_id.get(rec['rootId'], {}).get('name', '')
-            tbl.setItem(row, 0, QTableWidgetItem(rec['name']))
-            tbl.setItem(row, 1, QTableWidgetItem(rname))
-            tbl.setItem(row, 2, QTableWidgetItem(rec['folder']))
-            tbl.setItem(row, 3, QTableWidgetItem(fmt_bytes(rec['size'])))
+            tbl.setItem(row, 1, QTableWidgetItem(rec['name']))
+            tbl.setItem(row, 2, QTableWidgetItem(rname))
+            tbl.setItem(row, 3, QTableWidgetItem(rec['folder']))
+            tbl.setItem(row, 4, QTableWidgetItem(fmt_bytes(rec['size'])))
             btn = QPushButton('Restore')
             btn.clicked.connect(lambda _=False, r=rec: self.restore_from_trash([r]))
-            tbl.setCellWidget(row, 4, btn)
+            tbl.setCellWidget(row, 5, btn)
         self.page_layout.addWidget(tbl, 1)
 
     def _dir_stats(self, folder):
@@ -4557,6 +4761,7 @@ class PhotoShelfWindow(QMainWindow):
             ('Scan Unscanned Faces', lambda: self.start_face_scan(rescan=False), 'primaryBtn'),
             ('Rescan All Faces', lambda: self.start_face_scan(rescan=True), 'tonalBtn'),
             ('Scan Things (AI)', self.start_things_scan, 'tonalBtn'),
+            ('Scan Docs & IDs', lambda: self.start_doc_scan(rescan=True), 'tonalBtn'),
             ('Reset People Data', self._reset_people_data, 'dangerBtn'),
         ]:
             b = QPushButton(lbl)
@@ -4916,7 +5121,7 @@ class PhotoShelfWindow(QMainWindow):
         self.lbl_banner_thumb.setVisible(False)
 
     def cancel_active_tasks(self):
-        for w in (self.scan_worker, self.pregen_worker, self.face_worker, self.things_worker, self.place_worker, self.dup_worker):
+        for w in (self.scan_worker, self.pregen_worker, self.face_worker, self.things_worker, self.doc_worker, self.place_worker, self.dup_worker):
             if w and w.isRunning():
                 w.cancel()
 
@@ -5017,6 +5222,18 @@ class PhotoShelfWindow(QMainWindow):
         self.things_worker.finished_things.connect(self._on_ai_finished)
         self.things_worker.start()
 
+    def start_doc_scan(self, rescan=False, background=False):
+        if self.doc_worker and self.doc_worker.isRunning():
+            return
+        if self.pregen_worker and self.pregen_worker.isRunning():
+            self.pregen_worker.cancel()
+        lbl = 'Auto-Scanning Docs & IDs (BG)' if background else 'Scanning Docs, Screenshots & IDs'
+        self._update_task_dock(lbl, 'Analyzing filenames, dimensions & visual layout...', 0, 0, '')
+        self.doc_worker = DocScanWorker(rescan=rescan, gentle_delay=0.015 if background else 0.0)
+        self.doc_worker.progress.connect(self._update_task_dock)
+        self.doc_worker.finished_docs.connect(self._on_ai_finished)
+        self.doc_worker.start()
+
     def start_place_scan(self, download_geo=False):
         if self.place_worker and self.place_worker.isRunning():
             return
@@ -5044,6 +5261,10 @@ class PhotoShelfWindow(QMainWindow):
         unscanned_things = sum(1 for f in active if f['type'] == 'image' and not f.get('thingsScanned'))
         if unscanned_things > 0:
             self.start_things_scan(background=True)
+            return
+        unscanned_docs = sum(1 for f in active if f['type'] == 'image' and not f.get('docScanned'))
+        if unscanned_docs > 0:
+            self.start_doc_scan(rescan=False, background=True)
 
     def start_duplicate_scan(self):
         if self.dup_worker and self.dup_worker.isRunning():
@@ -5473,7 +5694,7 @@ class PhotoShelfWindow(QMainWindow):
 
     def closeEvent(self, event):
         self.cancel_active_tasks()
-        for w in (self.scan_worker, self.pregen_worker, self.face_worker, self.things_worker, self.place_worker, self.dup_worker):
+        for w in (self.scan_worker, self.pregen_worker, self.face_worker, self.things_worker, self.doc_worker, self.place_worker, self.dup_worker):
             if w and w.isRunning():
                 w.wait(1500)
         self.thumb_cache.clear_pending()
