@@ -1210,8 +1210,9 @@ class ThingsScanWorker(QThread):
     progress = Signal(str, str, int, int, str)
     finished_things = Signal(str)
 
-    def __init__(self):
+    def __init__(self, gentle_delay=0.0):
         super().__init__()
+        self.gentle_delay = gentle_delay
         self._cancel = False
 
     def cancel(self):
