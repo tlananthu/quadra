@@ -40,7 +40,7 @@ except ImportError:
     np = None
     HAS_CV2 = False
 
-APP_VERSION = 'v5 Qt'
+APP_VERSION = 'v6 Qt'
 IMAGE_EXTS = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif', 'tif', 'tiff'}
 VIDEO_EXTS = {'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', '3gp', 'mts', 'm2ts'}
 IGNORED_DIRS = {'_trash', '$recycle.bin', 'system volume information', '.thumbnails', '.trashes', '@eadir'}
@@ -841,8 +841,9 @@ class ThumbPregenWorker(QThread):
     progress = Signal(str, str, int, int, str)
     finished_pregen = Signal(int)
 
-    def __init__(self):
+    def __init__(self, gentle_delay=0.0):
         super().__init__()
+        self.gentle_delay = gentle_delay
         self._cancel = False
 
     def cancel(self):
@@ -982,10 +983,11 @@ class FaceScanWorker(QThread):
     progress = Signal(str, str, int, int, str)
     finished_faces = Signal(str)
 
-    def __init__(self, threshold=0.38, rescan=False):
+    def __init__(self, threshold=0.38, rescan=False, gentle_delay=0.0):
         super().__init__()
         self.threshold = threshold
         self.rescan = rescan
+        self.gentle_delay = gentle_delay
         self._cancel = False
 
     def cancel(self):
@@ -1167,6 +1169,8 @@ class FaceScanWorker(QThread):
             done_files_buf.append((r['id'],))
             if len(done_files_buf) >= 20:
                 flush()
+            if self.gentle_delay > 0:
+                time.sleep(self.gentle_delay)
 
             now = time.monotonic()
             if idx == 1 or idx == total or (now - last_emit) >= 0.2:
@@ -1270,6 +1274,8 @@ class ThingsScanWorker(QThread):
                 with get_db() as conn:
                     conn.executemany('UPDATE files SET tags = ?, thingsScanned = 1 WHERE id = ?', batch)
                 batch.clear()
+            if self.gentle_delay > 0:
+                time.sleep(self.gentle_delay)
 
             now = time.monotonic()
             if idx == 1 or idx == total or (now - last_emit) >= 0.18:
@@ -2948,6 +2954,7 @@ class PhotoShelfWindow(QMainWindow):
         self.people_filter = 'all'
         self.selected_people_ids = set()
         self.face_threshold = 0.38
+        self.auto_bg_ai = True
         self._task_started_at = 0.0
 
         self.source_filter = 'all'
@@ -3367,6 +3374,8 @@ class PhotoShelfWindow(QMainWindow):
                 self.face_threshold = float(smap['faceThreshold'])
             except Exception:
                 pass
+        if 'autoBgAi' in smap:
+            self.auto_bg_ai = smap['autoBgAi'] != '0'
         if 'tileSize' in smap:
             try:
                 ts = max(100, min(260, int(smap['tileSize'])))
@@ -4457,6 +4466,27 @@ class PhotoShelfWindow(QMainWindow):
         r_thr.addStretch(1)
         lai.addLayout(r_thr)
 
+        lbl_thr_hint = QLabel('<span style="color:#98a2b3;font-size:11.5px;">Controls how similar two faces must be (cosine similarity) to auto-group as the same person. Lower (0.32–0.38) groups more angles together; Higher (0.45–0.60) is stricter and splits into more clusters. Recommended: 0.36–0.42.</span>')
+        lbl_thr_hint.setWordWrap(True)
+        lai.addWidget(lbl_thr_hint)
+
+        r_bg = QHBoxLayout()
+        b_bg_toggle = QPushButton('Auto Background Scan (People & Things): ON' if self.auto_bg_ai else 'Auto Background Scan (People & Things): OFF')
+        b_bg_toggle.setObjectName('tonalBtn' if self.auto_bg_ai else '')
+        def _toggle_bg_ai():
+            self.auto_bg_ai = not self.auto_bg_ai
+            with get_db() as conn:
+                conn.execute('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', ('autoBgAi', '1' if self.auto_bg_ai else '0'))
+            if self.auto_bg_ai:
+                QTimer.singleShot(300, self.maybe_start_bg_ai)
+            else:
+                self.cancel_active_tasks()
+            self.refresh_view()
+        b_bg_toggle.clicked.connect(_toggle_bg_ai)
+        r_bg.addWidget(b_bg_toggle)
+        r_bg.addStretch(1)
+        lai.addLayout(r_bg)
+
         r_ai_btns = QHBoxLayout()
         for lbl, fn, obj in [
             ('Scan Unscanned Faces', lambda: self.start_face_scan(rescan=False), 'primaryBtn'),
@@ -4860,25 +4890,29 @@ class PhotoShelfWindow(QMainWindow):
         if generated > 0:
             self.statusBar().showMessage(f'Cached {fmt_num(generated)} new photo/video thumbnail(s).', 5000)
             self.grid_view.viewport().update()
+        if self.auto_bg_ai:
+            QTimer.singleShot(800, self.maybe_start_bg_ai)
 
-    def start_face_scan(self, rescan=False):
+    def start_face_scan(self, rescan=False, background=False):
         if self.face_worker and self.face_worker.isRunning():
             return
         if self.pregen_worker and self.pregen_worker.isRunning():
             self.pregen_worker.cancel()
-        self._update_task_dock('Starting Face AI', 'Initializing YuNet & SFace...', 0, 0, '')
-        self.face_worker = FaceScanWorker(threshold=self.face_threshold, rescan=rescan)
+        lbl = 'Auto-Scanning Faces (BG)' if background else 'Starting Face AI'
+        self._update_task_dock(lbl, 'Initializing YuNet & SFace...', 0, 0, '')
+        self.face_worker = FaceScanWorker(threshold=self.face_threshold, rescan=rescan, gentle_delay=0.03 if background else 0.0)
         self.face_worker.progress.connect(self._update_task_dock)
         self.face_worker.finished_faces.connect(self._on_ai_finished)
         self.face_worker.start()
 
-    def start_things_scan(self):
+    def start_things_scan(self, background=False):
         if self.things_worker and self.things_worker.isRunning():
             return
         if self.pregen_worker and self.pregen_worker.isRunning():
             self.pregen_worker.cancel()
-        self._update_task_dock('Starting Things AI', 'Initializing MobileNet-SSD...', 0, 0, '')
-        self.things_worker = ThingsScanWorker()
+        lbl = 'Auto-Scanning Things (BG)' if background else 'Starting Things AI'
+        self._update_task_dock(lbl, 'Initializing MobileNet-SSD...', 0, 0, '')
+        self.things_worker = ThingsScanWorker(gentle_delay=0.02 if background else 0.0)
         self.things_worker.progress.connect(self._update_task_dock)
         self.things_worker.finished_things.connect(self._on_ai_finished)
         self.things_worker.start()
@@ -4896,6 +4930,20 @@ class PhotoShelfWindow(QMainWindow):
         self._hide_task_dock()
         self.statusBar().showMessage(summary, 7000)
         self.load_from_db()
+        if self.auto_bg_ai and 'stopped' not in summary.lower():
+            QTimer.singleShot(1000, self.maybe_start_bg_ai)
+
+    def maybe_start_bg_ai(self):
+        if not self.auto_bg_ai or not HAS_CV2 or self._any_worker_running():
+            return
+        active = self.active_files()
+        unscanned_faces = sum(1 for f in active if f['type'] == 'image' and not f.get('faceScanned'))
+        if unscanned_faces > 0:
+            self.start_face_scan(rescan=False, background=True)
+            return
+        unscanned_things = sum(1 for f in active if f['type'] == 'image' and not f.get('thingsScanned'))
+        if unscanned_things > 0:
+            self.start_things_scan(background=True)
 
     def start_duplicate_scan(self):
         if self.dup_worker and self.dup_worker.isRunning():
