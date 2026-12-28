@@ -1,4 +1,6 @@
 import os
+os.environ.setdefault('OPENCV_LOG_LEVEL', 'SILENT')
+os.environ.setdefault('OPENCV_FFMPEG_LOGLEVEL', '-8')
 import sys
 import json
 import math
@@ -70,7 +72,7 @@ except ImportError:
     pdfium = None
     HAS_PDFIUM = False
 
-APP_VERSION = 'v11 Qt'
+APP_VERSION = 'v12 Qt'
 IMAGE_EXTS = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif', 'tif', 'tiff'}
 VIDEO_EXTS = {'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', '3gp', 'mts', 'm2ts'}
 PDF_EXTS = {'pdf'}
@@ -387,9 +389,14 @@ def rule_auto_tags(name, folder, ext, camera, width, height):
     return sorted(tags)
 
 
-def detect_visual_doc_tags(img_path, ext, camera, width, height, has_face=False):
-    """Offline visual heuristic (OpenCV) to detect paper documents, screenshots, and ID cards."""
+def detect_visual_doc_tags(img_path, ext, camera, width, height, has_face=False, ocr_text=''):
+    """Offline visual + OCR heuristic to detect paper documents & screenshots without false-tagging people photos."""
     tags = set()
+    if ocr_text and len(ocr_text.strip()) >= 45:
+        tags.update(tags_from_text(ocr_text))
+        if not has_face and len(ocr_text.strip()) >= 120:
+            tags.add('document')
+
     if not HAS_CV2 or not img_path or not os.path.isfile(img_path):
         return tags
     try:
@@ -407,39 +414,38 @@ def detect_visual_doc_tags(img_path, ext, camera, width, height, has_face=False)
         gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
         sat = hsv[:, :, 1]
         val = hsv[:, :, 2]
-
-        # Paper / bright low-saturation ratio
-        paper_mask = (val > 175) & (sat < 45)
-        paper_ratio = float(np.mean(paper_mask))
-        low_sat_ratio = float(np.mean(sat < 55))
-
-        # High-frequency text-like edges
-        edges = cv2.Canny(gray, 80, 180)
+        edges = cv2.Canny(gray, 90, 200)
         edge_density = float(np.mean(edges > 0))
 
-        # Sharp horizontal/vertical UI lines (screenshots)
+        # Screenshots (no camera EXIF, phone/desktop aspect ratio, crisp UI bands)
         if not camera and width and height:
             ratio = max(width, height) / max(1, min(width, height))
             if ext in ('png', 'webp', 'jpg', 'jpeg') and 1.60 <= ratio <= 2.30 and min(width, height) >= 480:
-                # Screenshots often have very uniform flat color bands
                 lap_var = float(cv2.Laplacian(gray, cv2.CV_64F).var())
                 flat_ratio = float(np.mean(edges == 0))
-                if flat_ratio > 0.84 and lap_var > 40:
-                    if ext == 'png' or (paper_ratio > 0.48 and edge_density > 0.03):
-                        tags.add('screenshot')
+                if flat_ratio > 0.85 and lap_var > 45 and ext == 'png':
+                    tags.add('screenshot')
 
-        # Document heuristic: bright paper background + text-like edges
-        is_doc = (paper_ratio > 0.52 and 0.025 <= edge_density <= 0.24) or (
-            low_sat_ratio > 0.72 and paper_ratio > 0.40 and 0.035 <= edge_density <= 0.22
+        # Never visually classify a photo containing a detected face as a paper document
+        if has_face or 'screenshot' in tags:
+            return tags
+
+        # Reject photos with noticeable skin-tone area (people whose faces weren't detected)
+        ycrcb = cv2.cvtColor(bgr, cv2.COLOR_BGR2YCrCb)
+        skin_mask = (
+            (ycrcb[:, :, 1] >= 133) & (ycrcb[:, :, 1] <= 173) &
+            (ycrcb[:, :, 2] >= 77) & (ycrcb[:, :, 2] <= 127) &
+            (val > 60)
         )
-        if is_doc and 'screenshot' not in tags:
+        if float(np.mean(skin_mask)) > 0.045:
+            return tags
+
+        # Strict paper document check: high bright low-saturation background + dark ink pixels + text edges
+        paper_ratio = float(np.mean((val > 190) & (sat < 35)))
+        low_sat_ratio = float(np.mean(sat < 40))
+        dark_ink_ratio = float(np.mean((val < 115) & (sat < 55)))
+        if paper_ratio > 0.64 and low_sat_ratio > 0.80 and 0.015 <= dark_ink_ratio <= 0.24 and 0.04 <= edge_density <= 0.24:
             tags.add('document')
-            # ID card heuristic: document + standard card aspect ratio (~1.42–1.72) or face present on card
-            if width and height:
-                ar = max(width, height) / max(1, min(width, height))
-                if has_face and 1.25 <= ar <= 1.85:
-                    tags.add('id_document')
-                    tags.add('id:card')
     except Exception:
         pass
     return tags
@@ -750,6 +756,19 @@ def init_db():
             CREATE TABLE IF NOT EXISTS albums (
                 albumId TEXT PRIMARY KEY,
                 name TEXT NOT NULL,
+                createdAt INTEGER
+            );
+            CREATE TABLE IF NOT EXISTS date_albums (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                startMonth INTEGER NOT NULL,
+                startDay INTEGER NOT NULL,
+                endMonth INTEGER NOT NULL,
+                endDay INTEGER NOT NULL,
+                everyYear INTEGER DEFAULT 1,
+                yearFrom INTEGER DEFAULT 0,
+                yearTo INTEGER DEFAULT 0,
+                excludedIds TEXT DEFAULT '[]',
                 createdAt INTEGER
             );
             CREATE TABLE IF NOT EXISTS people (
@@ -1542,7 +1561,7 @@ class DocScanWorker(QThread):
             if self.rescan:
                 conn.execute('UPDATE files SET docScanned = 0')
             rows = conn.execute('''
-                SELECT f.id, f.name, f.folder, f.ext, f.camera, f.width, f.height, f.tags, r.path AS rootPath, f.relPath
+                SELECT f.id, f.name, f.folder, f.ext, f.camera, f.width, f.height, f.tags, COALESCE(f.ocrText, '') AS ocrText, r.path AS rootPath, f.relPath
                 FROM files f
                 JOIN roots r ON r.rootId = f.rootId
                 WHERE f.trashed = 0 AND f.type = 'image' AND COALESCE(f.docScanned, 0) = 0
@@ -1566,6 +1585,8 @@ class DocScanWorker(QThread):
                 break
             fp = os.path.normpath(os.path.join(r['rootPath'], r['relPath']))
             cur_tags = set(parse_json_list(r['tags']))
+            if self.rescan:
+                cur_tags.difference_update({'document', 'screenshot', 'id_document', 'id:card'})
             before = len(cur_tags)
 
             for t in rule_auto_tags(r['name'], r['folder'], r['ext'], r['camera'], r['width'], r['height']):
@@ -1575,7 +1596,8 @@ class DocScanWorker(QThread):
                 tpath = ensure_thumb_file(r['id'], fp) or fp
                 vtags = detect_visual_doc_tags(
                     tpath, r['ext'], r['camera'], r['width'], r['height'],
-                    has_face=(r['id'] in face_files)
+                    has_face=(r['id'] in face_files),
+                    ocr_text=r['ocrText']
                 )
                 cur_tags.update(vtags)
 
@@ -2943,6 +2965,112 @@ class PersonPickerDialog(QDialog):
             self.accept()
 
 
+
+MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+
+class DateAlbumDialog(QDialog):
+    '''Create or edit a Date / Date-Range Auto-Album (single day or range, across all years or specific years).'''
+    def __init__(self, existing=None, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle('Edit Date Auto-Album' if existing else 'New Date Auto-Album')
+        self.resize(420, 270)
+        ex = existing or {}
+
+        lay = QVBoxLayout(self)
+        lay.setSpacing(10)
+
+        lay.addWidget(QLabel('Album Name (e.g. "Dec 17 Memories", "Christmas Week"):'))
+        self.inp_name = QLineEdit(ex.get('name') or '')
+        self.inp_name.setPlaceholderText('Leave blank to auto-name from date')
+        lay.addWidget(self.inp_name)
+
+        row1 = QHBoxLayout()
+        row1.addWidget(QLabel('From:'))
+        self.cmb_sm = QComboBox()
+        self.cmb_sm.addItems(MONTH_NAMES)
+        self.cmb_sm.setCurrentIndex(max(0, min(11, (ex.get('startMonth') or datetime.now().month) - 1)))
+        self.cmb_sd = QComboBox()
+        self.cmb_sd.addItems([str(d) for d in range(1, 32)])
+        self.cmb_sd.setCurrentIndex(max(0, min(30, (ex.get('startDay') or datetime.now().day) - 1)))
+        row1.addWidget(self.cmb_sm)
+        row1.addWidget(self.cmb_sd)
+
+        row1.addSpacing(12)
+        row1.addWidget(QLabel('To:'))
+        self.cmb_em = QComboBox()
+        self.cmb_em.addItems(MONTH_NAMES)
+        self.cmb_em.setCurrentIndex(max(0, min(11, (ex.get('endMonth') or (ex.get('startMonth') or datetime.now().month)) - 1)))
+        self.cmb_ed = QComboBox()
+        self.cmb_ed.addItems([str(d) for d in range(1, 32)])
+        self.cmb_ed.setCurrentIndex(max(0, min(30, (ex.get('endDay') or (ex.get('startDay') or datetime.now().day)) - 1)))
+        row1.addWidget(self.cmb_em)
+        row1.addWidget(self.cmb_ed)
+        row1.addStretch(1)
+        lay.addLayout(row1)
+
+        self.every_year = bool(ex.get('everyYear', True))
+        self.btn_every = QPushButton('Repeat Every Year (Across All Years): ON' if self.every_year else 'Repeat Every Year (Across All Years): OFF')
+        self.btn_every.setObjectName('tonalBtn' if self.every_year else '')
+        self.btn_every.clicked.connect(self._toggle_every)
+        lay.addWidget(self.btn_every)
+
+        self.yr_wrap = QWidget()
+        yrl = QHBoxLayout(self.yr_wrap)
+        yrl.setContentsMargins(0, 0, 0, 0)
+        yrl.addWidget(QLabel('Year From:'))
+        self.inp_yf = QLineEdit(str(ex.get('yearFrom') or datetime.now().year))
+        self.inp_yf.setFixedWidth(72)
+        yrl.addWidget(self.inp_yf)
+        yrl.addWidget(QLabel('Year To:'))
+        self.inp_yt = QLineEdit(str(ex.get('yearTo') or datetime.now().year))
+        self.inp_yt.setFixedWidth(72)
+        yrl.addWidget(self.inp_yt)
+        yrl.addStretch(1)
+        self.yr_wrap.setVisible(not self.every_year)
+        lay.addWidget(self.yr_wrap)
+
+        btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        btns.accepted.connect(self.accept)
+        btns.rejected.connect(self.reject)
+        lay.addWidget(btns)
+
+    def _toggle_every(self):
+        self.every_year = not self.every_year
+        self.btn_every.setText('Repeat Every Year (Across All Years): ON' if self.every_year else 'Repeat Every Year (Across All Years): OFF')
+        self.btn_every.setObjectName('tonalBtn' if self.every_year else '')
+        self.btn_every.style().unpolish(self.btn_every)
+        self.btn_every.style().polish(self.btn_every)
+        self.yr_wrap.setVisible(not self.every_year)
+
+    def result_dict(self):
+        sm = self.cmb_sm.currentIndex() + 1
+        sd = self.cmb_sd.currentIndex() + 1
+        em = self.cmb_em.currentIndex() + 1
+        ed = self.cmb_ed.currentIndex() + 1
+        name = self.inp_name.text().strip()
+        if not name:
+            if sm == em and sd == ed:
+                name = f'{sd} {MONTH_NAMES[sm - 1]}'
+            else:
+                name = f'{sd} {MONTH_NAMES[sm - 1]} – {ed} {MONTH_NAMES[em - 1]}'
+        yf, yt = 0, 0
+        if not self.every_year:
+            try:
+                yf = int(self.inp_yf.text().strip())
+                yt = int(self.inp_yt.text().strip())
+                if yt < yf:
+                    yf, yt = yt, yf
+            except Exception:
+                yf = yt = datetime.now().year
+        return {
+            'name': name, 'startMonth': sm, 'startDay': sd,
+            'endMonth': em, 'endDay': ed,
+            'everyYear': 1 if self.every_year else 0,
+            'yearFrom': yf, 'yearTo': yt
+        }
+
+
 class LightboxDialog(QDialog):
     def __init__(self, main_win, items, start_idx):
         super().__init__(main_win)
@@ -3428,6 +3556,7 @@ class PhotoShelfWindow(QMainWindow):
         self.roots_by_id = {}
         self.files_by_id = {}
         self.albums_by_id = {}
+        self.date_albums_by_id = {}
         self.people_by_id = {}
         self.faces_by_id = {}
         self.faces_by_file = {}
@@ -3435,6 +3564,7 @@ class PhotoShelfWindow(QMainWindow):
 
         self.current_view = 'timeline'
         self.active_album_id = None
+        self.active_date_album_id = None
         self.active_tag = None
         self.active_person_id = None
         self.active_place_key = None
@@ -3763,6 +3893,11 @@ class PhotoShelfWindow(QMainWindow):
         self.btn_bulk_not_person.setVisible(False)
         self.btn_bulk_not_person.clicked.connect(self._bulk_not_this_person)
         bb.addWidget(self.btn_bulk_not_person)
+        self.btn_bulk_excl_date = QPushButton('Exclude from Date Album')
+        self.btn_bulk_excl_date.setObjectName('dangerBtn')
+        self.btn_bulk_excl_date.setVisible(False)
+        self.btn_bulk_excl_date.clicked.connect(self._bulk_exclude_from_date_album)
+        bb.addWidget(self.btn_bulk_excl_date)
         for lbl, fn, obj in [
             ('Albums', self._bulk_albums, 'primaryBtn'),
             ('Tags', self._bulk_tags, 'tonalBtn'),
@@ -3811,6 +3946,7 @@ class PhotoShelfWindow(QMainWindow):
             roots = conn.execute('SELECT * FROM roots ORDER BY addedAt ASC').fetchall()
             files = conn.execute('SELECT * FROM files ORDER BY dateTaken DESC').fetchall()
             albums = conn.execute('SELECT * FROM albums ORDER BY name ASC').fetchall()
+            date_albums = conn.execute('SELECT * FROM date_albums ORDER BY createdAt DESC').fetchall()
             people = conn.execute('SELECT * FROM people WHERE ignored = 0 ORDER BY name ASC').fetchall()
             faces = conn.execute('SELECT * FROM faces WHERE ignored = 0').fetchall()
 
@@ -3830,6 +3966,11 @@ class PhotoShelfWindow(QMainWindow):
             self.files_by_id[d['id']] = d
 
         self.albums_by_id = {dict(a)['albumId']: dict(a) for a in albums}
+        self.date_albums_by_id = {}
+        for da in date_albums:
+            dd = dict(da)
+            dd['excludedIds'] = set(parse_json_list(dd.get('excludedIds')))
+            self.date_albums_by_id[dd['id']] = dd
         self.people_by_id = {}
         for p in people:
             dp = dict(p)
@@ -3936,7 +4077,7 @@ class PhotoShelfWindow(QMainWindow):
         counts = {
             'timeline': fmt_num(len(active)),
             'favourites': fmt_num(fav_cnt),
-            'albums': fmt_num(len(self.albums_by_id)),
+            'albums': fmt_num(len(self.albums_by_id) + len(self.date_albums_by_id)),
             'tags': fmt_num(len(tag_set)),
             'people': fmt_num(people_cnt),
             'documents': fmt_num(sum(1 for f in active if f['type'] == 'pdf' or any(t in ('document', 'id_document', 'screenshot', 'pdf') for t in f['tags']))),
@@ -3952,7 +4093,7 @@ class PhotoShelfWindow(QMainWindow):
             ni.lbl_badge.setVisible(counts[k] != '')
             is_act = (
                 k == self.current_view or
-                (k == 'albums' and self.current_view == 'albumDetail') or
+                (k == 'albums' and self.current_view in ('albumDetail', 'dateAlbumDetail', 'catDetail')) or
                 (k == 'tags' and self.current_view == 'tagDetail') or
                 (k == 'people' and self.current_view == 'personDetail') or
                 (k == 'places' and self.current_view == 'placeDetail')
@@ -4071,6 +4212,7 @@ class PhotoShelfWindow(QMainWindow):
     def set_view(self, view_name, **kwargs):
         self.current_view = view_name
         self.active_album_id = kwargs.get('album_id')
+        self.active_date_album_id = kwargs.get('date_album_id')
         self.active_tag = kwargs.get('tag')
         self.active_person_id = kwargs.get('person_id')
         self.active_place_key = kwargs.get('place_key')
@@ -4082,7 +4224,7 @@ class PhotoShelfWindow(QMainWindow):
     def refresh_view(self, reset_scroll=False):
         self._clear_header_actions()
         v = self.current_view
-        is_grid = v in ('timeline', 'favourites', 'documents', 'albumDetail', 'catDetail', 'tagDetail', 'personDetail', 'placeDetail')
+        is_grid = v in ('timeline', 'favourites', 'documents', 'albumDetail', 'dateAlbumDetail', 'catDetail', 'tagDetail', 'personDetail', 'placeDetail')
         self.zoom_wrap.setVisible(is_grid)
 
         if is_grid:
@@ -4135,6 +4277,27 @@ class PhotoShelfWindow(QMainWindow):
                 b_ds.setObjectName('tonalBtn')
                 b_ds.clicked.connect(lambda: self.start_doc_scan(rescan=True))
                 self.hdr_actions.addWidget(b_ds)
+            elif v == 'dateAlbumDetail':
+                da = self.date_albums_by_id.get(self.active_date_album_id)
+                if not da:
+                    return self.set_view('albums')
+                base = self._photos_for_date_album(da)
+                self.lbl_view_title.setText(f'📅 {da["name"]}')
+                excl_cnt = len(da.get('excludedIds') or ())
+                hdr_btns = [
+                    ('← Albums', lambda: self.set_view('albums'), ''),
+                    ('Edit Dates', lambda: self._edit_date_album(da['id']), 'tonalBtn'),
+                    ('Export Folder', lambda: self.export_files(self.grid_view.items, da['name']), ''),
+                ]
+                if excl_cnt:
+                    hdr_btns.append((f'Restore Excluded ({excl_cnt})', lambda: self._restore_date_album_excluded(da['id']), ''))
+                hdr_btns.append(('Delete', lambda: self._delete_date_album(da['id']), 'dangerBtn'))
+                for lbl, fn, obj in hdr_btns:
+                    b = QPushButton(lbl)
+                    if obj:
+                        b.setObjectName(obj)
+                    b.clicked.connect(fn)
+                    self.hdr_actions.addWidget(b)
             elif v == 'albumDetail':
                 alb = self.albums_by_id.get(self.active_album_id)
                 if not alb:
@@ -4299,11 +4462,36 @@ class PhotoShelfWindow(QMainWindow):
 
     def _render_albums_page(self):
         self.lbl_view_title.setText('Albums')
-        self.lbl_view_sub.setText('People Categories (Auto-Albums) & Virtual Albums')
+        self.lbl_view_sub.setText('Date Auto-Albums, People Categories & Virtual Albums')
+        b_date = QPushButton('+ Date Album')
+        b_date.setObjectName('tonalBtn')
+        b_date.clicked.connect(self._create_date_album_prompt)
+        self.hdr_actions.addWidget(b_date)
+
         b_new = QPushButton('+ New Album')
         b_new.setObjectName('primaryBtn')
         b_new.clicked.connect(self._create_album_prompt)
         self.hdr_actions.addWidget(b_new)
+
+        da_specs = []
+        for da in self.date_albums_by_id.values():
+            photos = self._photos_for_date_album(da)
+            sm, sd, em, ed = da['startMonth'], da['startDay'], da['endMonth'], da['endDay']
+            rng = f'{sd} {MONTH_NAMES[sm - 1]}' if (sm == em and sd == ed) else f'{sd} {MONTH_NAMES[sm - 1]} – {ed} {MONTH_NAMES[em - 1]}'
+            yr_lbl = 'Every year' if da.get('everyYear', 1) else f"{da.get('yearFrom')}–{da.get('yearTo')}"
+            da_specs.append((
+                f'📅 {da["name"]}',
+                f'{rng} ({yr_lbl}) · {fmt_num(len(photos))} item(s)',
+                [f['id'] for f in photos[:4]],
+                lambda did=da['id']: self.set_view('dateAlbumDetail', date_album_id=did)
+            ))
+        lbl_da = QLabel(f'DATE AUTO-ALBUMS ({len(da_specs)})')
+        lbl_da.setStyleSheet('font-size: 12px; font-weight: 700; color: #98a2b3;')
+        self.page_layout.addWidget(lbl_da)
+        if da_specs:
+            self._add_collage_card_grid(da_specs)
+        else:
+            self.page_layout.addWidget(QLabel("Click '+ Date Album' to auto-collect photos & documents for a specific date (e.g. 17 Dec across all years) or date range."))
 
         cat_specs = []
         for cat in self._all_people_categories():
@@ -5393,7 +5581,7 @@ class PhotoShelfWindow(QMainWindow):
 
 
     def _on_filter_changed(self):
-        if self.current_view in ('timeline', 'favourites', 'documents', 'albumDetail', 'tagDetail', 'personDetail', 'placeDetail'):
+        if self.current_view in ('timeline', 'favourites', 'documents', 'albumDetail', 'dateAlbumDetail', 'tagDetail', 'personDetail', 'placeDetail'):
             self.refresh_view()
 
     def _on_source_combo_changed(self):
@@ -5428,6 +5616,7 @@ class PhotoShelfWindow(QMainWindow):
         sel = self._selected_records()
         self.bulk_bar.setVisible(len(sel) > 0 and self.stack.currentIndex() == 0)
         self.btn_bulk_not_person.setVisible(self.current_view == 'personDetail' and len(sel) > 0)
+        self.btn_bulk_excl_date.setVisible(self.current_view == 'dateAlbumDetail' and len(sel) > 0)
         self.lbl_sel_cnt.setText(f'{fmt_num(len(sel))} selected')
 
     def _on_grid_open_idx(self, row_idx):
@@ -5451,6 +5640,8 @@ class PhotoShelfWindow(QMainWindow):
         if self.current_view == 'personDetail' and self.active_person_id in self.people_by_id:
             pname = self.people_by_id[self.active_person_id]['name']
             menu.addAction(f'Not "{pname}" (Remove / Reassign)...', lambda: self.remove_person_from_files(self.active_person_id, sel))
+        if self.current_view == 'dateAlbumDetail' and self.active_date_album_id in self.date_albums_by_id:
+            menu.addAction('Exclude from this Date Album', lambda: self.exclude_from_date_album(self.active_date_album_id, sel))
         all_hid = all(HIDDEN_ALBUM_ID in r['albums'] for r in sel)
         menu.addAction('Unhide from Timeline' if all_hid else 'Hide from Timeline', lambda: self.toggle_hide_photos(sel))
         menu.addAction('Export Selected...', lambda: self.export_files(sel, 'PhotoShelf_Export'))
@@ -5816,6 +6007,123 @@ class PhotoShelfWindow(QMainWindow):
             r['fav'] = new_val
             self.grid_view.viewport().update()
         self._refresh_nav_badges()
+
+
+    def _photos_for_date_album(self, da):
+        sm, sd = int(da['startMonth']), int(da['startDay'])
+        em, ed = int(da['endMonth']), int(da['endDay'])
+        every_yr = bool(da.get('everyYear', 1))
+        yf, yt = int(da.get('yearFrom') or 0), int(da.get('yearTo') or 0)
+        excl = da.get('excludedIds') or set()
+        s_md = (sm, sd)
+        e_md = (em, ed)
+        wraps = s_md > e_md
+        out = []
+        for f in self.active_files():
+            if f['id'] in excl:
+                continue
+            ts = f.get('dateTaken')
+            if not ts:
+                continue
+            try:
+                dt = datetime.fromtimestamp(ts / 1000.0)
+            except Exception:
+                continue
+            if not every_yr and yf and yt and not (yf <= dt.year <= yt):
+                continue
+            md = (dt.month, dt.day)
+            if (not wraps and s_md <= md <= e_md) or (wraps and (md >= s_md or md <= e_md)):
+                out.append(f)
+        return out
+
+    def _create_date_album_prompt(self):
+        dlg = DateAlbumDialog(parent=self)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        d = dlg.result_dict()
+        did = f'datealb_{int(time.time() * 1000)}'
+        now = int(time.time() * 1000)
+        with get_db() as conn:
+            conn.execute('''
+                INSERT INTO date_albums (id, name, startMonth, startDay, endMonth, endDay, everyYear, yearFrom, yearTo, excludedIds, createdAt)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?)
+            ''', (did, d['name'], d['startMonth'], d['startDay'], d['endMonth'], d['endDay'], d['everyYear'], d['yearFrom'], d['yearTo'], now))
+        d['id'] = did
+        d['excludedIds'] = set()
+        d['createdAt'] = now
+        self.date_albums_by_id[did] = d
+        self._refresh_nav_badges()
+        self.set_view('dateAlbumDetail', date_album_id=did)
+
+    def _edit_date_album(self, did):
+        da = self.date_albums_by_id.get(did)
+        if not da:
+            return
+        dlg = DateAlbumDialog(existing=da, parent=self)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        d = dlg.result_dict()
+        with get_db() as conn:
+            conn.execute('''
+                UPDATE date_albums
+                SET name=?, startMonth=?, startDay=?, endMonth=?, endDay=?, everyYear=?, yearFrom=?, yearTo=?
+                WHERE id=?
+            ''', (d['name'], d['startMonth'], d['startDay'], d['endMonth'], d['endDay'], d['everyYear'], d['yearFrom'], d['yearTo'], did))
+        da.update(d)
+        self.refresh_view()
+
+    def _delete_date_album(self, did):
+        da = self.date_albums_by_id.get(did)
+        if not da:
+            return
+        ans = QMessageBox.question(
+            self, 'Delete Date Auto-Album?',
+            f'Delete Date Auto-Album "{da["name"]}"?\nOriginal photos on disk are untouched.',
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+        )
+        if ans != QMessageBox.StandardButton.Yes:
+            return
+        with get_db() as conn:
+            conn.execute('DELETE FROM date_albums WHERE id = ?', (did,))
+        self.date_albums_by_id.pop(did, None)
+        self.set_view('albums')
+
+    def _bulk_exclude_from_date_album(self):
+        if self.current_view == 'dateAlbumDetail' and self.active_date_album_id:
+            self.exclude_from_date_album(self.active_date_album_id, self._selected_records())
+
+    def exclude_from_date_album(self, did, recs):
+        da = self.date_albums_by_id.get(did)
+        if not da or not recs:
+            return
+        excl = da.setdefault('excludedIds', set())
+        for r in recs:
+            excl.add(r['id'])
+        with get_db() as conn:
+            conn.execute('UPDATE date_albums SET excludedIds = ? WHERE id = ?', (json.dumps(sorted(excl)), did))
+        self.grid_view.clear_selection()
+        self.refresh_view()
+        self.statusBar().showMessage(f'Excluded {fmt_num(len(recs))} item(s) from "{da["name"]}".', 4000)
+
+    def _restore_date_album_excluded(self, did):
+        da = self.date_albums_by_id.get(did)
+        if not da:
+            return
+        cnt = len(da.get('excludedIds') or ())
+        if not cnt:
+            return
+        ans = QMessageBox.question(
+            self, 'Restore Excluded Photos?',
+            f'Restore all {fmt_num(cnt)} manually excluded item(s) back into "{da["name"]}"?',
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+        )
+        if ans != QMessageBox.StandardButton.Yes:
+            return
+        da['excludedIds'] = set()
+        with get_db() as conn:
+            conn.execute("UPDATE date_albums SET excludedIds = '[]' WHERE id = ?", (did,))
+        self.refresh_view()
+        self.statusBar().showMessage(f'Restored {fmt_num(cnt)} excluded item(s).', 4000)
 
     def _create_album_prompt(self):
         name, ok = QInputDialog.getText(self, 'New Album', 'Album name:')
