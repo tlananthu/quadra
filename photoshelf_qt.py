@@ -72,7 +72,7 @@ except ImportError:
     pdfium = None
     HAS_PDFIUM = False
 
-APP_VERSION = 'v14 Qt'
+APP_VERSION = 'v15 Qt'
 IMAGE_EXTS = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif', 'tif', 'tiff'}
 VIDEO_EXTS = {'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', '3gp', 'mts', 'm2ts'}
 PDF_EXTS = {'pdf'}
@@ -3600,6 +3600,11 @@ QFrame#taskDock, QFrame#bulkBar, QFrame#card { background: #171a21; border: 1px 
 QFrame#bulkBar { border-color: #6391ff; background: #171a21; border-radius: 14px; }
 QFrame#colCard { background: #171a21; border: 1px solid #2a313f; border-radius: 10px; }
 QFrame#colCard:hover { border-color: #6391ff; background: #1c212b; }
+QFrame#colCard[selected="true"] { border: 2px solid #6391ff; background: rgba(99,145,255,0.14); }
+QFrame#colCard[ignored="true"] { border: 1px dashed rgba(245,176,65,0.45); }
+QFrame#colCard[ignored="true"][selected="true"] { border: 2px solid #f5b041; background: rgba(245,176,65,0.14); }
+QLabel#personName { font-weight: 600; font-size: 13px; }
+QLabel#personSub { color: #98a2b3; font-size: 11px; }
 QLineEdit#searchInput { background: #1f242e; border: 1px solid #2a313f; border-radius: 17px; padding: 6px 14px; color: #eef1f6; }
 QLineEdit#searchInput:focus { border-color: #6391ff; background: #0f1115; }
 QLineEdit, QTextEdit { background: #0f1115; border: 1px solid #2a313f; border-radius: 8px; padding: 6px 10px; color: #eef1f6; }
@@ -3621,6 +3626,8 @@ QPushButton#iconDangerBtn { background: rgba(240,101,101,0.12); border: 1px soli
 QPushButton#iconDangerBtn:hover { background: rgba(240,101,101,0.25); border-color: #f06565; }
 QPushButton#chipBtn { background: #171a21; border: 1px solid #2a313f; border-radius: 14px; padding: 4px 12px; font-size: 12px; color: #98a2b3; }
 QPushButton#chipBtn[active="true"] { background: rgba(99,145,255,0.16); border-color: #6391ff; color: #6391ff; font-weight: 600; }
+QPushButton#chipBtn[kind="ignored"] { color: #f5b041; border-color: rgba(245,176,65,0.4); }
+QPushButton#chipBtn[kind="ignored"][active="true"] { background: rgba(245,176,65,0.18); border-color: #f5b041; color: #f5b041; font-weight: 600; }
 QFrame#navRow { border-radius: 9px; background: transparent; }
 QFrame#navRow:hover { background: #252b37; }
 QFrame#navRow[active="true"] { background: rgba(99,145,255,0.16); }
@@ -3649,6 +3656,11 @@ QFrame#lbInfoPanel { background: #ffffff; border-left: 1px solid #dce0e8; }
 QFrame#taskDock, QFrame#bulkBar, QFrame#card, QFrame#colCard { background: #ffffff; border: 1px solid #dce0e8; border-radius: 10px; }
 QFrame#bulkBar { border-color: #2563eb; border-radius: 14px; }
 QFrame#colCard:hover { border-color: #2563eb; }
+QFrame#colCard[selected="true"] { border: 2px solid #2563eb; background: rgba(37,99,235,0.12); }
+QFrame#colCard[ignored="true"] { border: 1px dashed rgba(217,119,6,0.5); }
+QFrame#colCard[ignored="true"][selected="true"] { border: 2px solid #d97706; background: rgba(217,119,6,0.12); }
+QLabel#personName { font-weight: 600; font-size: 13px; }
+QLabel#personSub { color: #586173; font-size: 11px; }
 QLineEdit#searchInput { background: #eef0f4; border: 1px solid #dce0e8; border-radius: 17px; padding: 6px 14px; color: #161920; }
 QLineEdit#searchInput:focus { border-color: #2563eb; background: #ffffff; }
 QLineEdit, QTextEdit { background: #ffffff; border: 1px solid #dce0e8; border-radius: 8px; padding: 6px 10px; color: #161920; }
@@ -3665,6 +3677,8 @@ QPushButton#iconDangerBtn { background: rgba(220,38,38,0.08); border: 1px solid 
 QPushButton#iconDangerBtn:hover { background: rgba(220,38,38,0.18); border-color: #dc2626; }
 QPushButton#chipBtn { background: #ffffff; border: 1px solid #dce0e8; border-radius: 14px; padding: 4px 12px; font-size: 12px; color: #586173; }
 QPushButton#chipBtn[active="true"] { background: rgba(37,99,235,0.12); border-color: #2563eb; color: #2563eb; font-weight: 600; }
+QPushButton#chipBtn[kind="ignored"] { color: #b45309; border-color: rgba(217,119,6,0.45); }
+QPushButton#chipBtn[kind="ignored"][active="true"] { background: rgba(217,119,6,0.14); border-color: #d97706; color: #b45309; font-weight: 600; }
 QFrame#navRow { border-radius: 9px; background: transparent; }
 QFrame#navRow:hover { background: #e5e8ee; }
 QFrame#navRow[active="true"] { background: rgba(37,99,235,0.12); }
@@ -3735,8 +3749,12 @@ class PhotoShelfWindow(QMainWindow):
         self.albums_by_id = {}
         self.date_albums_by_id = {}
         self.people_by_id = {}
+        self.ignored_people_by_id = {}
         self.faces_by_id = {}
         self.faces_by_file = {}
+        self.faces_by_person = {}
+        self.ignored_faces_by_id = {}
+        self.ignored_faces_by_person = {}
         self.dup_groups = None
 
         self.current_view = 'timeline'
@@ -3758,6 +3776,12 @@ class PhotoShelfWindow(QMainWindow):
         self.tasks_state = OrderedDict()
         self._progress_widgets = {}
         self._people_cards = {}
+        self._people_chips = {}
+        self._people_grid = None
+        self._people_grid_wrap = None
+        self._people_grid_cols = 4
+        self._people_order = []
+        self._people_unscanned = 0
 
         self.source_filter = 'all'
         self.place_filter = 'all'
@@ -4128,8 +4152,8 @@ class PhotoShelfWindow(QMainWindow):
             files = conn.execute('SELECT * FROM files ORDER BY dateTaken DESC').fetchall()
             albums = conn.execute('SELECT * FROM albums ORDER BY name ASC').fetchall()
             date_albums = conn.execute('SELECT * FROM date_albums ORDER BY createdAt DESC').fetchall()
-            people = conn.execute('SELECT * FROM people WHERE ignored = 0 ORDER BY name ASC').fetchall()
-            faces = conn.execute('SELECT * FROM faces WHERE ignored = 0').fetchall()
+            people = conn.execute('SELECT * FROM people ORDER BY name ASC').fetchall()
+            faces = conn.execute('SELECT * FROM faces WHERE personId IS NOT NULL').fetchall()
 
         self.roots_by_id.clear()
         for r in roots:
@@ -4153,16 +4177,33 @@ class PhotoShelfWindow(QMainWindow):
             dd['excludedIds'] = set(parse_json_list(dd.get('excludedIds')))
             self.date_albums_by_id[dd['id']] = dd
         self.people_by_id = {}
+        self.ignored_people_by_id = {}
         for p in people:
             dp = dict(p)
             dp['categories'] = parse_json_list(dp.get('categories'))
-            self.people_by_id[dp['personId']] = dp
+            dp['ignored'] = bool(dp.get('ignored'))
+            if dp['ignored']:
+                self.ignored_people_by_id[dp['personId']] = dp
+            else:
+                self.people_by_id[dp['personId']] = dp
         self.faces_by_id = {}
         self.faces_by_file = {}
+        self.faces_by_person = {}
+        self.ignored_faces_by_id = {}
+        self.ignored_faces_by_person = {}
         for fc in faces:
             d = dict(fc)
-            self.faces_by_id[d['faceId']] = d
-            self.faces_by_file.setdefault(d['fileId'], []).append(d['faceId'])
+            d['ignored'] = bool(d.get('ignored'))
+            pid = d.get('personId')
+            if d['ignored'] or (pid in self.ignored_people_by_id):
+                self.ignored_faces_by_id[d['faceId']] = d
+                if pid:
+                    self.ignored_faces_by_person.setdefault(pid, []).append(d['faceId'])
+            else:
+                self.faces_by_id[d['faceId']] = d
+                self.faces_by_file.setdefault(d['fileId'], []).append(d['faceId'])
+                if pid:
+                    self.faces_by_person.setdefault(pid, []).append(d['faceId'])
 
         with get_db() as conn:
             srows = conn.execute('SELECT key, value FROM settings').fetchall()
@@ -4207,23 +4248,58 @@ class PhotoShelfWindow(QMainWindow):
                 names.append(self.people_by_id[fc['personId']]['name'])
         return names
 
-    def _active_people_entries(self, with_centroids=False):
-        by_pid = {}
-        for fc in self.faces_by_id.values():
-            pid = fc.get('personId')
-            if not pid or pid not in self.people_by_id:
+    def _count_people_with_media(self, ignored=False):
+        pmap = self.ignored_people_by_id if ignored else self.people_by_id
+        fby_p = self.ignored_faces_by_person if ignored else self.faces_by_person
+        fmap = self.ignored_faces_by_id if ignored else self.faces_by_id
+        files = self.files_by_id
+        cnt = 0
+        for pid in pmap:
+            fids = fby_p.get(pid)
+            if not fids:
                 continue
-            rec = self.files_by_id.get(fc['fileId'])
-            if not rec or rec['trashed']:
-                continue
-            by_pid.setdefault(pid, []).append(fc)
+            for fid in fids:
+                fc = fmap.get(fid)
+                if fc:
+                    rec = files.get(fc['fileId'])
+                    if rec and not rec['trashed']:
+                        cnt += 1
+                        break
+        return cnt
+
+    def _build_people_entries(self, ignored=False, with_centroids=False):
+        pmap = self.ignored_people_by_id if ignored else self.people_by_id
+        fby_p = self.ignored_faces_by_person if ignored else self.faces_by_person
+        fmap = self.ignored_faces_by_id if ignored else self.faces_by_id
+        files = self.files_by_id
 
         entries = []
-        for pid, flist in by_pid.items():
-            p = self.people_by_id[pid]
-            cov = next((x for x in flist if x['faceId'] == p.get('coverFaceId')), flist[0])
-            file_ids = list({x['fileId'] for x in flist})
-            named = not (p['name'].startswith('Person ') and p['name'][7:].isdigit())
+        for pid, p in pmap.items():
+            face_ids = fby_p.get(pid)
+            if not face_ids:
+                continue
+            flist = []
+            seen_files = set()
+            cov = None
+            cov_id = p.get('coverFaceId')
+            for fid in face_ids:
+                fc = fmap.get(fid)
+                if not fc:
+                    continue
+                file_id = fc['fileId']
+                rec = files.get(file_id)
+                if not rec or rec['trashed']:
+                    continue
+                flist.append(fc)
+                seen_files.add(file_id)
+                if fid == cov_id:
+                    cov = fc
+            if not flist:
+                continue
+            if cov is None:
+                cov = flist[0]
+            nm = p['name']
+            named = not (nm.startswith('Person ') and nm[7:].isdigit())
             centroid = None
             if with_centroids and np is not None:
                 vecs = []
@@ -4240,12 +4316,19 @@ class PhotoShelfWindow(QMainWindow):
                     if nrm > 0:
                         centroid = c / nrm
             entries.append({
-                'person': p, 'faces': flist, 'file_ids': file_ids,
-                'photo_count': len(file_ids), 'named': named,
-                'avatar': cov.get('thumbPath') or '', 'centroid': centroid
+                'person': p, 'faces': flist, 'file_ids': list(seen_files),
+                'photo_count': len(seen_files), 'named': named,
+                'avatar': cov.get('thumbPath') or '', 'centroid': centroid,
+                'ignored': ignored
             })
         entries.sort(key=lambda e: (0 if e['named'] else 1, -e['photo_count'], e['person']['name'].lower()))
         return entries
+
+    def _active_people_entries(self, with_centroids=False):
+        return self._build_people_entries(ignored=False, with_centroids=with_centroids)
+
+    def _ignored_people_entries(self):
+        return self._build_people_entries(ignored=True, with_centroids=False)
 
     def _refresh_nav_badges(self):
         active = self.active_files()
@@ -4253,7 +4336,7 @@ class PhotoShelfWindow(QMainWindow):
         fav_cnt = sum(1 for f in active if f['fav'])
         tag_set = {t for f in active for t in f['tags']}
         place_set = {f['placeCity'] for f in active if f.get('placeCity')}
-        people_cnt = len(self._active_people_entries())
+        people_cnt = self._count_people_with_media(ignored=False)
 
         counts = {
             'timeline': fmt_num(len(active)),
@@ -4507,19 +4590,39 @@ class PhotoShelfWindow(QMainWindow):
                 self.hdr_actions.addWidget(b_back)
                 self.hdr_actions.addWidget(b_exp)
             elif v == 'personDetail':
-                p = self.people_by_id.get(self.active_person_id)
+                pid = self.active_person_id
+                is_ignored_p = pid in self.ignored_people_by_id
+                p = self.ignored_people_by_id.get(pid) if is_ignored_p else self.people_by_id.get(pid)
                 if not p:
                     return self.set_view('people')
-                fids = {fc['fileId'] for fc in self.faces_by_id.values() if fc.get('personId') == p['personId']}
+                if is_ignored_p:
+                    fids = {
+                        self.ignored_faces_by_id[fid]['fileId']
+                        for fid in self.ignored_faces_by_person.get(pid, ())
+                        if fid in self.ignored_faces_by_id
+                    }
+                    self.lbl_view_title.setText(f'{p["name"]} (Ignored)')
+                    p_btns = [
+                        ('← Ignored People', lambda: self._back_to_people('ignored'), ''),
+                        ('Restore Person', lambda: self._restore_people([pid]), 'primaryBtn'),
+                        ('Rename', lambda: self._rename_person(pid), ''),
+                    ]
+                else:
+                    fids = {
+                        self.faces_by_id[fid]['fileId']
+                        for fid in self.faces_by_person.get(pid, ())
+                        if fid in self.faces_by_id
+                    }
+                    self.lbl_view_title.setText(p['name'])
+                    p_btns = [
+                        ('← People', lambda: self.set_view('people'), ''),
+                        ('Rename', lambda: self._rename_person(pid), ''),
+                        ('Categories', lambda: self._open_people_categories_dialog([pid]), ''),
+                        ('Merge Into...', lambda: self._open_merge_into_dialog([pid]), 'tonalBtn'),
+                        ('Ignore Cluster', lambda: self._ignore_people([pid]), 'dangerBtn'),
+                    ]
                 base = [f for f in base if f['id'] in fids]
-                self.lbl_view_title.setText(p['name'])
-                for lbl, fn, obj in [
-                    ('← People', lambda: self.set_view('people'), ''),
-                    ('Rename', lambda: self._rename_person(p['personId']), ''),
-                    ('Categories', lambda: self._open_people_categories_dialog([p['personId']]), ''),
-                    ('Merge Into...', lambda: self._open_merge_into_dialog([p['personId']]), 'tonalBtn'),
-                    ('Ignore Cluster', lambda: self._ignore_people([p['personId']]), 'dangerBtn'),
-                ]:
+                for lbl, fn, obj in p_btns:
                     b = QPushButton(lbl)
                     if obj:
                         b.setObjectName(obj)
@@ -4764,61 +4867,197 @@ class PhotoShelfWindow(QMainWindow):
             ])
         self.page_layout.addStretch(1)
 
+    def _back_to_people(self, filter_key='all'):
+        self.people_filter = filter_key
+        self.set_view('people')
+
+    def _compute_people_chip_counts(self):
+        files = self.files_by_id
+        total_act = 0
+        named_cnt = 0
+        cat_cnts = {cat: 0 for cat in self._all_people_categories()}
+        for pid, p in self.people_by_id.items():
+            fids = self.faces_by_person.get(pid)
+            if not fids:
+                continue
+            has_media = False
+            for fid in fids:
+                fc = self.faces_by_id.get(fid)
+                if fc:
+                    rec = files.get(fc['fileId'])
+                    if rec and not rec['trashed']:
+                        has_media = True
+                        break
+            if not has_media:
+                continue
+            total_act += 1
+            nm = p['name']
+            if not (nm.startswith('Person ') and nm[7:].isdigit()):
+                named_cnt += 1
+            for cat in p.get('categories', ()):
+                if cat in cat_cnts:
+                    cat_cnts[cat] += 1
+        ign_cnt = self._count_people_with_media(ignored=True)
+        return total_act, named_cnt, total_act - named_cnt, cat_cnts, ign_cnt
+
+    def _refresh_people_badges_and_chips(self):
+        total_act, named_cnt, unnamed_cnt, cat_cnts, ign_cnt = self._compute_people_chip_counts()
+
+        if 'people' in self.nav_items:
+            self.nav_items['people'].set_count(fmt_num(total_act))
+            self.nav_items['people'].lbl_badge.setVisible(True)
+
+        sub = f'{fmt_num(total_act)} people · {fmt_num(len(self.faces_by_id))} faces'
+        if ign_cnt:
+            sub += f' · {fmt_num(ign_cnt)} ignored'
+        self.lbl_view_sub.setText(sub)
+
+        labels = {
+            'all': f'All ({total_act})',
+            'named': f'Named ({named_cnt})',
+            'unnamed': f'Unnamed ({unnamed_cnt})',
+            'ignored': f'Ignored ({ign_cnt})',
+        }
+        for cat, ccnt in cat_cnts.items():
+            labels[f'cat:{cat}'] = f'{cat} ({ccnt})' if ccnt else cat
+
+        for fk, ch in self._people_chips.items():
+            if fk in labels:
+                ch.setText(labels[fk])
+            is_act = 'true' if self.people_filter == fk else 'false'
+            if ch.property('active') != is_act:
+                ch.setProperty('active', is_act)
+                ch.style().unpolish(ch)
+                ch.style().polish(ch)
+
     def _rebuild_people_header_actions(self, unscanned=None):
         self._clear_header_actions()
         if unscanned is None:
-            unscanned = sum(1 for f in self.active_files() if f['type'] == 'image' and not f.get('faceScanned'))
-        if self.selected_people_ids:
-            b_minto = QPushButton(f'Merge Into... ({len(self.selected_people_ids)})')
-            b_minto.setObjectName('tonalBtn')
-            b_minto.clicked.connect(lambda: self._open_merge_into_dialog(list(self.selected_people_ids)))
-            self.hdr_actions.addWidget(b_minto)
-        if len(self.selected_people_ids) >= 2:
-            b_mrg = QPushButton(f'Merge Together ({len(self.selected_people_ids)})')
-            b_mrg.setObjectName('primaryBtn')
-            b_mrg.clicked.connect(self._merge_selected_people)
-            self.hdr_actions.addWidget(b_mrg)
-        if self.selected_people_ids:
-            b_cat = QPushButton('Category...')
-            b_cat.setObjectName('tonalBtn')
-            b_cat.clicked.connect(lambda: self._open_people_categories_dialog(list(self.selected_people_ids)))
-            self.hdr_actions.addWidget(b_cat)
-            b_ign = QPushButton(f'Ignore ({len(self.selected_people_ids)})')
-            b_ign.setObjectName('dangerBtn')
-            b_ign.clicked.connect(lambda: self._ignore_people(list(self.selected_people_ids)))
-            self.hdr_actions.addWidget(b_ign)
-            b_clr = QPushButton('Clear')
-            b_clr.clicked.connect(self._clear_people_selection)
-            self.hdr_actions.addWidget(b_clr)
+            unscanned = self._people_unscanned
+        viewing_ignored = (self.people_filter == 'ignored')
+        sel_cnt = len(self.selected_people_ids)
+
+        if viewing_ignored:
+            if sel_cnt:
+                b_res = QPushButton(f'Restore ({sel_cnt})')
+                b_res.setObjectName('primaryBtn')
+                b_res.clicked.connect(lambda: self._restore_people(list(self.selected_people_ids)))
+                self.hdr_actions.addWidget(b_res)
+                b_clr = QPushButton('Clear')
+                b_clr.clicked.connect(self._clear_people_selection)
+                self.hdr_actions.addWidget(b_clr)
+            elif self._people_order:
+                b_res_all = QPushButton(f'Restore All ({len(self._people_order)})')
+                b_res_all.setObjectName('tonalBtn')
+                b_res_all.clicked.connect(lambda: self._restore_people(list(self._people_order)))
+                self.hdr_actions.addWidget(b_res_all)
+        else:
+            if sel_cnt:
+                b_minto = QPushButton(f'Merge Into... ({sel_cnt})')
+                b_minto.setObjectName('tonalBtn')
+                b_minto.clicked.connect(lambda: self._open_merge_into_dialog(list(self.selected_people_ids)))
+                self.hdr_actions.addWidget(b_minto)
+            if sel_cnt >= 2:
+                b_mrg = QPushButton(f'Merge Together ({sel_cnt})')
+                b_mrg.setObjectName('primaryBtn')
+                b_mrg.clicked.connect(self._merge_selected_people)
+                self.hdr_actions.addWidget(b_mrg)
+            if sel_cnt:
+                b_cat = QPushButton('Category...')
+                b_cat.setObjectName('tonalBtn')
+                b_cat.clicked.connect(lambda: self._open_people_categories_dialog(list(self.selected_people_ids)))
+                self.hdr_actions.addWidget(b_cat)
+                b_ign = QPushButton(f'Ignore ({sel_cnt})')
+                b_ign.setObjectName('dangerBtn')
+                b_ign.clicked.connect(lambda: self._ignore_people(list(self.selected_people_ids)))
+                self.hdr_actions.addWidget(b_ign)
+                b_clr = QPushButton('Clear')
+                b_clr.clicked.connect(self._clear_people_selection)
+                self.hdr_actions.addWidget(b_clr)
 
         b_scan = QPushButton(f'Scan Faces ({fmt_num(unscanned)})' if unscanned else 'Rescan Faces')
-        b_scan.setObjectName('primaryBtn')
+        b_scan.setObjectName('primaryBtn' if not (viewing_ignored and sel_cnt) else '')
         b_scan.clicked.connect(lambda: self.start_face_scan(rescan=(unscanned == 0)))
         self.hdr_actions.addWidget(b_scan)
 
     def _clear_people_selection(self):
         for pid in list(self.selected_people_ids):
             self.selected_people_ids.discard(pid)
-            pair = self._people_cards.get(pid)
-            if pair:
-                pair[0].setStyleSheet('')
-                pair[1].setChecked(False)
-        self._rebuild_people_header_actions()
+            info = self._people_cards.get(pid)
+            if info:
+                card, cb_sel = info[0], info[1]
+                card.setProperty('selected', 'false')
+                card.style().unpolish(card)
+                card.style().polish(card)
+                cb_sel.setChecked(False)
+        self._rebuild_people_header_actions(unscanned=self._people_unscanned)
+
+    def _reflow_people_grid(self):
+        grid = self._people_grid
+        wrap = self._people_grid_wrap
+        if grid is None or wrap is None:
+            return
+        wrap.setUpdatesEnabled(False)
+        while grid.count():
+            grid.takeAt(0)
+        cols = self._people_grid_cols
+        for idx, pid in enumerate(self._people_order):
+            info = self._people_cards.get(pid)
+            if info:
+                grid.addWidget(info[0], idx // cols, idx % cols, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+        grid.setColumnStretch(cols, 1)
+        grid.invalidate()
+        wrap.updateGeometry()
+        wrap.setUpdatesEnabled(True)
+
+    def _remove_people_cards_in_place(self, pids_to_remove):
+        if not pids_to_remove or self._people_grid is None:
+            return False
+        rm_set = set(pids_to_remove)
+        removed_any = False
+        wrap = self._people_grid_wrap
+        if wrap is not None:
+            wrap.setUpdatesEnabled(False)
+        for pid in rm_set:
+            info = self._people_cards.pop(pid, None)
+            if info:
+                card = info[0]
+                self._people_grid.removeWidget(card)
+                card.hide()
+                card.deleteLater()
+                removed_any = True
+        self._people_order = [pid for pid in self._people_order if pid not in rm_set]
+        if removed_any and self._people_order:
+            self._reflow_people_grid()
+        if wrap is not None:
+            wrap.setUpdatesEnabled(True)
+        return removed_any
 
     def _render_people_page(self):
         self._people_cards.clear()
-        entries = self._active_people_entries()
-        unscanned = sum(1 for f in self.active_files() if f['type'] == 'image' and not f.get('faceScanned'))
-        self.lbl_view_title.setText('People')
-        self.lbl_view_sub.setText(f'{fmt_num(len(entries))} people · {fmt_num(len(self.faces_by_id))} faces')
-        self._rebuild_people_header_actions(unscanned=unscanned)
+        self._people_chips.clear()
+        self._people_grid = None
+        self._people_grid_wrap = None
+        self._people_order = []
+
+        viewing_ignored = (self.people_filter == 'ignored')
+        act_entries = self._active_people_entries()
+        ign_entries = self._ignored_people_entries() if viewing_ignored else None
+        ign_cnt = len(ign_entries) if ign_entries is not None else self._count_people_with_media(ignored=True)
+        self._people_unscanned = sum(1 for f in self.active_files() if f['type'] == 'image' and not f.get('faceScanned'))
+
+        self.lbl_view_title.setText('Ignored People' if viewing_ignored else 'People')
+        sub = f'{fmt_num(len(act_entries))} people · {fmt_num(len(self.faces_by_id))} faces'
+        if ign_cnt:
+            sub += f' · {fmt_num(ign_cnt)} ignored'
+        self.lbl_view_sub.setText(sub)
 
         chip_row = QHBoxLayout()
-        named_cnt = sum(1 for e in entries if e['named'])
-        unnamed_cnt = len(entries) - named_cnt
-        chips = [('all', f'All ({len(entries)})'), ('named', f'Named ({named_cnt})'), ('unnamed', f'Unnamed ({unnamed_cnt})')]
+        named_cnt = sum(1 for e in act_entries if e['named'])
+        unnamed_cnt = len(act_entries) - named_cnt
+        chips = [('all', f'All ({len(act_entries)})'), ('named', f'Named ({named_cnt})'), ('unnamed', f'Unnamed ({unnamed_cnt})')]
         for cat in self._all_people_categories():
-            ccnt = sum(1 for e in entries if cat in e['person'].get('categories', []))
+            ccnt = sum(1 for e in act_entries if cat in e['person'].get('categories', []))
             chips.append((f'cat:{cat}', f'{cat} ({ccnt})' if ccnt else cat))
         for fk, flbl in chips:
             ch = QPushButton(flbl)
@@ -4826,35 +5065,68 @@ class PhotoShelfWindow(QMainWindow):
             ch.setProperty('active', 'true' if self.people_filter == fk else 'false')
             ch.clicked.connect(lambda _=False, k=fk: self._set_people_filter(k))
             chip_row.addWidget(ch)
+            self._people_chips[fk] = ch
+
+        chip_sep = QFrame()
+        chip_sep.setFrameShape(QFrame.Shape.VLine)
+        chip_sep.setFixedHeight(18)
+        sep_col = '#2a313f' if self.dark_theme else '#dce0e8'
+        chip_sep.setStyleSheet(f'color: {sep_col}; margin: 0 4px;')
+        chip_row.addWidget(chip_sep)
+
+        ch_ign = QPushButton(f'Ignored ({ign_cnt})')
+        ch_ign.setObjectName('chipBtn')
+        ch_ign.setProperty('kind', 'ignored')
+        ch_ign.setProperty('active', 'true' if viewing_ignored else 'false')
+        ch_ign.clicked.connect(lambda: self._set_people_filter('ignored'))
+        chip_row.addWidget(ch_ign)
+        self._people_chips['ignored'] = ch_ign
+
         chip_row.addStretch(1)
         self.page_layout.addLayout(chip_row)
 
-        vis = [e for e in entries if (
-            self.people_filter == 'all' or
-            (self.people_filter == 'named' and e['named']) or
-            (self.people_filter == 'unnamed' and not e['named']) or
-            (self.people_filter.startswith('cat:') and self.people_filter[4:] in e['person'].get('categories', []))
-        )]
+        if viewing_ignored:
+            vis = ign_entries or []
+        else:
+            vis = [e for e in act_entries if (
+                self.people_filter == 'all' or
+                (self.people_filter == 'named' and e['named']) or
+                (self.people_filter == 'unnamed' and not e['named']) or
+                (self.people_filter.startswith('cat:') and self.people_filter[4:] in e['person'].get('categories', []))
+            )]
+
+        self._people_order = [e['person']['personId'] for e in vis]
+        self._rebuild_people_header_actions(unscanned=self._people_unscanned)
 
         if not vis:
-            msg = 'No faces scanned yet. Click "Scan Faces" to detect and cluster people offline using OpenCV YuNet + SFace.' if not entries else 'No people match this filter.'
+            if viewing_ignored:
+                msg = 'No ignored people. Any person you ignore will appear here and can be restored anytime.'
+            elif not act_entries:
+                msg = 'No faces scanned yet. Click "Scan Faces" to detect and cluster people offline using OpenCV YuNet + SFace.'
+            else:
+                msg = 'No people match this filter.'
             self.page_layout.addWidget(QLabel(msg))
             self.page_layout.addStretch(1)
             return
 
         wrap = QWidget()
+        wrap.setObjectName('pageBg')
+        wrap.setUpdatesEnabled(False)
         grid = QGridLayout(wrap)
         grid.setContentsMargins(0, 0, 0, 0)
         grid.setSpacing(14)
         cols = max(3, (self.width() - 310) // 172)
+        self._people_grid = grid
+        self._people_grid_wrap = wrap
+        self._people_grid_cols = cols
 
         for idx, e in enumerate(vis):
             pid = e['person']['personId']
             is_sel = pid in self.selected_people_ids
             card = ClickableCard()
             card.setFixedWidth(158)
-            if is_sel:
-                card.setStyleSheet('QFrame#colCard { border: 2px solid #6391ff; background: rgba(99,145,255,0.14); }')
+            card.setProperty('selected', 'true' if is_sel else 'false')
+            card.setProperty('ignored', 'true' if viewing_ignored else 'false')
             vl = QVBoxLayout(card)
             vl.setContentsMargins(10, 12, 10, 10)
             vl.setSpacing(6)
@@ -4867,14 +5139,14 @@ class PhotoShelfWindow(QMainWindow):
             vl.addWidget(av, 0, Qt.AlignmentFlag.AlignHCenter)
 
             nm = QLabel(e['person']['name'])
-            nm.setStyleSheet('font-weight: 600; font-size: 13px;')
+            nm.setObjectName('personName')
             nm.setAlignment(Qt.AlignmentFlag.AlignCenter)
             vl.addWidget(nm)
 
-            sub = QLabel(f'{fmt_num(e["photo_count"])} photo(s)')
-            sub.setStyleSheet('color: #98a2b3; font-size: 11px;')
-            sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            vl.addWidget(sub)
+            sub_lbl = QLabel(f'{fmt_num(e["photo_count"])} photo(s)')
+            sub_lbl.setObjectName('personSub')
+            sub_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            vl.addWidget(sub_lbl)
 
             btn_row = QHBoxLayout()
             btn_row.setSpacing(5)
@@ -4882,43 +5154,67 @@ class PhotoShelfWindow(QMainWindow):
             cb_sel.setChecked(is_sel)
             cb_sel.setToolTip('Select person')
             cb_sel.clicked.connect(lambda _=False, p=pid: self._toggle_select_person(p))
-            b_mrg1 = QPushButton('⇄')
-            b_mrg1.setObjectName('iconBtn')
-            b_mrg1.setFixedSize(28, 26)
-            b_mrg1.setToolTip('Merge Into another person...')
-            b_mrg1.clicked.connect(lambda _=False, p=pid: self._open_merge_into_dialog([p]))
-            b_ren = QPushButton('✎')
-            b_ren.setObjectName('iconBtn')
-            b_ren.setFixedSize(28, 26)
-            b_ren.setToolTip('Rename person')
-            b_ren.clicked.connect(lambda _=False, p=pid: self._rename_person(p))
-            b_ign1 = QPushButton('✕')
-            b_ign1.setObjectName('iconDangerBtn')
-            b_ign1.setFixedSize(28, 26)
-            b_ign1.setToolTip('Ignore person cluster')
-            b_ign1.clicked.connect(lambda _=False, p=pid: self._ignore_people([p]))
             btn_row.addWidget(cb_sel)
             btn_row.addStretch(1)
-            btn_row.addWidget(b_mrg1)
-            btn_row.addWidget(b_ren)
-            btn_row.addWidget(b_ign1)
+
+            if viewing_ignored:
+                b_res1 = QPushButton('↺')
+                b_res1.setObjectName('iconBtn')
+                b_res1.setFixedSize(28, 26)
+                b_res1.setToolTip('Restore person to People')
+                b_res1.clicked.connect(lambda _=False, p=pid: self._restore_people([p]))
+                b_ren = QPushButton('✎')
+                b_ren.setObjectName('iconBtn')
+                b_ren.setFixedSize(28, 26)
+                b_ren.setToolTip('Rename person')
+                b_ren.clicked.connect(lambda _=False, p=pid: self._rename_person(p))
+                btn_row.addWidget(b_res1)
+                btn_row.addWidget(b_ren)
+            else:
+                b_mrg1 = QPushButton('⇄')
+                b_mrg1.setObjectName('iconBtn')
+                b_mrg1.setFixedSize(28, 26)
+                b_mrg1.setToolTip('Merge Into another person...')
+                b_mrg1.clicked.connect(lambda _=False, p=pid: self._open_merge_into_dialog([p]))
+                b_ren = QPushButton('✎')
+                b_ren.setObjectName('iconBtn')
+                b_ren.setFixedSize(28, 26)
+                b_ren.setToolTip('Rename person')
+                b_ren.clicked.connect(lambda _=False, p=pid: self._rename_person(p))
+                b_ign1 = QPushButton('✕')
+                b_ign1.setObjectName('iconDangerBtn')
+                b_ign1.setFixedSize(28, 26)
+                b_ign1.setToolTip('Ignore person cluster')
+                b_ign1.clicked.connect(lambda _=False, p=pid: self._ignore_people([p]))
+                btn_row.addWidget(b_mrg1)
+                btn_row.addWidget(b_ren)
+                btn_row.addWidget(b_ign1)
             vl.addLayout(btn_row)
 
             card.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
             card.customContextMenuRequested.connect(
                 lambda pos, c=card, p=pid: self._on_person_card_menu(c.mapToGlobal(pos), p)
             )
-            self._people_cards[pid] = (card, cb_sel)
-            card.clicked.connect(lambda p=pid: self.set_view('personDetail', person_id=p))
+            self._people_cards[pid] = (card, cb_sel, nm)
+            card.clicked.connect(lambda p=pid: self._on_person_card_clicked(p))
             grid.addWidget(card, idx // cols, idx % cols, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
 
         grid.setColumnStretch(cols, 1)
+        wrap.setUpdatesEnabled(True)
         self.page_layout.addWidget(wrap)
         self.page_layout.addStretch(1)
 
+    def _on_person_card_clicked(self, pid):
+        if self.selected_people_ids:
+            self._toggle_select_person(pid)
+        else:
+            self.set_view('personDetail', person_id=pid)
+
     def _set_people_filter(self, k):
+        if (self.people_filter == 'ignored') != (k == 'ignored'):
+            self.selected_people_ids.clear()
         self.people_filter = k
-        self.refresh_view()
+        self.refresh_view(reset_scroll=True)
 
     def _toggle_select_person(self, pid):
         if pid in self.selected_people_ids:
@@ -4927,33 +5223,52 @@ class PhotoShelfWindow(QMainWindow):
         else:
             self.selected_people_ids.add(pid)
             is_sel = True
-        pair = self._people_cards.get(pid)
-        if pair:
-            pair[0].setStyleSheet('QFrame#colCard { border: 2px solid #6391ff; background: rgba(99,145,255,0.14); }' if is_sel else '')
-            pair[1].setChecked(is_sel)
-        self._rebuild_people_header_actions()
+        info = self._people_cards.get(pid)
+        if info:
+            card, cb_sel = info[0], info[1]
+            card.setProperty('selected', 'true' if is_sel else 'false')
+            card.style().unpolish(card)
+            card.style().polish(card)
+            cb_sel.setChecked(is_sel)
+        self._rebuild_people_header_actions(unscanned=self._people_unscanned)
 
     def _rename_person(self, pid):
-        p = self.people_by_id.get(pid)
+        is_ign = pid in self.ignored_people_by_id
+        p = self.ignored_people_by_id.get(pid) if is_ign else self.people_by_id.get(pid)
         if not p:
             return
+        old_named = not (p['name'].startswith('Person ') and p['name'][7:].isdigit())
         nm, ok = QInputDialog.getText(self, 'Rename Person', 'Person name:', text=p['name'])
         if not ok or not nm.strip():
             return
         p['name'] = nm.strip()
+        new_named = not (p['name'].startswith('Person ') and p['name'][7:].isdigit())
         with get_db() as conn:
             conn.execute('UPDATE people SET name = ? WHERE personId = ?', (p['name'], pid))
-        self.refresh_view()
+        if self.current_view == 'people' and pid in self._people_cards:
+            if (self.people_filter == 'named' and not new_named) or (self.people_filter == 'unnamed' and new_named):
+                self.refresh_view()
+            else:
+                self._people_cards[pid][2].setText(p['name'])
+                if old_named != new_named:
+                    self._refresh_people_badges_and_chips()
+        else:
+            self.refresh_view()
 
     def _on_person_card_menu(self, global_pos, pid):
+        is_ign = pid in self.ignored_people_by_id
         menu = QMenu(self)
         menu.addAction('Open Photos', lambda: self.set_view('personDetail', person_id=pid))
         menu.addSeparator()
-        menu.addAction('Merge Into...', lambda: self._open_merge_into_dialog([pid]))
-        menu.addAction('Rename...', lambda: self._rename_person(pid))
-        menu.addAction('Categories...', lambda: self._open_people_categories_dialog([pid]))
-        menu.addSeparator()
-        menu.addAction('Ignore Cluster', lambda: self._ignore_people([pid]))
+        if is_ign:
+            menu.addAction('Restore Person', lambda: self._restore_people([pid]))
+            menu.addAction('Rename...', lambda: self._rename_person(pid))
+        else:
+            menu.addAction('Merge Into...', lambda: self._open_merge_into_dialog([pid]))
+            menu.addAction('Rename...', lambda: self._rename_person(pid))
+            menu.addAction('Categories...', lambda: self._open_people_categories_dialog([pid]))
+            menu.addSeparator()
+            menu.addAction('Ignore Cluster', lambda: self._ignore_people([pid]))
         menu.exec(global_pos)
 
     def _open_merge_into_dialog(self, source_ids):
@@ -5021,23 +5336,118 @@ class PhotoShelfWindow(QMainWindow):
         self._merge_people_into(pids, target_id, new_name=target_name.strip())
 
     def _ignore_people(self, pids):
+        pids = [p for p in dict.fromkeys(pids) if p in self.people_by_id]
         if not pids:
             return
+        if len(pids) == 1:
+            msg_q = f'Ignore "{self.people_by_id[pids[0]]["name"]}"?\nYou can view or restore them anytime under Ignored.'
+        else:
+            msg_q = f'Ignore {len(pids)} selected person clusters?\nYou can view or restore them anytime under Ignored.'
         ans = QMessageBox.question(
             self, 'Ignore Selected People?',
-            f'Hide {len(pids)} selected person cluster(s) from People?',
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+            msg_q,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes
         )
         if ans != QMessageBox.StandardButton.Yes:
             return
+
+        params = [(pid,) for pid in pids]
         with get_db() as conn:
-            for pid in pids:
-                conn.execute('UPDATE people SET ignored = 1 WHERE personId = ?', (pid,))
-                conn.execute('UPDATE faces SET ignored = 1 WHERE personId = ?', (pid,))
-        self.selected_people_ids.clear()
+            conn.executemany('UPDATE people SET ignored = 1 WHERE personId = ?', params)
+            conn.executemany('UPDATE faces SET ignored = 1 WHERE personId = ?', params)
+
+        # Instant in-memory move from active -> ignored (avoids slow full load_from_db())
+        for pid in pids:
+            p = self.people_by_id.pop(pid, None)
+            if p:
+                p['ignored'] = True
+                self.ignored_people_by_id[pid] = p
+            fids = self.faces_by_person.pop(pid, [])
+            if fids:
+                dest_list = self.ignored_faces_by_person.setdefault(pid, [])
+                for fid in fids:
+                    fc = self.faces_by_id.pop(fid, None)
+                    if fc:
+                        fc['ignored'] = True
+                        self.ignored_faces_by_id[fid] = fc
+                        dest_list.append(fid)
+                        fl = self.faces_by_file.get(fc['fileId'])
+                        if fl and fid in fl:
+                            fl.remove(fid)
+                            if not fl:
+                                self.faces_by_file.pop(fc['fileId'], None)
+            self.selected_people_ids.discard(pid)
+
         if self.current_view == 'personDetail':
             self.current_view = 'people'
-        self.load_from_db()
+            self._refresh_nav_badges()
+            self.refresh_view(reset_scroll=False)
+        elif self.current_view == 'people':
+            self._remove_people_cards_in_place(pids)
+            if not self._people_order:
+                self._refresh_nav_badges()
+                self.refresh_view(reset_scroll=False)
+            else:
+                self._refresh_people_badges_and_chips()
+                self._rebuild_people_header_actions(unscanned=self._people_unscanned)
+        else:
+            self._refresh_nav_badges()
+            self.refresh_view(reset_scroll=False)
+
+        if len(pids) == 1:
+            lbl = self.ignored_people_by_id[pids[0]]['name']
+            self.statusBar().showMessage(f'Ignored "{lbl}" — view or restore anytime under Ignored.', 4500)
+        else:
+            self.statusBar().showMessage(f'Ignored {len(pids)} people — view or restore anytime under Ignored.', 4500)
+
+    def _restore_people(self, pids):
+        pids = [p for p in dict.fromkeys(pids) if p in self.ignored_people_by_id]
+        if not pids:
+            return
+
+        params = [(pid,) for pid in pids]
+        with get_db() as conn:
+            conn.executemany('UPDATE people SET ignored = 0 WHERE personId = ?', params)
+            conn.executemany('UPDATE faces SET ignored = 0 WHERE personId = ?', params)
+
+        # Instant in-memory move from ignored -> active
+        for pid in pids:
+            p = self.ignored_people_by_id.pop(pid, None)
+            if p:
+                p['ignored'] = False
+                self.people_by_id[pid] = p
+            fids = self.ignored_faces_by_person.pop(pid, [])
+            if fids:
+                dest_list = self.faces_by_person.setdefault(pid, [])
+                for fid in fids:
+                    fc = self.ignored_faces_by_id.pop(fid, None)
+                    if fc:
+                        fc['ignored'] = False
+                        self.faces_by_id[fid] = fc
+                        dest_list.append(fid)
+                        fl = self.faces_by_file.setdefault(fc['fileId'], [])
+                        if fid not in fl:
+                            fl.append(fid)
+            self.selected_people_ids.discard(pid)
+
+        if self.current_view == 'people' and self.people_filter == 'ignored':
+            self._remove_people_cards_in_place(pids)
+            if not self._people_order:
+                self._refresh_nav_badges()
+                self.refresh_view(reset_scroll=False)
+            else:
+                self._refresh_people_badges_and_chips()
+                self._rebuild_people_header_actions(unscanned=self._people_unscanned)
+        else:
+            self._refresh_nav_badges()
+            self.refresh_view(reset_scroll=False)
+
+        if len(pids) == 1:
+            lbl = self.people_by_id[pids[0]]['name']
+            self.statusBar().showMessage(f'Restored "{lbl}" back to People.', 4500)
+        else:
+            self.statusBar().showMessage(f'Restored {len(pids)} people back to People.', 4500)
 
     def _render_places_page(self):
         self.lbl_view_title.setText('Places')
@@ -5704,6 +6114,8 @@ class PhotoShelfWindow(QMainWindow):
             conn.execute('UPDATE files SET faceScanned = 0')
         shutil.rmtree(FACE_DIR, ignore_errors=True)
         os.makedirs(FACE_DIR, exist_ok=True)
+        _AVATAR_CACHE.clear()
+        self.selected_people_ids.clear()
         self.load_from_db()
         self.statusBar().showMessage('People data reset.', 4000)
 
