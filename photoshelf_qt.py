@@ -72,7 +72,7 @@ except ImportError:
     pdfium = None
     HAS_PDFIUM = False
 
-APP_VERSION = 'v13 Qt'
+APP_VERSION = 'v14 Qt'
 IMAGE_EXTS = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif', 'tif', 'tiff'}
 VIDEO_EXTS = {'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', '3gp', 'mts', 'm2ts'}
 PDF_EXTS = {'pdf'}
@@ -897,6 +897,7 @@ class ThumbCache(QObject):
 # ==================== BACKGROUND WORKERS ====================
 class ScanWorker(QThread):
     progress = Signal(str, str, int, int, str)
+    batch_added = Signal(list)
     finished_scan = Signal(str)
 
     def __init__(self, root_ids):
@@ -1051,8 +1052,19 @@ class ScanWorker(QThread):
                     ))
                     added += 1
 
-                if len(batch) >= 350:
+                if len(batch) >= 40:
+                    live_items = [{
+                        'id': b[0], 'rootId': b[1], 'relPath': b[2], 'name': b[3], 'folder': b[4],
+                        'ext': b[5], 'type': b[6], 'size': b[7], 'lastModified': b[8], 'dateTaken': b[9],
+                        'camera': b[10], 'width': b[11], 'height': b[12], 'trashed': False, 'trashPath': None,
+                        'fav': False, 'tags': parse_json_list(b[19]), 'albums': [], 'notes': '',
+                        'dateSource': b[13], 'sha256': None, 'lat': b[14], 'lon': b[15],
+                        'placeCity': b[16], 'placeState': b[17], 'placeCountry': b[18],
+                        'faceScanned': 0, 'thingsScanned': 0, 'docScanned': 0,
+                        'ocrText': b[20], 'ocrScanned': b[21]
+                    } for b in batch]
                     flush()
+                    self.batch_added.emit(live_items)
 
                 now = time.monotonic()
                 if idx == 1 or idx == total or (now - last_emit) >= 0.16:
@@ -1742,6 +1754,97 @@ class OcrScanWorker(QThread):
         )
 
 
+
+
+class MapOfflineWorker(QThread):
+    progress = Signal(str, str, int, int, str)
+    finished_map = Signal(str)
+
+    def __init__(self, clusters, dark_tiles=True):
+        super().__init__()
+        self.clusters = list(clusters)
+        self.dark_tiles = dark_tiles
+        self._cancel = False
+
+    def cancel(self):
+        self._cancel = True
+
+    @staticmethod
+    def _latlon_to_tile(lat, lon, z):
+        lat = max(-85.0511, min(85.0511, lat))
+        n = 2 ** z
+        tx = int((lon + 180.0) / 360.0 * n) % n
+        lat_rad = math.radians(lat)
+        ty = int((1.0 - math.log(math.tan(lat_rad) + 1.0 / math.cos(lat_rad)) / math.pi) / 2.0 * n)
+        ty = max(0, min(n - 1, ty))
+        return tx, ty
+
+    def run(self):
+        if not self.clusters:
+            self.finished_map.emit('No GPS photo locations found to download offline map tiles.')
+            return
+
+        style = 'dark' if self.dark_tiles else 'light'
+        tiles = set()
+        # Download overview zooms (5..8) + city detail zooms (9..12) around every photo cluster
+        for cl in self.clusters:
+            lat, lon = cl['lat'], cl['lon']
+            for z in (5, 6, 7, 8, 9, 10, 11, 12):
+                cx, cy = self._latlon_to_tile(lat, lon, z)
+                rad = 1 if z <= 10 else 2
+                n = 2 ** z
+                for dx in range(-rad, rad + 1):
+                    for dy in range(-rad, rad + 1):
+                        ty = cy + dy
+                        if 0 <= ty < n:
+                            tiles.add((z, (cx + dx) % n, ty))
+
+        missing = []
+        for z, x, y in sorted(tiles):
+            p = os.path.join(MAP_TILE_DIR, style, str(z), str(x), f'{y}.png')
+            if not os.path.exists(p) or os.path.getsize(p) < 200:
+                missing.append((z, x, y, p))
+
+        total = len(missing)
+        if total == 0:
+            self.finished_map.emit(f'Offline map already cached ({fmt_num(len(tiles))} tiles across {len(self.clusters)} area(s)).')
+            return
+
+        done = 0
+        last_emit = 0.0
+        for idx, (z, x, y, tile_path) in enumerate(missing, 1):
+            if self._cancel:
+                break
+            os.makedirs(os.path.dirname(tile_path), exist_ok=True)
+            sub = (x + y) % 4
+            url = f'https://mt{sub}.google.com/vt/lyrs=m&x={x}&y={y}&z={z}&gl=IN&hl=en'
+            tmp = tile_path + '.dl'
+            try:
+                req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'})
+                with urllib.request.urlopen(req, timeout=8) as resp, open(tmp, 'wb') as out:
+                    shutil.copyfileobj(resp, out)
+                os.replace(tmp, tile_path)
+                done += 1
+            except Exception:
+                if os.path.exists(tmp):
+                    try:
+                        os.remove(tmp)
+                    except OSError:
+                        pass
+            now = time.monotonic()
+            if idx == 1 or idx == total or (now - last_emit) >= 0.18:
+                last_emit = now
+                self.progress.emit(
+                    'Downloading Offline Map',
+                    f'{fmt_num(idx)} / {fmt_num(total)} tiles · Zoom {z} ({len(self.clusters)} photo areas)',
+                    idx, total, ''
+                )
+
+        self.finished_map.emit(
+            f'Offline map {"stopped" if self._cancel else "ready"}: cached {fmt_num(done)} new tile(s) for {len(self.clusters)} photo area(s).'
+        )
+
+
 class DuplicateWorker(QThread):
     progress = Signal(str, str, int, int, str)
     finished_dups = Signal(list)
@@ -1928,6 +2031,15 @@ class GroupedPhotoView(QAbstractScrollArea):
         super().resizeEvent(event)
         self._rebuild_layout()
         self.viewport().update()
+
+    def wheelEvent(self, event):
+        if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            delta = event.angleDelta().y()
+            if delta != 0:
+                self.set_tile_size(self.tile_size + (14 if delta > 0 else -14))
+                event.accept()
+                return
+        super().wheelEvent(event)
 
     def _hit_test(self, pos):
         scroll_y = self.verticalScrollBar().value()
@@ -2377,7 +2489,13 @@ def make_collage_pixmap(file_ids, width=220, height=136):
     return pm
 
 
+_AVATAR_CACHE = {}
+
 def make_circle_avatar(img_path, size=96):
+    ck = (img_path or '', size)
+    cached = _AVATAR_CACHE.get(ck)
+    if cached is not None:
+        return cached
     out = QPixmap(size, size)
     out.fill(Qt.GlobalColor.transparent)
     p = QPainter(out)
@@ -2399,6 +2517,9 @@ def make_circle_avatar(img_path, size=96):
     p.setPen(QPen(QColor('#2a313f'), 2))
     p.drawEllipse(1, 1, size - 2, size - 2)
     p.end()
+    if len(_AVATAR_CACHE) > 2000:
+        _AVATAR_CACHE.clear()
+    _AVATAR_CACHE[ck] = out
     return out
 
 
@@ -2779,7 +2900,10 @@ class TagAlbumDialog(QDialog):
         lay.addLayout(top_row)
 
         self.list_w = QListWidget()
+        self.list_w.setIconSize(QSize(42, 42))
+        self.list_w.setSpacing(3)
         self.list_w.itemChanged.connect(self._on_item_changed)
+        self.list_w.itemClicked.connect(self._on_row_clicked)
         lay.addWidget(self.list_w, 1)
 
         btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
@@ -2794,14 +2918,15 @@ class TagAlbumDialog(QDialog):
         name = self.search_inp.text().strip()
         if not name:
             return
-        for key, lbl, _ in self.all_items:
+        for it in self.all_items:
+            key, lbl = it[0], it[1]
             if lbl.lstrip('#').lower() == name.lstrip('#').lower():
                 self.changes[key] = True
                 self.search_inp.clear()
                 self._rebuild_list()
                 return
         self.created.append(name)
-        self.all_items.insert(0, (f'__new__:{name}', name, 0))
+        self.all_items.insert(0, (f'__new__:{name}', name, 0, ''))
         self.changes[f'__new__:{name}'] = True
         self.search_inp.clear()
         self._rebuild_list()
@@ -2812,16 +2937,23 @@ class TagAlbumDialog(QDialog):
         q = self.search_inp.text().strip().lower()
 
         def sort_key(it):
-            k, lbl, cnt = it
+            k, lbl, cnt = it[0], it[1], it[2]
             in_sel = 1 if (self.changes.get(k) is True or self.applied_counts.get(k, 0) > 0) else 0
             return (-in_sel, -cnt, lbl.lower())
 
-        for key, lbl, cnt in sorted(self.all_items, key=sort_key):
+        for it in sorted(self.all_items, key=sort_key):
+            key, lbl, cnt = it[0], it[1], it[2]
+            tpath = it[3] if len(it) > 3 else ''
             if q and q not in lbl.lower():
                 continue
-            item = QListWidgetItem(f'{lbl}  ({fmt_num(cnt)})')
+            item = QListWidgetItem(f'{lbl}\n{fmt_num(cnt)} item(s)')
             item.setData(Qt.ItemDataRole.UserRole, key)
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setSizeHint(QSize(0, 52))
+            if tpath and os.path.exists(tpath):
+                pm = QPixmap(tpath)
+                if not pm.isNull():
+                    item.setIcon(pm.scaled(42, 42, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation))
             if key in self.changes:
                 item.setCheckState(Qt.CheckState.Checked if self.changes[key] else Qt.CheckState.Unchecked)
             else:
@@ -2834,6 +2966,12 @@ class TagAlbumDialog(QDialog):
                     item.setCheckState(Qt.CheckState.Unchecked)
             self.list_w.addItem(item)
         self._building = False
+
+    def _on_row_clicked(self, item):
+        if self._building:
+            return
+        nxt = Qt.CheckState.Unchecked if item.checkState() == Qt.CheckState.Checked else Qt.CheckState.Checked
+        item.setCheckState(nxt)
 
     def _on_item_changed(self, item):
         if self._building:
@@ -3240,6 +3378,15 @@ class LightboxDialog(QDialog):
         if abs(self.zoom - 1.0) < 0.01:
             self._render_pixmap()
 
+    def wheelEvent(self, event):
+        if self.scroll_img.geometry().contains(self.scroll_img.parentWidget().mapFrom(self, event.position().toPoint())):
+            delta = event.angleDelta().y()
+            if delta != 0:
+                self._set_zoom(self.zoom + (0.2 if delta > 0 else -0.2))
+                event.accept()
+                return
+        super().wheelEvent(event)
+
     def _render_pixmap(self):
         if not self.orig_pm or self.orig_pm.isNull():
             return
@@ -3443,7 +3590,7 @@ class LightboxDialog(QDialog):
 
 # ==================== EXACT HTML-MATCHING STYLESHEETS ====================
 DARK_QSS = '''
-QMainWindow, QDialog { background: #0f1115; color: #eef1f6; }
+QMainWindow, QDialog, QStackedWidget, QWidget#pageBg { background: #0f1115; color: #eef1f6; }
 QWidget { color: #eef1f6; font-family: "Segoe UI", Inter, sans-serif; font-size: 13px; }
 QFrame#topbar, QFrame#lbTopbar { background: #171a21; border-bottom: 1px solid #2a313f; }
 QFrame#sidebar { background: #171a21; border-right: 1px solid #2a313f; }
@@ -3479,8 +3626,9 @@ QFrame#navRow:hover { background: #252b37; }
 QFrame#navRow[active="true"] { background: rgba(99,145,255,0.16); }
 QLabel#navBadge { background: #1f242e; color: #98a2b3; border-radius: 9px; padding: 1px 7px; font-size: 11px; font-weight: 600; }
 QLabel#navBadge[active="true"] { background: rgba(99,145,255,0.25); color: #6391ff; }
-QListView, QListWidget, QTableWidget { background: #0f1115; border: none; outline: none; }
-QScrollArea { background: #0f1115; border: none; }
+QListView, QListWidget, QTableWidget { background: #0f1115; alternate-background-color: #141820; border: none; outline: none; }
+QTableCornerButton::section { background: #1f242e; border: none; }
+QScrollArea, QScrollArea > QWidget > QWidget { background: #0f1115; border: none; }
 QHeaderView::section { background: #1f242e; color: #98a2b3; padding: 7px 10px; border: none; border-bottom: 1px solid #2a313f; font-weight: 600; font-size: 11px; }
 QProgressBar { background: #2a313f; border: none; border-radius: 3px; height: 6px; }
 QProgressBar::chunk { background: #6391ff; border-radius: 3px; }
@@ -3492,7 +3640,7 @@ QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
 '''
 
 LIGHT_QSS = '''
-QMainWindow, QDialog { background: #f5f6f8; color: #161920; }
+QMainWindow, QDialog, QStackedWidget, QWidget#pageBg { background: #f5f6f8; color: #161920; }
 QWidget { color: #161920; font-family: "Segoe UI", Inter, sans-serif; font-size: 13px; }
 QFrame#topbar, QFrame#lbTopbar { background: #ffffff; border-bottom: 1px solid #dce0e8; }
 QFrame#sidebar { background: #ffffff; border-right: 1px solid #dce0e8; }
@@ -3522,7 +3670,7 @@ QFrame#navRow:hover { background: #e5e8ee; }
 QFrame#navRow[active="true"] { background: rgba(37,99,235,0.12); }
 QLabel#navBadge { background: #eef0f4; color: #586173; border-radius: 9px; padding: 1px 7px; font-size: 11px; font-weight: 600; }
 QLabel#navBadge[active="true"] { background: rgba(37,99,235,0.18); color: #2563eb; }
-QListView, QListWidget, QTableWidget, QScrollArea { background: #f5f6f8; border: none; outline: none; }
+QListView, QListWidget, QTableWidget, QScrollArea, QScrollArea > QWidget > QWidget { background: #f5f6f8; border: none; outline: none; }
 QHeaderView::section { background: #eef0f4; color: #586173; padding: 7px 10px; border: none; border-bottom: 1px solid #dce0e8; font-weight: 600; font-size: 11px; }
 QProgressBar { background: #dce0e8; border: none; border-radius: 3px; height: 6px; }
 QProgressBar::chunk { background: #2563eb; border-radius: 3px; }
@@ -3609,6 +3757,7 @@ class PhotoShelfWindow(QMainWindow):
         self._task_started_at = 0.0
         self.tasks_state = OrderedDict()
         self._progress_widgets = {}
+        self._people_cards = {}
 
         self.source_filter = 'all'
         self.place_filter = 'all'
@@ -3621,6 +3770,7 @@ class PhotoShelfWindow(QMainWindow):
         self.doc_worker = None
         self.ocr_worker = None
         self.place_worker = None
+        self.map_worker = None
         self.dup_worker = None
 
         self._search_timer = QTimer(self)
@@ -3897,6 +4047,7 @@ class PhotoShelfWindow(QMainWindow):
         ml.addWidget(self.stack, 1)
 
         grid_page = QWidget()
+        grid_page.setObjectName('pageBg')
         gpl = QVBoxLayout(grid_page)
         gpl.setContentsMargins(16, 12, 16, 12)
         gpl.setSpacing(8)
@@ -3951,6 +4102,7 @@ class PhotoShelfWindow(QMainWindow):
         self.scroll_page.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.scroll_page.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.page_container = QWidget()
+        self.page_container.setObjectName('pageBg')
         self.page_layout = QVBoxLayout(self.page_container)
         self.page_layout.setContentsMargins(20, 16, 20, 32)
         self.page_layout.setSpacing(14)
@@ -4055,7 +4207,7 @@ class PhotoShelfWindow(QMainWindow):
                 names.append(self.people_by_id[fc['personId']]['name'])
         return names
 
-    def _active_people_entries(self):
+    def _active_people_entries(self, with_centroids=False):
         by_pid = {}
         for fc in self.faces_by_id.values():
             pid = fc.get('personId')
@@ -4073,7 +4225,7 @@ class PhotoShelfWindow(QMainWindow):
             file_ids = list({x['fileId'] for x in flist})
             named = not (p['name'].startswith('Person ') and p['name'][7:].isdigit())
             centroid = None
-            if np is not None:
+            if with_centroids and np is not None:
                 vecs = []
                 for xf in flist[:40]:
                     emb = xf.get('embedding')
@@ -4612,12 +4764,10 @@ class PhotoShelfWindow(QMainWindow):
             ])
         self.page_layout.addStretch(1)
 
-    def _render_people_page(self):
-        entries = self._active_people_entries()
-        unscanned = sum(1 for f in self.active_files() if f['type'] == 'image' and not f.get('faceScanned'))
-        self.lbl_view_title.setText('People')
-        self.lbl_view_sub.setText(f'{fmt_num(len(entries))} people · {fmt_num(len(self.faces_by_id))} faces')
-
+    def _rebuild_people_header_actions(self, unscanned=None):
+        self._clear_header_actions()
+        if unscanned is None:
+            unscanned = sum(1 for f in self.active_files() if f['type'] == 'image' and not f.get('faceScanned'))
         if self.selected_people_ids:
             b_minto = QPushButton(f'Merge Into... ({len(self.selected_people_ids)})')
             b_minto.setObjectName('tonalBtn')
@@ -4629,12 +4779,16 @@ class PhotoShelfWindow(QMainWindow):
             b_mrg.clicked.connect(self._merge_selected_people)
             self.hdr_actions.addWidget(b_mrg)
         if self.selected_people_ids:
+            b_cat = QPushButton('Category...')
+            b_cat.setObjectName('tonalBtn')
+            b_cat.clicked.connect(lambda: self._open_people_categories_dialog(list(self.selected_people_ids)))
+            self.hdr_actions.addWidget(b_cat)
             b_ign = QPushButton(f'Ignore ({len(self.selected_people_ids)})')
             b_ign.setObjectName('dangerBtn')
             b_ign.clicked.connect(lambda: self._ignore_people(list(self.selected_people_ids)))
             self.hdr_actions.addWidget(b_ign)
             b_clr = QPushButton('Clear')
-            b_clr.clicked.connect(lambda: (self.selected_people_ids.clear(), self.refresh_view()))
+            b_clr.clicked.connect(self._clear_people_selection)
             self.hdr_actions.addWidget(b_clr)
 
         b_scan = QPushButton(f'Scan Faces ({fmt_num(unscanned)})' if unscanned else 'Rescan Faces')
@@ -4642,11 +4796,22 @@ class PhotoShelfWindow(QMainWindow):
         b_scan.clicked.connect(lambda: self.start_face_scan(rescan=(unscanned == 0)))
         self.hdr_actions.addWidget(b_scan)
 
-        if self.selected_people_ids:
-            b_cat = QPushButton('Category...')
-            b_cat.setObjectName('tonalBtn')
-            b_cat.clicked.connect(lambda: self._open_people_categories_dialog(list(self.selected_people_ids)))
-            self.hdr_actions.addWidget(b_cat)
+    def _clear_people_selection(self):
+        for pid in list(self.selected_people_ids):
+            self.selected_people_ids.discard(pid)
+            pair = self._people_cards.get(pid)
+            if pair:
+                pair[0].setStyleSheet('')
+                pair[1].setChecked(False)
+        self._rebuild_people_header_actions()
+
+    def _render_people_page(self):
+        self._people_cards.clear()
+        entries = self._active_people_entries()
+        unscanned = sum(1 for f in self.active_files() if f['type'] == 'image' and not f.get('faceScanned'))
+        self.lbl_view_title.setText('People')
+        self.lbl_view_sub.setText(f'{fmt_num(len(entries))} people · {fmt_num(len(self.faces_by_id))} faces')
+        self._rebuild_people_header_actions(unscanned=unscanned)
 
         chip_row = QHBoxLayout()
         named_cnt = sum(1 for e in entries if e['named'])
@@ -4743,6 +4908,7 @@ class PhotoShelfWindow(QMainWindow):
             card.customContextMenuRequested.connect(
                 lambda pos, c=card, p=pid: self._on_person_card_menu(c.mapToGlobal(pos), p)
             )
+            self._people_cards[pid] = (card, cb_sel)
             card.clicked.connect(lambda p=pid: self.set_view('personDetail', person_id=p))
             grid.addWidget(card, idx // cols, idx % cols, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
 
@@ -4757,9 +4923,15 @@ class PhotoShelfWindow(QMainWindow):
     def _toggle_select_person(self, pid):
         if pid in self.selected_people_ids:
             self.selected_people_ids.remove(pid)
+            is_sel = False
         else:
             self.selected_people_ids.add(pid)
-        self.refresh_view()
+            is_sel = True
+        pair = self._people_cards.get(pid)
+        if pair:
+            pair[0].setStyleSheet('QFrame#colCard { border: 2px solid #6391ff; background: rgba(99,145,255,0.14); }' if is_sel else '')
+            pair[1].setChecked(is_sel)
+        self._rebuild_people_header_actions()
 
     def _rename_person(self, pid):
         p = self.people_by_id.get(pid)
@@ -4788,7 +4960,7 @@ class PhotoShelfWindow(QMainWindow):
         source_ids = [p for p in source_ids if p in self.people_by_id]
         if not source_ids:
             return
-        entries = self._active_people_entries()
+        entries = self._active_people_entries(with_centroids=True)
         src_entry = next((e for e in entries if e['person']['personId'] == source_ids[0]), None)
         src_vec = src_entry.get('centroid') if src_entry else None
         if len(source_ids) == 1:
@@ -4878,6 +5050,12 @@ class PhotoShelfWindow(QMainWindow):
             b.setProperty('active', 'true' if self.place_group_by == grp_k else 'false')
             b.clicked.connect(lambda _=False, k=grp_k: self._set_place_group(k))
             self.hdr_actions.addWidget(b)
+
+        b_dl_map = QPushButton('⬇ Offline Map')
+        b_dl_map.setObjectName('tonalBtn')
+        b_dl_map.setToolTip('Download map tiles for all areas where your GPS photos were taken')
+        b_dl_map.clicked.connect(self.start_offline_map_download)
+        self.hdr_actions.addWidget(b_dl_map)
 
         b_geo = QPushButton('Scan EXIF Places' if GEO_INDEX.is_loaded() else 'Download Cities DB & Scan')
         b_geo.setObjectName('primaryBtn')
@@ -5161,7 +5339,7 @@ class PhotoShelfWindow(QMainWindow):
             wmap = {
                 'scan': self.scan_worker, 'thumbs': self.pregen_worker, 'faces': self.face_worker,
                 'things': self.things_worker, 'docs': self.doc_worker, 'ocr': self.ocr_worker,
-                'places': self.place_worker, 'dups': self.dup_worker
+                'places': self.place_worker, 'map': self.map_worker, 'dups': self.dup_worker
             }
             w = wmap.get(key)
             if w and w.isRunning():
@@ -5849,7 +6027,7 @@ class PhotoShelfWindow(QMainWindow):
         self._update_sidebar_overall_progress()
 
     def cancel_active_tasks(self):
-        for w in (self.scan_worker, self.pregen_worker, self.face_worker, self.things_worker, self.doc_worker, self.ocr_worker, self.place_worker, self.dup_worker):
+        for w in (self.scan_worker, self.pregen_worker, self.face_worker, self.things_worker, self.doc_worker, self.ocr_worker, self.place_worker, self.map_worker, self.dup_worker):
             if w and w.isRunning():
                 w.cancel()
 
@@ -5869,8 +6047,18 @@ class PhotoShelfWindow(QMainWindow):
         self._on_task_progress('scan', 'Folder Scan', 'Scanning disk...', 0, 0, '')
         self.scan_worker = ScanWorker(root_ids)
         self.scan_worker.progress.connect(lambda t, d, dn, tot, tp: self._on_task_progress('scan', t, d, dn, tot, tp))
+        self.scan_worker.batch_added.connect(self._on_scan_batch_added)
         self.scan_worker.finished_scan.connect(self._on_scan_finished)
         self.scan_worker.start()
+
+    def _on_scan_batch_added(self, new_recs):
+        if not new_recs:
+            return
+        for rec in new_recs:
+            self.files_by_id[rec['id']] = rec
+        self._refresh_nav_badges()
+        if self.current_view in ('timeline', 'documents'):
+            self.refresh_view(reset_scroll=False)
 
     def _on_scan_finished(self, summary):
         self.btn_scan.setEnabled(True)
@@ -5979,6 +6167,27 @@ class PhotoShelfWindow(QMainWindow):
         self.ocr_worker.progress.connect(lambda t, d, dn, tot, tp: self._on_task_progress('ocr', t, d, dn, tot, tp))
         self.ocr_worker.finished_ocr.connect(lambda s: self._on_ai_finished(s, 'ocr'))
         self.ocr_worker.start()
+
+    def start_offline_map_download(self):
+        if self.map_worker and self.map_worker.isRunning():
+            return
+        clusters_map = {}
+        for f in self.active_files():
+            lat, lon = f.get('lat'), f.get('lon')
+            if lat is None or lon is None:
+                continue
+            key = f'{lat:.1f},{lon:.1f}'
+            if key not in clusters_map:
+                clusters_map[key] = {'lat': lat, 'lon': lon}
+        clusters = list(clusters_map.values())
+        if not clusters:
+            QMessageBox.information(self, 'No GPS Photos', 'No GPS-tagged photos found yet. Run "Scan EXIF Places" first.')
+            return
+        self._on_task_progress('map', 'Downloading Offline Map', f'Preparing tiles for {len(clusters)} photo area(s)...', 0, 0, '')
+        self.map_worker = MapOfflineWorker(clusters, dark_tiles=self.dark_theme)
+        self.map_worker.progress.connect(lambda t, d, dn, tot, tp: self._on_task_progress('map', t, d, dn, tot, tp))
+        self.map_worker.finished_map.connect(lambda s: self._on_ai_finished(s, 'map'))
+        self.map_worker.start()
 
     def start_place_scan(self, download_geo=False):
         if self.place_worker and self.place_worker.isRunning():
@@ -6213,8 +6422,17 @@ class PhotoShelfWindow(QMainWindow):
         if not recs:
             return
         active = self.active_files()
+        alb_thumb = {}
+        alb_cnt = {}
+        for f in active:
+            for aid in f['albums']:
+                alb_cnt[aid] = alb_cnt.get(aid, 0) + 1
+                if aid not in alb_thumb:
+                    tp = thumb_path_for(f['id'])
+                    if os.path.exists(tp):
+                        alb_thumb[aid] = tp
         all_items = [
-            (a['albumId'], a['name'], sum(1 for f in active if a['albumId'] in f['albums']))
+            (a['albumId'], a['name'], alb_cnt.get(a['albumId'], 0), alb_thumb.get(a['albumId'], ''))
             for a in self.albums_by_id.values()
         ]
         applied = {
@@ -6250,10 +6468,15 @@ class PhotoShelfWindow(QMainWindow):
         if not recs:
             return
         counts = {}
+        tag_thumb = {}
         for f in self.active_files():
             for t in f['tags']:
                 counts[t] = counts.get(t, 0) + 1
-        all_items = [(t, f'#{t}', c) for t, c in counts.items()]
+                if t not in tag_thumb:
+                    tp = thumb_path_for(f['id'])
+                    if os.path.exists(tp):
+                        tag_thumb[t] = tp
+        all_items = [(t, f'#{t}', c, tag_thumb.get(t, '')) for t, c in counts.items()]
         applied = {t: sum(1 for r in recs if t in r['tags']) for t in counts}
         dlg = TagAlbumDialog(f'Tags ({len(recs)} selected)', all_items, applied, len(recs), 'Search or type new tag...', self)
         if dlg.exec() != QDialog.DialogCode.Accepted:
@@ -6501,7 +6724,7 @@ class PhotoShelfWindow(QMainWindow):
                 conn.executemany('UPDATE faces SET ignored = 1, personId = NULL WHERE faceId = ?', [(fid,) for fid in face_ids])
             msg = f'Ignored {fmt_num(len(face_ids))} face(s) removed from "{p_name}".'
         elif act == 'reassign':
-            entries = self._active_people_entries()
+            entries = self._active_people_entries(with_centroids=True)
             src_vec = None
             if np is not None and target_faces[0].get('embedding'):
                 try:
@@ -6568,7 +6791,7 @@ class PhotoShelfWindow(QMainWindow):
 
     def closeEvent(self, event):
         self.cancel_active_tasks()
-        for w in (self.scan_worker, self.pregen_worker, self.face_worker, self.things_worker, self.doc_worker, self.ocr_worker, self.place_worker, self.dup_worker):
+        for w in (self.scan_worker, self.pregen_worker, self.face_worker, self.things_worker, self.doc_worker, self.ocr_worker, self.place_worker, self.map_worker, self.dup_worker):
             if w and w.isRunning():
                 w.wait(1500)
         self.thumb_cache.clear_pending()
