@@ -40,7 +40,7 @@ except ImportError:
     np = None
     HAS_CV2 = False
 
-APP_VERSION = 'v4 Qt'
+APP_VERSION = 'v5 Qt'
 IMAGE_EXTS = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif', 'tif', 'tiff'}
 VIDEO_EXTS = {'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', '3gp', 'mts', 'm2ts'}
 IGNORED_DIRS = {'_trash', '$recycle.bin', 'system volume information', '.thumbnails', '.trashes', '@eadir'}
@@ -2376,6 +2376,125 @@ class TagAlbumDialog(QDialog):
             self.changes[key] = False
 
 
+
+class PersonPickerDialog(QDialog):
+    """Visual searchable picker for Merge Into... with circular avatars, Named/All filter & similarity %."""
+    def __init__(self, title, subtitle, entries, exclude_ids=None, source_vec=None, confirm_label='Merge Into Selected', parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.resize(470, 540)
+        excl = set(exclude_ids or [])
+        self.selected_pid = None
+
+        # Compute similarity if source_vec and numpy are available
+        prepared = []
+        for e in entries:
+            pid = e['person']['personId']
+            if pid in excl:
+                continue
+            sim = None
+            if source_vec is not None and e.get('centroid') is not None and np is not None:
+                try:
+                    sim = float(np.dot(source_vec, e['centroid']))
+                except Exception:
+                    sim = None
+            prepared.append({**e, 'sim': sim})
+
+        prepared.sort(key=lambda x: (
+            0 if x['named'] else 1,
+            -(x['sim'] if x['sim'] is not None else -1.0),
+            -x['photo_count'],
+            x['person']['name'].lower()
+        ))
+        self.all_entries = prepared
+        self.named_only = any(e['named'] for e in prepared)
+
+        lay = QVBoxLayout(self)
+        lay.setSpacing(10)
+        if subtitle:
+            lbl = QLabel(subtitle)
+            lbl.setStyleSheet('color: #98a2b3; font-size: 12px;')
+            lbl.setWordWrap(True)
+            lay.addWidget(lbl)
+
+        top = QHBoxLayout()
+        self.search_inp = QLineEdit()
+        self.search_inp.setPlaceholderText('Search person name or category...')
+        self.search_inp.setClearButtonEnabled(True)
+        self.search_inp.textChanged.connect(self._rebuild)
+        self.btn_named = QPushButton('Named')
+        self.btn_named.setObjectName('chipBtn')
+        self.btn_named.clicked.connect(lambda: self._set_mode(True))
+        self.btn_all = QPushButton('All')
+        self.btn_all.setObjectName('chipBtn')
+        self.btn_all.clicked.connect(lambda: self._set_mode(False))
+        top.addWidget(self.search_inp, 1)
+        top.addWidget(self.btn_named)
+        top.addWidget(self.btn_all)
+        lay.addLayout(top)
+
+        self.list_w = QListWidget()
+        self.list_w.setIconSize(QSize(44, 44))
+        self.list_w.setSpacing(3)
+        self.list_w.itemSelectionChanged.connect(self._on_sel)
+        self.list_w.itemDoubleClicked.connect(lambda _it: self._accept_if_sel())
+        lay.addWidget(self.list_w, 1)
+
+        row_b = QHBoxLayout()
+        row_b.addStretch(1)
+        b_cancel = QPushButton('Cancel')
+        b_cancel.clicked.connect(self.reject)
+        self.b_ok = QPushButton(confirm_label)
+        self.b_ok.setObjectName('primaryBtn')
+        self.b_ok.setEnabled(False)
+        self.b_ok.clicked.connect(self._accept_if_sel)
+        row_b.addWidget(b_cancel)
+        row_b.addWidget(self.b_ok)
+        lay.addLayout(row_b)
+
+        self._set_mode(self.named_only)
+
+    def _set_mode(self, named_only):
+        self.named_only = named_only
+        self.btn_named.setProperty('active', 'true' if named_only else 'false')
+        self.btn_all.setProperty('active', 'false' if named_only else 'true')
+        for b in (self.btn_named, self.btn_all):
+            b.style().unpolish(b)
+            b.style().polish(b)
+        self._rebuild()
+
+    def _rebuild(self):
+        self.list_w.clear()
+        q = self.search_inp.text().strip().lower()
+        for e in self.all_entries:
+            if self.named_only and not e['named']:
+                continue
+            nm = e['person']['name']
+            cats = ', '.join(e['person'].get('categories', []))
+            if q and q not in nm.lower() and q not in cats.lower():
+                continue
+            sim_txt = f"  ·  {int(round(e['sim'] * 100))}% match" if e['sim'] is not None else ''
+            cat_txt = f"  ·  {cats}" if cats else ''
+            txt = f"{nm}\n{fmt_num(e['photo_count'])} photo(s){sim_txt}{cat_txt}"
+            it = QListWidgetItem(txt)
+            it.setData(Qt.ItemDataRole.UserRole, e['person']['personId'])
+            it.setIcon(make_circle_avatar(e['avatar'], 44))
+            it.setSizeHint(QSize(0, 56))
+            self.list_w.addItem(it)
+        if self.list_w.count() > 0:
+            self.list_w.setCurrentRow(0)
+        self._on_sel()
+
+    def _on_sel(self):
+        items = self.list_w.selectedItems()
+        self.selected_pid = items[0].data(Qt.ItemDataRole.UserRole) if items else None
+        self.b_ok.setEnabled(self.selected_pid is not None)
+
+    def _accept_if_sel(self):
+        if self.selected_pid:
+            self.accept()
+
+
 class LightboxDialog(QDialog):
     def __init__(self, main_win, items, start_idx):
         super().__init__(main_win)
@@ -3298,10 +3417,25 @@ class PhotoShelfWindow(QMainWindow):
             cov = next((x for x in flist if x['faceId'] == p.get('coverFaceId')), flist[0])
             file_ids = list({x['fileId'] for x in flist})
             named = not (p['name'].startswith('Person ') and p['name'][7:].isdigit())
+            centroid = None
+            if np is not None:
+                vecs = []
+                for xf in flist[:40]:
+                    emb = xf.get('embedding')
+                    if emb:
+                        try:
+                            vecs.append(np.array(json.loads(emb), dtype=np.float32))
+                        except Exception:
+                            pass
+                if vecs:
+                    c = np.mean(vecs, axis=0)
+                    nrm = float(np.linalg.norm(c))
+                    if nrm > 0:
+                        centroid = c / nrm
             entries.append({
                 'person': p, 'faces': flist, 'file_ids': file_ids,
                 'photo_count': len(file_ids), 'named': named,
-                'avatar': cov.get('thumbPath') or ''
+                'avatar': cov.get('thumbPath') or '', 'centroid': centroid
             })
         entries.sort(key=lambda e: (0 if e['named'] else 1, -e['photo_count'], e['person']['name'].lower()))
         return entries
@@ -3522,8 +3656,9 @@ class PhotoShelfWindow(QMainWindow):
                 self.lbl_view_title.setText(p['name'])
                 for lbl, fn, obj in [
                     ('← People', lambda: self.set_view('people'), ''),
-                    ('Rename', lambda: self._rename_person(p['personId']), 'tonalBtn'),
+                    ('Rename', lambda: self._rename_person(p['personId']), ''),
                     ('Categories', lambda: self._open_people_categories_dialog([p['personId']]), ''),
+                    ('Merge Into...', lambda: self._open_merge_into_dialog([p['personId']]), 'tonalBtn'),
                     ('Ignore Cluster', lambda: self._ignore_people([p['personId']]), 'dangerBtn'),
                 ]:
                     b = QPushButton(lbl)
@@ -3739,9 +3874,14 @@ class PhotoShelfWindow(QMainWindow):
         self.lbl_view_title.setText('People')
         self.lbl_view_sub.setText(f'{fmt_num(len(entries))} people · {fmt_num(len(self.faces_by_id))} faces')
 
+        if self.selected_people_ids:
+            b_minto = QPushButton(f'Merge Into... ({len(self.selected_people_ids)})')
+            b_minto.setObjectName('tonalBtn')
+            b_minto.clicked.connect(lambda: self._open_merge_into_dialog(list(self.selected_people_ids)))
+            self.hdr_actions.addWidget(b_minto)
         if len(self.selected_people_ids) >= 2:
-            b_mrg = QPushButton(f'Merge Selected ({len(self.selected_people_ids)})')
-            b_mrg.setObjectName('tonalBtn')
+            b_mrg = QPushButton(f'Merge Together ({len(self.selected_people_ids)})')
+            b_mrg.setObjectName('primaryBtn')
             b_mrg.clicked.connect(self._merge_selected_people)
             self.hdr_actions.addWidget(b_mrg)
         if self.selected_people_ids:
@@ -3749,6 +3889,9 @@ class PhotoShelfWindow(QMainWindow):
             b_ign.setObjectName('dangerBtn')
             b_ign.clicked.connect(lambda: self._ignore_people(list(self.selected_people_ids)))
             self.hdr_actions.addWidget(b_ign)
+            b_clr = QPushButton('Clear')
+            b_clr.clicked.connect(lambda: (self.selected_people_ids.clear(), self.refresh_view()))
+            self.hdr_actions.addWidget(b_clr)
 
         b_scan = QPushButton(f'Scan Faces ({fmt_num(unscanned)})' if unscanned else 'Rescan Faces')
         b_scan.setObjectName('primaryBtn')
@@ -3830,14 +3973,23 @@ class PhotoShelfWindow(QMainWindow):
             b_sel.setFixedHeight(24)
             b_sel.setStyleSheet('font-size: 11px; padding: 0 6px;')
             b_sel.clicked.connect(lambda _=False, p=pid: self._toggle_select_person(p))
+            b_mrg1 = QPushButton('⇢')
+            b_mrg1.setFixedSize(26, 24)
+            b_mrg1.setToolTip('Merge Into another person...')
+            b_mrg1.clicked.connect(lambda _=False, p=pid: self._open_merge_into_dialog([p]))
             b_ren = QPushButton('✎')
             b_ren.setFixedSize(26, 24)
             b_ren.setToolTip('Rename')
             b_ren.clicked.connect(lambda _=False, p=pid: self._rename_person(p))
             btn_row.addWidget(b_sel, 1)
+            btn_row.addWidget(b_mrg1)
             btn_row.addWidget(b_ren)
             vl.addLayout(btn_row)
 
+            card.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+            card.customContextMenuRequested.connect(
+                lambda pos, c=card, p=pid: self._on_person_card_menu(c.mapToGlobal(pos), p)
+            )
             card.clicked.connect(lambda p=pid: self.set_view('personDetail', person_id=p))
             grid.addWidget(card, idx // cols, idx % cols, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
 
@@ -3868,24 +4020,80 @@ class PhotoShelfWindow(QMainWindow):
             conn.execute('UPDATE people SET name = ? WHERE personId = ?', (p['name'], pid))
         self.refresh_view()
 
-    def _merge_selected_people(self):
-        pids = list(self.selected_people_ids)
-        if len(pids) < 2:
+    def _on_person_card_menu(self, global_pos, pid):
+        menu = QMenu(self)
+        menu.addAction('Open Photos', lambda: self.set_view('personDetail', person_id=pid))
+        menu.addSeparator()
+        menu.addAction('Merge Into...', lambda: self._open_merge_into_dialog([pid]))
+        menu.addAction('Rename...', lambda: self._rename_person(pid))
+        menu.addAction('Categories...', lambda: self._open_people_categories_dialog([pid]))
+        menu.addSeparator()
+        menu.addAction('Ignore Cluster', lambda: self._ignore_people([pid]))
+        menu.exec(global_pos)
+
+    def _open_merge_into_dialog(self, source_ids):
+        source_ids = [p for p in source_ids if p in self.people_by_id]
+        if not source_ids:
             return
-        names = [self.people_by_id[p]['name'] for p in pids if p in self.people_by_id]
-        target_name, ok = QInputDialog.getText(self, f'Merge {len(pids)} People', 'Merged person name:', text=names[0])
-        if not ok or not target_name.strip():
+        entries = self._active_people_entries()
+        src_entry = next((e for e in entries if e['person']['personId'] == source_ids[0]), None)
+        src_vec = src_entry.get('centroid') if src_entry else None
+        if len(source_ids) == 1:
+            title = f'Merge "{self.people_by_id[source_ids[0]]["name"]}" Into...'
+        else:
+            title = f'Merge {len(source_ids)} Selected People Into...'
+        dlg = PersonPickerDialog(
+            title,
+            'Sorted by face similarity. Unnamed clusters are hidden by default (click "All" to show them).',
+            entries,
+            exclude_ids=source_ids,
+            source_vec=src_vec,
+            confirm_label='Merge Into Selected',
+            parent=self
+        )
+        if dlg.exec() == QDialog.DialogCode.Accepted and dlg.selected_pid:
+            self._merge_people_into(source_ids, dlg.selected_pid)
+
+    def _merge_people_into(self, source_ids, target_id, new_name=None):
+        if target_id not in self.people_by_id:
             return
-        target_id = pids[0]
-        others = pids[1:]
+        others = [p for p in set(source_ids) if p != target_id and p in self.people_by_id]
+        if not others:
+            return
+        target = self.people_by_id[target_id]
+        merged_cats = set(target.get('categories', []))
+        for oid in others:
+            merged_cats.update(self.people_by_id[oid].get('categories', []))
+        final_name = (new_name or '').strip() or target['name']
+
         with get_db() as conn:
-            conn.execute('UPDATE people SET name = ? WHERE personId = ?', (target_name.strip(), target_id))
+            conn.execute(
+                'UPDATE people SET name = ?, categories = ? WHERE personId = ?',
+                (final_name, json.dumps(sorted(merged_cats)), target_id)
+            )
             for oid in others:
                 conn.execute('UPDATE faces SET personId = ? WHERE personId = ?', (target_id, oid))
                 conn.execute('DELETE FROM people WHERE personId = ?', (oid,))
+
         self.selected_people_ids.clear()
+        if self.current_view == 'personDetail' and self.active_person_id in others:
+            self.active_person_id = target_id
         self.load_from_db()
-        self.statusBar().showMessage(f'Merged {len(pids)} people into "{target_name.strip()}".', 4500)
+        self.statusBar().showMessage(f'Merged {len(others) + 1} people into "{final_name}".', 5000)
+
+    def _merge_selected_people(self):
+        pids = [p for p in self.selected_people_ids if p in self.people_by_id]
+        if len(pids) < 2:
+            return
+        entries = self._active_people_entries()
+        sel_entries = [e for e in entries if e['person']['personId'] in pids]
+        default_target = sel_entries[0] if sel_entries else None
+        default_name = default_target['person']['name'] if default_target else self.people_by_id[pids[0]]['name']
+        target_id = default_target['person']['personId'] if default_target else pids[0]
+        target_name, ok = QInputDialog.getText(self, f'Merge {len(pids)} People Together', 'Name for merged person:', text=default_name)
+        if not ok or not target_name.strip():
+            return
+        self._merge_people_into(pids, target_id, new_name=target_name.strip())
 
     def _ignore_people(self, pids):
         if not pids:
