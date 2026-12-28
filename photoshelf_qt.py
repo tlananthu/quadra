@@ -1,0 +1,5040 @@
+import os
+import sys
+import json
+import math
+import time
+import shutil
+import sqlite3
+import hashlib
+import urllib.request
+import subprocess
+import threading
+from datetime import datetime
+from collections import OrderedDict
+
+from PIL import Image, ImageOps
+from PySide6.QtCore import (
+    Qt, QSize, QRect, QTimer, QObject, Signal, Slot,
+    QAbstractListModel, QModelIndex, QRunnable, QThreadPool, QThread
+)
+from PySide6.QtGui import (
+    QPixmap, QImage, QColor, QPainter, QPen, QBrush, QLinearGradient,
+    QFontMetrics, QKeySequence, QShortcut, QPainterPath
+)
+from PySide6.QtWidgets import (
+    QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout,
+    QLabel, QPushButton, QLineEdit, QComboBox, QSlider, QListView,
+    QListWidget, QListWidgetItem, QStyledItemDelegate, QStyle,
+    QFileDialog, QMessageBox, QInputDialog, QDialog, QDialogButtonBox,
+    QFrame, QProgressBar, QStackedWidget, QScrollArea,
+    QTextEdit, QTableWidget, QTableWidgetItem, QHeaderView,
+    QAbstractItemView, QAbstractScrollArea, QMenu
+)
+
+try:
+    import cv2
+    import numpy as np
+    HAS_CV2 = True
+except ImportError:
+    cv2 = None
+    np = None
+    HAS_CV2 = False
+
+APP_VERSION = 'v4 Qt'
+IMAGE_EXTS = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif', 'tif', 'tiff'}
+VIDEO_EXTS = {'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', '3gp', 'mts', 'm2ts'}
+IGNORED_DIRS = {'_trash', '$recycle.bin', 'system volume information', '.thumbnails', '.trashes', '@eadir'}
+
+DATA_DIR = os.path.join(os.path.expanduser('~'), 'Documents', 'PhotoShelf_Data')
+THUMB_DIR = os.path.join(DATA_DIR, 'thumbs')
+FACE_DIR = os.path.join(DATA_DIR, 'faces')
+MODEL_DIR = os.path.join(DATA_DIR, 'models')
+GEO_DIR = os.path.join(DATA_DIR, 'geo')
+MAP_TILE_DIR = os.path.join(DATA_DIR, 'map_tiles_v2')
+DB_PATH = os.path.join(DATA_DIR, 'photoshelf.db')
+
+for _d in (THUMB_DIR, FACE_DIR, MODEL_DIR, GEO_DIR, MAP_TILE_DIR):
+    os.makedirs(_d, exist_ok=True)
+
+THUMB_SEM = threading.Semaphore(4)
+
+# Offline AI model URLs (downloaded once on demand & cached in Documents/PhotoShelf_Data/models)
+YUNET_URL = 'https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx'
+SFACE_URL = 'https://github.com/opencv/opencv_zoo/raw/main/models/face_recognition_sface/face_recognition_sface_2021dec.onnx'
+YUNET_PATH = os.path.join(MODEL_DIR, 'face_detection_yunet_2023mar.onnx')
+SFACE_PATH = os.path.join(MODEL_DIR, 'face_recognition_sface_2021dec.onnx')
+
+MOBILENET_PROTO_URL = 'https://raw.githubusercontent.com/djmv/MobilNet_SSD_opencv/master/MobileNetSSD_deploy.prototxt'
+MOBILENET_MODEL_URL = 'https://github.com/djmv/MobilNet_SSD_opencv/raw/master/MobileNetSSD_deploy.caffemodel'
+MOBILENET_PROTO_PATH = os.path.join(MODEL_DIR, 'mobilenet_ssd.prototxt')
+MOBILENET_MODEL_PATH = os.path.join(MODEL_DIR, 'mobilenet_ssd.caffemodel')
+
+CITIES_URLS = [
+    ('https://cdn.jsdelivr.net/npm/cities.json@1.1.67/cities.json',
+     'https://cdn.jsdelivr.net/npm/cities.json@1.1.67/admin1.json'),
+    ('https://cdn.jsdelivr.net/npm/cities.json@1.1.66/cities.json',
+     'https://cdn.jsdelivr.net/npm/cities.json@1.1.66/admin1.json'),
+]
+CITIES_PATH = os.path.join(GEO_DIR, 'cities.json')
+ADMIN1_PATH = os.path.join(GEO_DIR, 'admin1.json')
+
+# MobileNet-SSD VOC 20 classes -> PhotoShelf Things tags
+VOC_CLASSES = [
+    'background', 'aeroplane', 'bicycle', 'bird', 'boat', 'bottle', 'bus', 'car',
+    'cat', 'chair', 'cow', 'diningtable', 'dog', 'horse', 'motorbike', 'person',
+    'pottedplant', 'sheep', 'sofa', 'train', 'tvmonitor'
+]
+THING_TAG_MAP = {
+    'aeroplane': ('vehicles', 'vehicle:airplane'),
+    'bicycle': ('vehicles', 'vehicle:bicycle'),
+    'bus': ('vehicles', 'vehicle:bus'),
+    'car': ('vehicles', 'vehicle:car'),
+    'motorbike': ('vehicles', 'vehicle:motorcycle'),
+    'train': ('vehicles', 'vehicle:train'),
+    'boat': ('vehicles', 'vehicle:boat'),
+    'bird': ('animals', 'animal:bird'),
+    'cat': ('animals', 'animal:cat'),
+    'cow': ('animals', 'animal:cow'),
+    'dog': ('animals', 'animal:dog'),
+    'horse': ('animals', 'animal:horse'),
+    'sheep': ('animals', 'animal:sheep'),
+    'pottedplant': ('flowers', 'flower:plant'),
+}
+AUTO_TAG_SET = {'vehicles', 'animals', 'flowers', 'screenshot', 'document'} | {
+    v[1] for v in THING_TAG_MAP.values()
+}
+
+
+
+DEFAULT_CATEGORIES = ['Family', 'Friends', 'Work', 'Travel']
+HIDDEN_ALBUM_ID = 'sys_hidden'
+
+COUNTRY_NAMES = {
+    'AF': 'Afghanistan', 'AL': 'Albania', 'DZ': 'Algeria', 'AR': 'Argentina', 'AM': 'Armenia',
+    'AU': 'Australia', 'AT': 'Austria', 'AZ': 'Azerbaijan', 'BH': 'Bahrain', 'BD': 'Bangladesh',
+    'BY': 'Belarus', 'BE': 'Belgium', 'BT': 'Bhutan', 'BO': 'Bolivia', 'BA': 'Bosnia & Herzegovina',
+    'BR': 'Brazil', 'BN': 'Brunei', 'BG': 'Bulgaria', 'KH': 'Cambodia', 'CA': 'Canada',
+    'CL': 'Chile', 'CN': 'China', 'CO': 'Colombia', 'CR': 'Costa Rica', 'HR': 'Croatia',
+    'CU': 'Cuba', 'CY': 'Cyprus', 'CZ': 'Czechia', 'DK': 'Denmark', 'DO': 'Dominican Republic',
+    'EC': 'Ecuador', 'EG': 'Egypt', 'EE': 'Estonia', 'ET': 'Ethiopia', 'FI': 'Finland',
+    'FR': 'France', 'GE': 'Georgia', 'DE': 'Germany', 'GH': 'Ghana', 'GR': 'Greece',
+    'HK': 'Hong Kong', 'HU': 'Hungary', 'IS': 'Iceland', 'IN': 'India', 'ID': 'Indonesia',
+    'IR': 'Iran', 'IQ': 'Iraq', 'IE': 'Ireland', 'IL': 'Israel', 'IT': 'Italy',
+    'JP': 'Japan', 'JO': 'Jordan', 'KZ': 'Kazakhstan', 'KE': 'Kenya', 'KW': 'Kuwait',
+    'LA': 'Laos', 'LV': 'Latvia', 'LB': 'Lebanon', 'LT': 'Lithuania', 'LU': 'Luxembourg',
+    'MO': 'Macao', 'MY': 'Malaysia', 'MV': 'Maldives', 'MT': 'Malta', 'MU': 'Mauritius',
+    'MX': 'Mexico', 'MN': 'Mongolia', 'MA': 'Morocco', 'MM': 'Myanmar', 'NP': 'Nepal',
+    'NL': 'Netherlands', 'NZ': 'New Zealand', 'NG': 'Nigeria', 'NO': 'Norway', 'OM': 'Oman',
+    'PK': 'Pakistan', 'PA': 'Panama', 'PE': 'Peru', 'PH': 'Philippines', 'PL': 'Poland',
+    'PT': 'Portugal', 'QA': 'Qatar', 'RO': 'Romania', 'RU': 'Russia', 'SA': 'Saudi Arabia',
+    'RS': 'Serbia', 'SC': 'Seychelles', 'SG': 'Singapore', 'SK': 'Slovakia', 'SI': 'Slovenia',
+    'ZA': 'South Africa', 'KR': 'South Korea', 'ES': 'Spain', 'LK': 'Sri Lanka', 'SE': 'Sweden',
+    'CH': 'Switzerland', 'TW': 'Taiwan', 'TZ': 'Tanzania', 'TH': 'Thailand', 'TR': 'Turkey',
+    'UA': 'Ukraine', 'AE': 'United Arab Emirates', 'GB': 'United Kingdom', 'US': 'United States',
+    'UY': 'Uruguay', 'UZ': 'Uzbekistan', 'VN': 'Vietnam', 'ZM': 'Zambia', 'ZW': 'Zimbabwe'
+}
+
+def country_full_name(code):
+    if not code:
+        return ''
+    c = str(code).strip()
+    if len(c) == 2:
+        return COUNTRY_NAMES.get(c.upper(), c.upper())
+    return c
+
+# ==================== HELPERS ====================
+def fmt_num(n):
+    try:
+        s = str(int(n or 0))
+    except Exception:
+        return '0'
+    neg = s.startswith('-')
+    if neg:
+        s = s[1:]
+    if len(s) <= 3:
+        return ('-' if neg else '') + s
+    last3 = s[-3:]
+    rest = s[:-3]
+    parts = []
+    while len(rest) > 2:
+        parts.append(rest[-2:])
+        rest = rest[:-2]
+    if rest:
+        parts.append(rest)
+    parts.reverse()
+    return ('-' if neg else '') + ','.join(parts) + ',' + last3
+
+
+def fmt_bytes(b):
+    b = float(b or 0)
+    for unit in ('B', 'KB', 'MB', 'GB', 'TB'):
+        if b < 1024 or unit == 'TB':
+            return f'{b:.0f} {unit}' if (unit == 'B' or b >= 10) else f'{b:.1f} {unit}'
+        b /= 1024
+
+
+def fmt_date(ts_ms):
+    if not ts_ms:
+        return 'Unknown Date'
+    try:
+        return datetime.fromtimestamp(ts_ms / 1000.0).strftime('%d %b %Y')
+    except Exception:
+        return 'Unknown Date'
+
+
+def fmt_datetime(ts_ms):
+    if not ts_ms:
+        return 'Unknown'
+    try:
+        return datetime.fromtimestamp(ts_ms / 1000.0).strftime('%d %b %Y, %I:%M %p')
+    except Exception:
+        return 'Unknown'
+
+
+def parse_json_list(val):
+    if isinstance(val, list):
+        return val
+    if not val:
+        return []
+    try:
+        out = json.loads(val)
+        return out if isinstance(out, list) else []
+    except Exception:
+        return []
+
+
+def download_file(url, dest_path, progress_cb=None, cancel_check=None):
+    if os.path.exists(dest_path) and os.path.getsize(dest_path) > 1000:
+        return True
+    tmp = dest_path + '.dl'
+    req = urllib.request.Request(url, headers={'User-Agent': 'PhotoShelfDesktop/3.0 (personal offline photo organizer)'})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp, open(tmp, 'wb') as out:
+            total = int(resp.headers.get('Content-Length') or 0)
+            done = 0
+            last_t = 0.0
+            while True:
+                if cancel_check and cancel_check():
+                    raise RuntimeError('Download cancelled')
+                chunk = resp.read(64 * 1024)
+                if not chunk:
+                    break
+                out.write(chunk)
+                done += len(chunk)
+                now = time.monotonic()
+                if progress_cb and (now - last_t >= 0.15 or (total and done >= total)):
+                    last_t = now
+                    progress_cb(done, total)
+        os.replace(tmp, dest_path)
+        return True
+    except Exception:
+        if os.path.exists(tmp):
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        raise
+
+
+def _dms_to_deg(dms, ref):
+    try:
+        d = float(dms[0])
+        m = float(dms[1])
+        s = float(dms[2])
+        val = d + m / 60.0 + s / 3600.0
+        if str(ref).upper() in ('S', 'W'):
+            val = -val
+        if math.isfinite(val) and (val != 0.0):
+            return val
+    except Exception:
+        pass
+    return None
+
+
+def parse_exif_info(full_path, ext):
+    info = {
+        'dateTaken': None, 'camera': None, 'width': 0, 'height': 0,
+        'dateSource': 'mtime', 'lat': None, 'lon': None
+    }
+    if ext not in ('jpg', 'jpeg', 'png', 'webp', 'tif', 'tiff'):
+        return info
+    try:
+        with Image.open(full_path) as img:
+            info['width'], info['height'] = img.size
+            exif = img.getexif()
+            if exif:
+                dt_str = exif.get(36867) or exif.get(36868) or exif.get(306)
+                if not dt_str:
+                    try:
+                        exif_ifd = exif.get_ifd(0x8769)
+                        dt_str = exif_ifd.get(36867) or exif_ifd.get(36868)
+                    except Exception:
+                        pass
+                if isinstance(dt_str, str) and len(dt_str) >= 19:
+                    try:
+                        dt = datetime.strptime(dt_str[:19], '%Y:%m:%d %H:%M:%S')
+                        if 1980 <= dt.year <= 2100:
+                            info['dateTaken'] = int(dt.timestamp() * 1000)
+                            info['dateSource'] = 'exif'
+                    except Exception:
+                        pass
+                make = str(exif.get(271) or '').strip()
+                model = str(exif.get(272) or '').strip()
+                if make or model:
+                    info['camera'] = model if (make and model.lower().startswith(make.lower())) else f'{make} {model}'.strip()
+
+                try:
+                    gps = exif.get_ifd(0x8825)
+                    if gps and 2 in gps and 4 in gps:
+                        lat = _dms_to_deg(gps.get(2), gps.get(1, 'N'))
+                        lon = _dms_to_deg(gps.get(4), gps.get(3, 'E'))
+                        if lat is not None and lon is not None and abs(lat) <= 90 and abs(lon) <= 180:
+                            info['lat'] = lat
+                            info['lon'] = lon
+                except Exception:
+                    pass
+    except Exception:
+        pass
+    return info
+
+
+def rule_auto_tags(name, folder, ext, camera, width, height):
+    tags = []
+    n = (name or '').lower()
+    f = (folder or '').lower()
+    if any(k in n for k in ('screenshot', 'screen_shot', 'screencap', 'snip')) or 'screenshot' in f:
+        tags.append('screenshot')
+    elif ext == 'png' and not camera and width and height:
+        ratio = max(width, height) / max(1, min(width, height))
+        if 1.55 <= ratio <= 2.35 and min(width, height) >= 480:
+            tags.append('screenshot')
+    if any(k in n for k in ('receipt', 'invoice', 'bill', 'ticket', 'document', 'scan', 'certificate', 'statement', 'passport')):
+        tags.append('document')
+    elif any(k in f for k in ('document', 'scan', 'receipt', 'invoice', 'bills')):
+        tags.append('document')
+    return tags
+
+
+def thumb_path_for(file_id):
+    h = hashlib.md5(file_id.encode('utf-8')).hexdigest()
+    return os.path.join(THUMB_DIR, f'{h}.jpg')
+
+
+def _save_pil_thumb(img, thumb_path):
+    tmp_path = f'{thumb_path}.{threading.get_ident()}.tmp'
+    try:
+        img.thumbnail((320, 320))
+        if img.mode not in ('RGB', 'L'):
+            img = img.convert('RGB')
+        img.save(tmp_path, 'JPEG', quality=80, optimize=True)
+        os.replace(tmp_path, thumb_path)
+        return thumb_path
+    except Exception:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+        return None
+
+
+def make_video_thumb(full_path, thumb_path):
+    if HAS_CV2:
+        cap = None
+        try:
+            cap = cv2.VideoCapture(full_path)
+            if cap.isOpened():
+                frames = cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0
+                fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
+                if frames > 5:
+                    target = min(int(frames * 0.15), int(fps * 1.5))
+                    cap.set(cv2.CAP_PROP_POS_FRAMES, max(0, target))
+                ok, frame = cap.read()
+                if not ok or frame is None:
+                    cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                    ok, frame = cap.read()
+                if ok and frame is not None:
+                    rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+                    pil_img = Image.fromarray(rgb)
+                    return _save_pil_thumb(pil_img, thumb_path)
+        except Exception:
+            pass
+        finally:
+            if cap is not None:
+                cap.release()
+
+    if shutil.which('ffmpeg'):
+        tmp_path = f'{thumb_path}.{threading.get_ident()}.tmp.jpg'
+        try:
+            subprocess.run(
+                ['ffmpeg', '-y', '-ss', '00:00:01', '-i', full_path, '-vframes', '1',
+                 '-vf', 'scale=320:320:force_original_aspect_ratio=decrease', tmp_path],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8
+            )
+            if os.path.exists(tmp_path) and os.path.getsize(tmp_path) > 0:
+                os.replace(tmp_path, thumb_path)
+                return thumb_path
+        except Exception:
+            pass
+        finally:
+            if os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
+    return None
+
+
+def ensure_thumb_file(file_id, full_path):
+    tpath = thumb_path_for(file_id)
+    if os.path.exists(tpath):
+        return tpath
+    if not full_path or not os.path.isfile(full_path):
+        return None
+    ext = os.path.splitext(full_path)[1].lstrip('.').lower()
+    if ext in VIDEO_EXTS:
+        with THUMB_SEM:
+            if os.path.exists(tpath):
+                return tpath
+            return make_video_thumb(full_path, tpath)
+    if ext not in IMAGE_EXTS:
+        return None
+    try:
+        with THUMB_SEM:
+            if os.path.exists(tpath):
+                return tpath
+            with Image.open(full_path) as img:
+                img = ImageOps.exif_transpose(img)
+                return _save_pil_thumb(img, tpath)
+    except Exception:
+        return None
+
+
+def open_in_explorer(full_path):
+    if not full_path:
+        return
+    norm = os.path.normpath(full_path)
+    if os.path.isfile(norm):
+        subprocess.Popen(['explorer', '/select,', norm])
+    elif os.path.isdir(norm):
+        subprocess.Popen(['explorer', norm])
+
+
+# ==================== OFFLINE GEONAMES RESOLVER ====================
+def haversine_km(lat1, lon1, lat2, lon2):
+    r = 6371.0
+    rad = math.pi / 180.0
+    dlat = (lat2 - lat1) * rad
+    dlon = (lon2 - lon1) * rad
+    a = math.sin(dlat / 2) ** 2 + math.cos(lat1 * rad) * math.cos(lat2 * rad) * math.sin(dlon / 2) ** 2
+    return 2 * r * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+
+
+class OfflineGeoIndex:
+    def __init__(self):
+        self.grid = {}
+        self.admin1 = {}
+        self.city_count = 0
+
+    def is_loaded(self):
+        return self.city_count > 0
+
+    def load_from_disk(self):
+        if not os.path.exists(CITIES_PATH):
+            return False
+        try:
+            with open(CITIES_PATH, 'r', encoding='utf-8') as f:
+                cities = json.load(f)
+            admin1_raw = []
+            if os.path.exists(ADMIN1_PATH):
+                with open(ADMIN1_PATH, 'r', encoding='utf-8') as f:
+                    admin1_raw = json.load(f)
+            self.admin1 = {}
+            if isinstance(admin1_raw, list):
+                for a in admin1_raw:
+                    if isinstance(a, dict) and a.get('code') and a.get('name'):
+                        self.admin1[a['code']] = a['name']
+            elif isinstance(admin1_raw, dict):
+                for k, v in admin1_raw.items():
+                    self.admin1[k] = v if isinstance(v, str) else v.get('name', '')
+
+            grid = {}
+            cnt = 0
+            for c in cities:
+                try:
+                    lat = float(c['lat'])
+                    lon = float(c.get('lng', c.get('lon')))
+                except Exception:
+                    continue
+                key = (math.floor(lat), math.floor(lon))
+                a1_code = f"{c.get('country', '')}.{c.get('admin1', '')}" if c.get('admin1') else ''
+                grid.setdefault(key, []).append((c.get('name', ''), lat, lon, c.get('country', ''), a1_code))
+                cnt += 1
+            self.grid = grid
+            self.city_count = cnt
+            return cnt > 0
+        except Exception:
+            return False
+
+    def resolve(self, lat, lon):
+        if not self.city_count or lat is None or lon is None:
+            return None
+        glat, glon = math.floor(lat), math.floor(lon)
+        best = None
+        best_dist = 1e9
+        for dy in (-1, 0, 1):
+            for dx in (-1, 0, 1):
+                for entry in self.grid.get((glat + dy, glon + dx), ()):
+                    d = haversine_km(lat, lon, entry[1], entry[2])
+                    if d < best_dist:
+                        best_dist = d
+                        best = entry
+        if not best or best_dist > 120.0:
+            return None
+        city, _, _, cc, a1_code = best
+        state_name = self.admin1.get(a1_code, '')
+        return {
+            'city': city,
+            'state': state_name,
+            'country': country_full_name(cc),
+            'label': ', '.join(x for x in (city, state_name, country_full_name(cc)) if x)
+        }
+
+
+GEO_INDEX = OfflineGeoIndex()
+
+
+# ==================== SQLITE LAYER ====================
+def get_db():
+    conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute('PRAGMA journal_mode=WAL;')
+    conn.execute('PRAGMA synchronous=NORMAL;')
+    return conn
+
+
+def init_db():
+    with get_db() as conn:
+        conn.executescript('''
+            CREATE TABLE IF NOT EXISTS roots (
+                rootId TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                path TEXT NOT NULL UNIQUE,
+                addedAt INTEGER,
+                lastScannedAt INTEGER
+            );
+            CREATE TABLE IF NOT EXISTS files (
+                id TEXT PRIMARY KEY,
+                rootId TEXT NOT NULL,
+                relPath TEXT NOT NULL,
+                name TEXT NOT NULL,
+                folder TEXT NOT NULL,
+                ext TEXT NOT NULL,
+                type TEXT NOT NULL,
+                size INTEGER,
+                lastModified INTEGER,
+                dateTaken INTEGER,
+                camera TEXT,
+                width INTEGER DEFAULT 0,
+                height INTEGER DEFAULT 0,
+                trashed INTEGER DEFAULT 0,
+                trashPath TEXT,
+                fav INTEGER DEFAULT 0,
+                tags TEXT DEFAULT '[]',
+                albums TEXT DEFAULT '[]',
+                notes TEXT DEFAULT '',
+                dateSource TEXT DEFAULT 'mtime',
+                sha256 TEXT,
+                lat REAL,
+                lon REAL,
+                placeCity TEXT DEFAULT '',
+                placeState TEXT DEFAULT '',
+                placeCountry TEXT DEFAULT '',
+                faceScanned INTEGER DEFAULT 0,
+                thingsScanned INTEGER DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS albums (
+                albumId TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                createdAt INTEGER
+            );
+            CREATE TABLE IF NOT EXISTS people (
+                personId TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                coverFaceId TEXT,
+                categories TEXT DEFAULT '[]',
+                ignored INTEGER DEFAULT 0,
+                createdAt INTEGER
+            );
+            CREATE TABLE IF NOT EXISTS faces (
+                faceId TEXT PRIMARY KEY,
+                fileId TEXT NOT NULL,
+                personId TEXT,
+                embedding TEXT,
+                thumbPath TEXT,
+                score REAL DEFAULT 0.5,
+                ignored INTEGER DEFAULT 0,
+                createdAt INTEGER
+            );
+            CREATE TABLE IF NOT EXISTS settings (
+                key TEXT PRIMARY KEY,
+                value TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_files_root ON files(rootId);
+            CREATE INDEX IF NOT EXISTS idx_files_date ON files(dateTaken DESC);
+            CREATE INDEX IF NOT EXISTS idx_files_trashed ON files(trashed);
+            CREATE INDEX IF NOT EXISTS idx_faces_person ON faces(personId);
+            CREATE INDEX IF NOT EXISTS idx_faces_file ON faces(fileId);
+        ''')
+        cols = {r['name'] for r in conn.execute('PRAGMA table_info(files)').fetchall()}
+        migrations = [
+            ('trashPath', 'TEXT'),
+            ('fav', 'INTEGER DEFAULT 0'),
+            ('tags', "TEXT DEFAULT '[]'"),
+            ('albums', "TEXT DEFAULT '[]'"),
+            ('notes', "TEXT DEFAULT ''"),
+            ('dateSource', "TEXT DEFAULT 'mtime'"),
+            ('sha256', 'TEXT'),
+            ('lat', 'REAL'),
+            ('lon', 'REAL'),
+            ('placeCity', "TEXT DEFAULT ''"),
+            ('placeState', "TEXT DEFAULT ''"),
+            ('placeCountry', "TEXT DEFAULT ''"),
+            ('faceScanned', 'INTEGER DEFAULT 0'),
+            ('thingsScanned', 'INTEGER DEFAULT 0'),
+        ]
+        for col, col_def in migrations:
+            if col not in cols:
+                conn.execute(f'ALTER TABLE files ADD COLUMN {col} {col_def}')
+        pcols = {r['name'] for r in conn.execute('PRAGMA table_info(people)').fetchall()}
+        if 'categories' not in pcols:
+            conn.execute("ALTER TABLE people ADD COLUMN categories TEXT DEFAULT '[]'")
+
+
+# ==================== FAST ASYNC THUMBNAIL CACHE ====================
+class ThumbSignals(QObject):
+    loaded = Signal(str, QImage)
+
+
+class ThumbTask(QRunnable):
+    def __init__(self, file_id, full_path, signals):
+        super().__init__()
+        self.file_id = file_id
+        self.full_path = full_path
+        self.signals = signals
+
+    def run(self):
+        tpath = ensure_thumb_file(self.file_id, self.full_path)
+        if not tpath:
+            return
+        img = QImage(tpath)
+        if not img.isNull():
+            w, h = img.width(), img.height()
+            side = min(w, h)
+            if side > 0 and w != h:
+                img = img.copy((w - side) // 2, (h - side) // 2, side, side)
+            if img.width() > 260:
+                img = img.scaled(260, 260, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            self.signals.loaded.emit(self.file_id, img)
+
+
+class ThumbCache(QObject):
+    ready = Signal(str)
+
+    def __init__(self, max_items=1200):
+        super().__init__()
+        self.max_items = max_items
+        self._cache = OrderedDict()
+        self._pending = set()
+        self._pool = QThreadPool()
+        self._pool.setMaxThreadCount(4)
+        self._signals = ThumbSignals()
+        self._signals.loaded.connect(self._on_loaded)
+
+    def get(self, file_id, full_path):
+        pm = self._cache.get(file_id)
+        if pm is not None:
+            self._cache.move_to_end(file_id)
+            return pm
+        if file_id not in self._pending:
+            self._pending.add(file_id)
+            self._pool.start(ThumbTask(file_id, full_path, self._signals))
+        return None
+
+    @Slot(str, QImage)
+    def _on_loaded(self, file_id, qimg):
+        self._pending.discard(file_id)
+        pm = QPixmap.fromImage(qimg)
+        if pm.isNull():
+            return
+        self._cache[file_id] = pm
+        self._cache.move_to_end(file_id)
+        while len(self._cache) > self.max_items:
+            self._cache.popitem(last=False)
+        self.ready.emit(file_id)
+
+    def clear_pending(self):
+        self._pool.clear()
+        self._pending.clear()
+
+
+# ==================== BACKGROUND WORKERS ====================
+class ScanWorker(QThread):
+    progress = Signal(str, str, int, int, str)
+    finished_scan = Signal(str)
+
+    def __init__(self, root_ids):
+        super().__init__()
+        self.root_ids = list(root_ids)
+        self._cancel = False
+
+    def cancel(self):
+        self._cancel = True
+
+    def run(self):
+        total_added = 0
+        total_skipped = 0
+        names = []
+
+        for root_id in self.root_ids:
+            if self._cancel:
+                break
+            with get_db() as conn:
+                row = conn.execute('SELECT * FROM roots WHERE rootId = ?', (root_id,)).fetchone()
+                existing_rows = conn.execute(
+                    'SELECT id, size, lastModified, tags FROM files WHERE rootId = ?', (root_id,)
+                ).fetchall()
+            if not row or not os.path.isdir(row['path']):
+                continue
+
+            root_path = row['path']
+            root_name = row['name']
+            names.append(root_name)
+            existing_map = {r['id']: (r['size'], r['lastModified'], r['tags']) for r in existing_rows}
+
+            self.progress.emit(f'Scanning {root_name}', 'Listing files...', 0, 0, '')
+            found = []
+
+            def walk(cur_dir, rel_prefix):
+                if self._cancel:
+                    return
+                try:
+                    with os.scandir(cur_dir) as it:
+                        for entry in it:
+                            if self._cancel:
+                                return
+                            if entry.is_dir(follow_symlinks=False):
+                                if entry.name.lower() in IGNORED_DIRS or entry.name.startswith('.'):
+                                    continue
+                                sub = f'{rel_prefix}/{entry.name}' if rel_prefix else entry.name
+                                walk(entry.path, sub)
+                            elif entry.is_file(follow_symlinks=False):
+                                ext = os.path.splitext(entry.name)[1].lstrip('.').lower()
+                                if ext not in IMAGE_EXTS and ext not in VIDEO_EXTS:
+                                    continue
+                                rel_path = f'{rel_prefix}/{entry.name}' if rel_prefix else entry.name
+                                found.append((entry.path, rel_path, entry.name, rel_prefix or '/', ext))
+                except PermissionError:
+                    pass
+
+            walk(root_path, '')
+            if self._cancel:
+                break
+
+            total = len(found)
+            added = 0
+            skipped = 0
+            batch = []
+            last_emit = 0.0
+
+            def flush():
+                if not batch:
+                    return
+                with get_db() as conn:
+                    conn.executemany('''
+                        INSERT INTO files
+                        (id, rootId, relPath, name, folder, ext, type, size, lastModified, dateTaken,
+                         camera, width, height, trashed, dateSource, lat, lon, placeCity, placeState, placeCountry, tags)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(id) DO UPDATE SET
+                            size=excluded.size,
+                            lastModified=excluded.lastModified,
+                            dateTaken=COALESCE(excluded.dateTaken, files.dateTaken),
+                            camera=COALESCE(excluded.camera, files.camera),
+                            width=CASE WHEN excluded.width > 0 THEN excluded.width ELSE files.width END,
+                            height=CASE WHEN excluded.height > 0 THEN excluded.height ELSE files.height END,
+                            lat=COALESCE(excluded.lat, files.lat),
+                            lon=COALESCE(excluded.lon, files.lon),
+                            placeCity=CASE WHEN excluded.placeCity != '' THEN excluded.placeCity ELSE files.placeCity END,
+                            placeState=CASE WHEN excluded.placeState != '' THEN excluded.placeState ELSE files.placeState END,
+                            placeCountry=CASE WHEN excluded.placeCountry != '' THEN excluded.placeCountry ELSE files.placeCountry END,
+                            trashed=0
+                    ''', batch)
+                batch.clear()
+
+            for idx, (full_path, rel_path, name, folder, ext) in enumerate(found, 1):
+                if self._cancel:
+                    break
+                fid = f'{root_id}::{rel_path}'
+                try:
+                    st = os.stat(full_path)
+                except OSError:
+                    continue
+
+                mtime_ms = int(st.st_mtime * 1000)
+                prev = existing_map.get(fid)
+                if prev and prev[0] == st.st_size and prev[1] == mtime_ms:
+                    skipped += 1
+                else:
+                    ftype = 'video' if ext in VIDEO_EXTS else 'image'
+                    exif = (
+                        parse_exif_info(full_path, ext)
+                        if ftype == 'image'
+                        else {'dateTaken': None, 'camera': None, 'width': 0, 'height': 0, 'dateSource': 'mtime', 'lat': None, 'lon': None}
+                    )
+                    dt_ms = exif['dateTaken'] or mtime_ms
+                    place = GEO_INDEX.resolve(exif['lat'], exif['lon']) if (exif['lat'] is not None and GEO_INDEX.is_loaded()) else None
+                    r_tags = rule_auto_tags(name, folder, ext, exif['camera'], exif['width'], exif['height'])
+                    batch.append((
+                        fid, root_id, rel_path, name, folder, ext, ftype,
+                        st.st_size, mtime_ms, dt_ms, exif['camera'],
+                        exif['width'], exif['height'], exif['dateSource'],
+                        exif['lat'], exif['lon'],
+                        place['city'] if place else '',
+                        place['state'] if place else '',
+                        place['country'] if place else '',
+                        json.dumps(r_tags)
+                    ))
+                    added += 1
+
+                if len(batch) >= 350:
+                    flush()
+
+                now = time.monotonic()
+                if idx == 1 or idx == total or (now - last_emit) >= 0.16:
+                    last_emit = now
+                    tpath = ensure_thumb_file(fid, full_path)
+                    self.progress.emit(
+                        f'Scanning {root_name}',
+                        f'{fmt_num(idx)} / {fmt_num(total)} · +{fmt_num(added)} new · {name}',
+                        idx, total, tpath or ''
+                    )
+
+            flush()
+            total_added += added
+            total_skipped += skipped
+            if not self._cancel:
+                with get_db() as conn:
+                    conn.execute(
+                        'UPDATE roots SET lastScannedAt = ? WHERE rootId = ?',
+                        (int(time.time() * 1000), root_id)
+                    )
+
+        if self._cancel:
+            self.finished_scan.emit(f'Scan stopped ({fmt_num(total_added)} new saved).')
+        else:
+            lbl = ', '.join(names) if names else 'Folders'
+            self.finished_scan.emit(f'{lbl}: {fmt_num(total_added)} new, {fmt_num(total_skipped)} unchanged.')
+
+
+class ThumbPregenWorker(QThread):
+    progress = Signal(str, str, int, int, str)
+    finished_pregen = Signal(int)
+
+    def __init__(self):
+        super().__init__()
+        self._cancel = False
+
+    def cancel(self):
+        self._cancel = True
+
+    def run(self):
+        with get_db() as conn:
+            rows = conn.execute('''
+                SELECT f.id, f.name, f.type, r.path AS rootPath, f.relPath
+                FROM files f
+                JOIN roots r ON r.rootId = f.rootId
+                WHERE f.trashed = 0 AND f.type IN ('image', 'video')
+                ORDER BY f.dateTaken DESC
+            ''').fetchall()
+
+        missing = [r for r in rows if not os.path.exists(thumb_path_for(r['id']))]
+        total = len(missing)
+        if total == 0:
+            self.finished_pregen.emit(0)
+            return
+
+        generated = 0
+        last_emit = 0.0
+        for idx, r in enumerate(missing, 1):
+            if self._cancel:
+                break
+            full_path = os.path.normpath(os.path.join(r['rootPath'], r['relPath']))
+            tpath = ensure_thumb_file(r['id'], full_path)
+            if tpath:
+                generated += 1
+            now = time.monotonic()
+            if idx == 1 or idx == total or (now - last_emit) >= 0.18:
+                last_emit = now
+                kind = 'Video' if r['type'] == 'video' else 'Photo'
+                self.progress.emit(
+                    'Caching Thumbnails',
+                    f'{fmt_num(idx)} / {fmt_num(total)} · {kind}: {r["name"]}',
+                    idx, total, tpath or ''
+                )
+            time.sleep(0.005)
+
+        self.finished_pregen.emit(generated)
+
+
+class PlaceScanWorker(QThread):
+    progress = Signal(str, str, int, int, str)
+    finished_places = Signal(str)
+
+    def __init__(self, download_geo=False):
+        super().__init__()
+        self.download_geo = download_geo
+        self._cancel = False
+
+    def cancel(self):
+        self._cancel = True
+
+    def run(self):
+        if self.download_geo or not os.path.exists(CITIES_PATH):
+            self.progress.emit('Downloading Cities DB', 'Fetching offline GeoNames JSON...', 0, 0, '')
+            ok = False
+            for c_url, a_url in CITIES_URLS:
+                try:
+                    download_file(c_url, CITIES_PATH, lambda d, t: self.progress.emit('Downloading Cities DB', f'cities.json: {fmt_bytes(d)}' + (f' / {fmt_bytes(t)}' if t else ''), d, t, ''), lambda: self._cancel)
+                    try:
+                        download_file(a_url, ADMIN1_PATH)
+                    except Exception:
+                        pass
+                    ok = True
+                    break
+                except Exception:
+                    continue
+            if not ok:
+                self.finished_places.emit('Could not download GeoNames cities.json (check internet).')
+                return
+
+        if not GEO_INDEX.is_loaded():
+            self.progress.emit('Loading Cities DB', 'Building spatial index...', 0, 0, '')
+            if not GEO_INDEX.load_from_disk():
+                self.finished_places.emit('Failed to load offline cities database.')
+                return
+
+        with get_db() as conn:
+            rows = conn.execute('''
+                SELECT f.id, f.name, f.ext, f.lat, f.lon, f.placeCity, r.path AS rootPath, f.relPath
+                FROM files f
+                JOIN roots r ON r.rootId = f.rootId
+                WHERE f.trashed = 0 AND f.type = 'image' AND (f.placeCity IS NULL OR f.placeCity = '')
+            ''').fetchall()
+
+        total = len(rows)
+        updated = 0
+        batch = []
+        last_emit = 0.0
+        for idx, r in enumerate(rows, 1):
+            if self._cancel:
+                break
+            lat, lon = r['lat'], r['lon']
+            if lat is None or lon is None:
+                fp = os.path.normpath(os.path.join(r['rootPath'], r['relPath']))
+                if os.path.isfile(fp) and r['ext'] in ('jpg', 'jpeg', 'tif', 'tiff'):
+                    ex = parse_exif_info(fp, r['ext'])
+                    lat, lon = ex['lat'], ex['lon']
+            if lat is not None and lon is not None:
+                pl = GEO_INDEX.resolve(lat, lon)
+                if pl:
+                    batch.append((lat, lon, pl['city'], pl['state'], pl['country'], r['id']))
+                    updated += 1
+            if len(batch) >= 200:
+                with get_db() as conn:
+                    conn.executemany(
+                        'UPDATE files SET lat=?, lon=?, placeCity=?, placeState=?, placeCountry=? WHERE id=?',
+                        batch
+                    )
+                batch.clear()
+            now = time.monotonic()
+            if idx == 1 or idx == total or (now - last_emit) >= 0.18:
+                last_emit = now
+                tpath = thumb_path_for(r['id'])
+                self.progress.emit(
+                    'Scanning EXIF Places',
+                    f'{fmt_num(idx)} / {fmt_num(total)} · {fmt_num(updated)} located · {r["name"]}',
+                    idx, total, tpath if os.path.exists(tpath) else ''
+                )
+
+        if batch:
+            with get_db() as conn:
+                conn.executemany(
+                    'UPDATE files SET lat=?, lon=?, placeCity=?, placeState=?, placeCountry=? WHERE id=?',
+                    batch
+                )
+        self.finished_places.emit(
+            f'Places ready ({fmt_num(GEO_INDEX.city_count)} offline cities): located {fmt_num(updated)} photo(s).'
+        )
+
+
+class FaceScanWorker(QThread):
+    progress = Signal(str, str, int, int, str)
+    finished_faces = Signal(str)
+
+    def __init__(self, threshold=0.38, rescan=False):
+        super().__init__()
+        self.threshold = threshold
+        self.rescan = rescan
+        self._cancel = False
+
+    def cancel(self):
+        self._cancel = True
+
+    def run(self):
+        if not HAS_CV2:
+            self.finished_faces.emit('Install opencv-python-headless to enable Face Tagging (pip install opencv-python-headless).')
+            return
+
+        try:
+            if not os.path.exists(YUNET_PATH):
+                self.progress.emit('Downloading Face AI', 'Downloading YuNet detector (230 KB)...', 0, 0, '')
+                download_file(YUNET_URL, YUNET_PATH, lambda d, t: self.progress.emit('Downloading Face AI', f'YuNet detector: {fmt_bytes(d)}' + (f' / {fmt_bytes(t)}' if t else ''), d, t, ''), lambda: self._cancel)
+            if not os.path.exists(SFACE_PATH):
+                self.progress.emit('Downloading Face AI', 'Downloading SFace recognizer (37 MB)...', 0, 0, '')
+                download_file(SFACE_URL, SFACE_PATH, lambda d, t: self.progress.emit('Downloading Face AI', f'SFace recognizer: {fmt_bytes(d)}' + (f' / {fmt_bytes(t)}' if t else ''), d, t, ''), lambda: self._cancel)
+        except Exception as e:
+            self.finished_faces.emit(f'Could not download Face AI models: {e}')
+            return
+
+        try:
+            detector = cv2.FaceDetectorYN.create(YUNET_PATH, '', (320, 320), 0.78, 0.3, 25)
+            recognizer = cv2.FaceRecognizerSF.create(SFACE_PATH, '')
+        except Exception as e:
+            self.finished_faces.emit(f'OpenCV Face AI init failed: {e}')
+            return
+
+        with get_db() as conn:
+            if self.rescan:
+                conn.execute('UPDATE files SET faceScanned = 0')
+                conn.execute('DELETE FROM faces')
+                conn.execute('DELETE FROM people')
+            rows = conn.execute('''
+                SELECT f.id, f.name, r.path AS rootPath, f.relPath
+                FROM files f
+                JOIN roots r ON r.rootId = f.rootId
+                WHERE f.trashed = 0 AND f.type = 'image' AND COALESCE(f.faceScanned, 0) = 0
+                ORDER BY f.dateTaken DESC
+            ''').fetchall()
+            existing_people = conn.execute('SELECT personId, name FROM people WHERE ignored = 0').fetchall()
+            existing_faces = conn.execute('SELECT personId, embedding FROM faces WHERE ignored = 0 AND personId IS NOT NULL').fetchall()
+
+        if not rows:
+            self.finished_faces.emit('All photos are already scanned for faces.')
+            return
+
+        by_pid = {}
+        for ef in existing_faces:
+            try:
+                vec = np.array(json.loads(ef['embedding']), dtype=np.float32)
+                by_pid.setdefault(ef['personId'], []).append(vec)
+            except Exception:
+                pass
+
+        centroids = []
+        max_num = 0
+        for p in existing_people:
+            nm = p['name'] or ''
+            if nm.startswith('Person ') and nm[7:].isdigit():
+                max_num = max(max_num, int(nm[7:]))
+            vecs = by_pid.get(p['personId'], [])
+            if vecs:
+                c = np.mean(vecs, axis=0)
+                nrm = np.linalg.norm(c)
+                if nrm > 0:
+                    c = c / nrm
+                centroids.append([p['personId'], c, len(vecs)])
+
+        total = len(rows)
+        found_faces = 0
+        new_people_buf = []
+        new_faces_buf = []
+        done_files_buf = []
+        last_emit = 0.0
+
+        def flush():
+            if not new_people_buf and not new_faces_buf and not done_files_buf:
+                return
+            with get_db() as conn:
+                if new_people_buf:
+                    conn.executemany(
+                        'INSERT OR IGNORE INTO people (personId, name, coverFaceId, ignored, createdAt) VALUES (?, ?, ?, 0, ?)',
+                        new_people_buf
+                    )
+                if new_faces_buf:
+                    conn.executemany(
+                        'INSERT OR IGNORE INTO faces (faceId, fileId, personId, embedding, thumbPath, score, ignored, createdAt) VALUES (?, ?, ?, ?, ?, ?, 0, ?)',
+                        new_faces_buf
+                    )
+                if done_files_buf:
+                    conn.executemany('UPDATE files SET faceScanned = 1 WHERE id = ?', done_files_buf)
+            new_people_buf.clear()
+            new_faces_buf.clear()
+            done_files_buf.clear()
+
+        for idx, r in enumerate(rows, 1):
+            if self._cancel:
+                break
+            fp = os.path.normpath(os.path.join(r['rootPath'], r['relPath']))
+            if not os.path.isfile(fp):
+                continue
+            try:
+                with Image.open(fp) as pil_im:
+                    pil_im = ImageOps.exif_transpose(pil_im)
+                    if pil_im.mode != 'RGB':
+                        pil_im = pil_im.convert('RGB')
+                    pil_im.thumbnail((960, 960))
+                    bgr = cv2.cvtColor(np.array(pil_im), cv2.COLOR_RGB2BGR)
+            except Exception:
+                done_files_buf.append((r['id'],))
+                continue
+
+            h_img, w_img = bgr.shape[:2]
+            if w_img < 32 or h_img < 32:
+                done_files_buf.append((r['id'],))
+                continue
+
+            detector.setInputSize((w_img, h_img))
+            _, dets = detector.detect(bgr)
+            now_ms = int(time.time() * 1000)
+
+            if dets is not None and len(dets) > 0:
+                for det in dets:
+                    bx, by, bw, bh = int(det[0]), int(det[1]), int(det[2]), int(det[3])
+                    score = float(det[-1])
+                    if bw < 28 or bh < 28 or score < 0.78:
+                        continue
+                    try:
+                        aligned = recognizer.alignCrop(bgr, det)
+                        feat = recognizer.feature(aligned).flatten().astype(np.float32)
+                        nrm = np.linalg.norm(feat)
+                        if nrm <= 0:
+                            continue
+                        feat = feat / nrm
+                    except Exception:
+                        continue
+
+                    best_entry = None
+                    best_sim = 0.0
+                    for entry in centroids:
+                        sim = float(np.dot(feat, entry[1]))
+                        if sim >= self.threshold and sim > best_sim:
+                            best_sim = sim
+                            best_entry = entry
+
+                    fid_key = f"{r['id']}_{bx}_{by}_{now_ms}"
+                    face_id = 'face_' + hashlib.md5(fid_key.encode('utf-8')).hexdigest()[:12]
+                    pad = int(max(bw, bh) * 0.28)
+                    x1, y1 = max(0, bx - pad), max(0, by - pad)
+                    x2, y2 = min(w_img, bx + bw + pad), min(h_img, by + bh + pad)
+                    crop = bgr[y1:y2, x1:x2]
+                    fthumb = os.path.join(FACE_DIR, f'{face_id}.jpg')
+                    if crop.size > 0:
+                        crop_rgb = cv2.cvtColor(crop, cv2.COLOR_BGR2RGB)
+                        c_pil = Image.fromarray(crop_rgb)
+                        c_pil.thumbnail((160, 160))
+                        c_pil.save(fthumb, 'JPEG', quality=84)
+
+                    if best_entry is None:
+                        max_num += 1
+                        pid = 'person_' + hashlib.md5(face_id.encode('utf-8')).hexdigest()[:10]
+                        new_people_buf.append((pid, f'Person {max_num}', face_id, now_ms))
+                        centroids.append([pid, feat.copy(), 1])
+                    else:
+                        pid = best_entry[0]
+                        n = best_entry[2]
+                        updated_c = (best_entry[1] * n + feat) / (n + 1)
+                        unrm = np.linalg.norm(updated_c)
+                        if unrm > 0:
+                            best_entry[1] = updated_c / unrm
+                        best_entry[2] = n + 1
+
+                    new_faces_buf.append((
+                        face_id, r['id'], pid, json.dumps(feat.tolist()), fthumb, score, now_ms
+                    ))
+                    found_faces += 1
+
+            done_files_buf.append((r['id'],))
+            if len(done_files_buf) >= 20:
+                flush()
+
+            now = time.monotonic()
+            if idx == 1 or idx == total or (now - last_emit) >= 0.2:
+                last_emit = now
+                tpath = thumb_path_for(r['id'])
+                self.progress.emit(
+                    'Scanning Faces (AI)',
+                    f'{fmt_num(idx)} / {fmt_num(total)} · +{fmt_num(found_faces)} faces · {r["name"]}',
+                    idx, total, tpath if os.path.exists(tpath) else ''
+                )
+
+        flush()
+        msg = f'Face scan {"stopped" if self._cancel else "complete"}: {fmt_num(found_faces)} face(s) tagged across {fmt_num(len(centroids))} people.'
+        self.finished_faces.emit(msg)
+
+
+class ThingsScanWorker(QThread):
+    progress = Signal(str, str, int, int, str)
+    finished_things = Signal(str)
+
+    def __init__(self):
+        super().__init__()
+        self._cancel = False
+
+    def cancel(self):
+        self._cancel = True
+
+    def run(self):
+        if not HAS_CV2:
+            self.finished_things.emit('Install opencv-python-headless to enable Things Tagging.')
+            return
+
+        net = None
+        model_warn = ''
+        try:
+            if not os.path.exists(MOBILENET_PROTO_PATH) or os.path.getsize(MOBILENET_PROTO_PATH) < 1000:
+                self.progress.emit('Downloading Things AI', 'Downloading MobileNet-SSD config...', 0, 0, '')
+                download_file(MOBILENET_PROTO_URL, MOBILENET_PROTO_PATH)
+            if not os.path.exists(MOBILENET_MODEL_PATH) or os.path.getsize(MOBILENET_MODEL_PATH) < 1000000:
+                self.progress.emit('Downloading Things AI', 'Downloading MobileNet-SSD model (23 MB)...', 0, 0, '')
+                download_file(MOBILENET_MODEL_URL, MOBILENET_MODEL_PATH, lambda d, t: self.progress.emit('Downloading Things AI', f'MobileNet-SSD: {fmt_bytes(d)}' + (f' / {fmt_bytes(t)}' if t else ''), d, t, ''), lambda: self._cancel)
+            net = cv2.dnn.readNetFromCaffe(MOBILENET_PROTO_PATH, MOBILENET_MODEL_PATH)
+        except Exception as e:
+            model_warn = f' (AI model offline: {e}; applied rule tags only)'
+
+        with get_db() as conn:
+            rows = conn.execute('''
+                SELECT f.id, f.name, f.folder, f.ext, f.camera, f.width, f.height, f.tags, r.path AS rootPath, f.relPath
+                FROM files f
+                JOIN roots r ON r.rootId = f.rootId
+                WHERE f.trashed = 0 AND f.type = 'image' AND COALESCE(f.thingsScanned, 0) = 0
+                ORDER BY f.dateTaken DESC
+            ''').fetchall()
+
+        if not rows:
+            self.finished_things.emit('All photos are already scanned for things/objects.')
+            return
+
+        total = len(rows)
+        tagged_photos = 0
+        batch = []
+        last_emit = 0.0
+
+        for idx, r in enumerate(rows, 1):
+            if self._cancel:
+                break
+            fp = os.path.normpath(os.path.join(r['rootPath'], r['relPath']))
+            cur_tags = set(parse_json_list(r['tags']))
+            before = len(cur_tags)
+
+            for rt in rule_auto_tags(r['name'], r['folder'], r['ext'], r['camera'], r['width'], r['height']):
+                cur_tags.add(rt)
+
+            if net is not None and os.path.isfile(fp):
+                try:
+                    tpath = ensure_thumb_file(r['id'], fp) or fp
+                    img = cv2.imread(tpath)
+                    if img is not None:
+                        blob = cv2.dnn.blobFromImage(cv2.resize(img, (300, 300)), 0.007843, (300, 300), 127.5)
+                        net.setInput(blob)
+                        dets = net.forward()
+                        for i in range(dets.shape[2]):
+                            conf = float(dets[0, 0, i, 2])
+                            if conf < 0.52:
+                                continue
+                            cls_id = int(dets[0, 0, i, 1])
+                            if 0 <= cls_id < len(VOC_CLASSES):
+                                cname = VOC_CLASSES[cls_id]
+                                if cname in THING_TAG_MAP:
+                                    cat_tag, item_tag = THING_TAG_MAP[cname]
+                                    cur_tags.add(cat_tag)
+                                    cur_tags.add(item_tag)
+                except Exception:
+                    pass
+
+            if len(cur_tags) > before:
+                tagged_photos += 1
+            batch.append((json.dumps(sorted(cur_tags)), r['id']))
+
+            if len(batch) >= 40:
+                with get_db() as conn:
+                    conn.executemany('UPDATE files SET tags = ?, thingsScanned = 1 WHERE id = ?', batch)
+                batch.clear()
+
+            now = time.monotonic()
+            if idx == 1 or idx == total or (now - last_emit) >= 0.18:
+                last_emit = now
+                tpath = thumb_path_for(r['id'])
+                self.progress.emit(
+                    'Scanning Things (AI)',
+                    f'{fmt_num(idx)} / {fmt_num(total)} · {fmt_num(tagged_photos)} tagged · {r["name"]}',
+                    idx, total, tpath if os.path.exists(tpath) else ''
+                )
+
+        if batch:
+            with get_db() as conn:
+                conn.executemany('UPDATE files SET tags = ?, thingsScanned = 1 WHERE id = ?', batch)
+
+        self.finished_things.emit(
+            f'Things scan {"stopped" if self._cancel else "complete"}: auto-tagged {fmt_num(tagged_photos)} photo(s){model_warn}.'
+        )
+
+
+class DuplicateWorker(QThread):
+    progress = Signal(str, str, int, int, str)
+    finished_dups = Signal(list)
+
+    def __init__(self, items, roots_map):
+        super().__init__()
+        self.items = items
+        self.roots_map = roots_map
+        self._cancel = False
+
+    def cancel(self):
+        self._cancel = True
+
+    def run(self):
+        by_size = {}
+        for rec in self.items:
+            sz = rec.get('size') or 0
+            if sz > 0:
+                by_size.setdefault(sz, []).append(rec)
+
+        candidates = [r for grp in by_size.values() if len(grp) >= 2 for r in grp]
+        total = len(candidates)
+        if not total:
+            self.finished_dups.emit([])
+            return
+
+        by_hash = {}
+        updates = []
+        for idx, rec in enumerate(candidates, 1):
+            if self._cancel:
+                break
+            rpath = self.roots_map.get(rec['rootId'], {}).get('path', '')
+            full_path = os.path.normpath(os.path.join(rpath, rec['relPath'])) if rpath else ''
+            h = rec.get('sha256')
+            if not h and full_path and os.path.isfile(full_path):
+                try:
+                    hasher = hashlib.sha256()
+                    with open(full_path, 'rb') as f:
+                        while True:
+                            chunk = f.read(1024 * 256)
+                            if not chunk:
+                                break
+                            hasher.update(chunk)
+                    h = hasher.hexdigest()
+                    rec['sha256'] = h
+                    updates.append((h, rec['id']))
+                except Exception:
+                    continue
+            if h:
+                by_hash.setdefault(h, []).append(rec)
+            if idx == 1 or idx == total or idx % 10 == 0:
+                tpath = thumb_path_for(rec['id'])
+                self.progress.emit(
+                    'Finding Duplicates',
+                    f'Hashing {fmt_num(idx)} / {fmt_num(total)} · {rec["name"]}',
+                    idx, total, tpath if os.path.exists(tpath) else ''
+                )
+
+        if updates:
+            with get_db() as conn:
+                conn.executemany('UPDATE files SET sha256 = ? WHERE id = ?', updates)
+
+        groups = []
+        for h, lst in by_hash.items():
+            if len(lst) >= 2:
+                lst.sort(key=lambda r: (0 if r.get('fav') else 1, len(r.get('relPath', ''))))
+                groups.append({'hash': h, 'size': lst[0]['size'], 'list': lst})
+        groups.sort(key=lambda g: g['size'] * (len(g['list']) - 1), reverse=True)
+        self.finished_dups.emit(groups)
+
+
+# ==================== VIRTUALIZED PHOTO MODEL & MODERN EDGE-TO-EDGE DELEGATE ====================
+
+# ==================== VIRTUALIZED GROUPED PHOTO GRID (YEAR / MONTH / DAY + SMART CLICK) ====================
+class GroupedPhotoView(QAbstractScrollArea):
+    open_item = Signal(int)
+    selection_changed = Signal()
+    context_menu_requested = Signal(object, list)
+
+    def __init__(self, thumb_cache, roots_map, parent=None):
+        super().__init__(parent)
+        self.thumb_cache = thumb_cache
+        self.roots_map = roots_map
+        self.items = []
+        self.id_to_idx = {}
+        self.selected_ids = set()
+        self.last_sel_idx = -1
+        self.tile_size = 168
+        self.group_by = 'month'
+        self.dark_theme = True
+        self.hovered_idx = -1
+
+        self._rows = []
+        self._total_h = 0
+        self._cols = 4
+        self._gap = 6
+        self._pad = 10
+
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.viewport().setMouseTracking(True)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.thumb_cache.ready.connect(lambda _fid: self.viewport().update())
+
+    def set_items(self, items, group_by=None):
+        self.items = list(items)
+        self.id_to_idx = {r['id']: i for i, r in enumerate(self.items)}
+        valid = set(self.id_to_idx.keys())
+        self.selected_ids.intersection_update(valid)
+        if group_by is not None:
+            self.group_by = group_by
+        self._rebuild_layout()
+        self.verticalScrollBar().setValue(0)
+        self.viewport().update()
+        self.selection_changed.emit()
+
+    def set_tile_size(self, sz):
+        self.tile_size = max(100, min(260, int(sz)))
+        self._rebuild_layout()
+        self.viewport().update()
+
+    def clear_selection(self):
+        if self.selected_ids:
+            self.selected_ids.clear()
+            self.last_sel_idx = -1
+            self.viewport().update()
+            self.selection_changed.emit()
+
+    def selected_records(self):
+        return [r for r in self.items if r['id'] in self.selected_ids]
+
+    def _group_key_label(self, ts_ms):
+        if not ts_ms:
+            return ('0000', 'Unknown Date')
+        try:
+            dt = datetime.fromtimestamp(ts_ms / 1000.0)
+            if self.group_by == 'year':
+                return (dt.strftime('%Y'), dt.strftime('%Y'))
+            if self.group_by == 'day':
+                return (dt.strftime('%Y-%m-%d'), dt.strftime('%a, %d %b %Y'))
+            return (dt.strftime('%Y-%m'), dt.strftime('%B %Y'))
+        except Exception:
+            return ('0000', 'Unknown Date')
+
+    def _rebuild_layout(self):
+        vp_w = max(240, self.viewport().width())
+        usable_w = vp_w - self._pad * 2
+        self._cols = max(2, int((usable_w + self._gap) // (self.tile_size + self._gap)))
+        self._cell = int((usable_w - self._gap * (self._cols - 1)) / self._cols)
+
+        groups = OrderedDict()
+        for idx, rec in enumerate(self.items):
+            gk, glbl = self._group_key_label(rec.get('dateTaken'))
+            if gk not in groups:
+                groups[gk] = {'label': glbl, 'indices': [], 'ids': []}
+            groups[gk]['indices'].append(idx)
+            groups[gk]['ids'].append(rec['id'])
+
+        rows = []
+        y = self._pad
+        hdr_h = 34
+        for g in groups.values():
+            rows.append({'type': 'header', 'y': y, 'h': hdr_h, 'label': g['label'], 'count': len(g['indices']), 'ids': g['ids']})
+            y += hdr_h
+            idxs = g['indices']
+            for i in range(0, len(idxs), self._cols):
+                rows.append({'type': 'tiles', 'y': y, 'h': self._cell, 'indices': idxs[i:i + self._cols]})
+                y += self._cell + self._gap
+            y += 10
+
+        self._rows = rows
+        self._total_h = max(0, y + 60)
+        sb = self.verticalScrollBar()
+        sb.setRange(0, max(0, self._total_h - self.viewport().height()))
+        sb.setPageStep(self.viewport().height())
+        sb.setSingleStep(48)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._rebuild_layout()
+        self.viewport().update()
+
+    def _hit_test(self, pos):
+        scroll_y = self.verticalScrollBar().value()
+        mx, my = pos.x(), pos.y() + scroll_y
+        vp_w = self.viewport().width()
+        for row in self._rows:
+            if row['y'] <= my < row['y'] + row['h']:
+                if row['type'] == 'header':
+                    btn_r = QRect(vp_w - self._pad - 86, row['y'] + 4, 86, 24)
+                    if btn_r.contains(mx, my):
+                        return ('header_sel', row, False)
+                    return (None, None, False)
+                col = int((mx - self._pad) // (self._cell + self._gap))
+                if 0 <= col < len(row['indices']):
+                    tx = self._pad + col * (self._cell + self._gap)
+                    if tx <= mx <= tx + self._cell:
+                        in_cb = (mx - tx) <= 32 and (my - row['y']) <= 32
+                        return ('tile', row['indices'][col], in_cb)
+        return (None, None, False)
+
+    def paintEvent(self, event):
+        p = QPainter(self.viewport())
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+
+        vp_w, vp_h = self.viewport().width(), self.viewport().height()
+        bg = QColor('#0f1115') if self.dark_theme else QColor('#f5f6f8')
+        card_bg = QColor('#1f242e') if self.dark_theme else QColor('#e5e8ee')
+        text_col = QColor('#eef1f6') if self.dark_theme else QColor('#161920')
+        sub_col = QColor('#98a2b3') if self.dark_theme else QColor('#586173')
+        accent = QColor('#6391ff') if self.dark_theme else QColor('#2563eb')
+        p.fillRect(0, 0, vp_w, vp_h, bg)
+
+        if not self.items:
+            p.setPen(sub_col)
+            p.drawText(QRect(0, 0, vp_w, vp_h), Qt.AlignmentFlag.AlignCenter, 'No matching photos or videos.')
+            p.end()
+            return
+
+        scroll_y = self.verticalScrollBar().value()
+        vis_top = scroll_y - 40
+        vis_bot = scroll_y + vp_h + 40
+        sel_mode = len(self.selected_ids) > 0
+
+        for row in self._rows:
+            ry = row['y']
+            if ry + row['h'] < vis_top:
+                continue
+            if ry > vis_bot:
+                break
+            sy = ry - scroll_y
+
+            if row['type'] == 'header':
+                hf = p.font()
+                hf.setPointSize(11)
+                hf.setBold(True)
+                p.setFont(hf)
+                p.setPen(text_col)
+                p.drawText(QRect(self._pad, sy, vp_w - 220, row['h']), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, row['label'])
+
+                sf = p.font()
+                sf.setPointSize(9)
+                sf.setBold(False)
+                p.setFont(sf)
+                p.setPen(sub_col)
+                cnt_txt = f"{fmt_num(row['count'])} item{'s' if row['count'] != 1 else ''}"
+                p.drawText(QRect(vp_w - self._pad - 210, sy, 115, row['h']), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, cnt_txt)
+
+                all_sel = all(fid in self.selected_ids for fid in row['ids'])
+                btn_r = QRect(vp_w - self._pad - 86, sy + 5, 86, 23)
+                p.setBrush(QColor(99, 145, 255, 40) if all_sel else card_bg)
+                p.setPen(QPen(accent if all_sel else QColor('#2a313f'), 1))
+                p.drawRoundedRect(btn_r, 11, 11)
+                p.setPen(accent if all_sel else sub_col)
+                p.drawText(btn_r, Qt.AlignmentFlag.AlignCenter, 'Unselect all' if all_sel else 'Select all')
+                continue
+
+            for col, idx in enumerate(row['indices']):
+                rec = self.items[idx]
+                tx = self._pad + col * (self._cell + self._gap)
+                rect = QRect(tx, sy, self._cell, self._cell)
+                is_sel = rec['id'] in self.selected_ids
+                is_hov = (idx == self.hovered_idx)
+
+                path = QPainterPath()
+                path.addRoundedRect(rect, 6, 6)
+                p.fillPath(path, card_bg)
+
+                rinfo = self.roots_map.get(rec['rootId'], {})
+                full_path = os.path.normpath(os.path.join(rinfo.get('path', ''), rec['relPath'])) if rinfo.get('path') else ''
+                pm = self.thumb_cache.get(rec['id'], full_path)
+
+                draw_r = rect.adjusted(5, 5, -5, -5) if is_sel else rect
+                if pm and not pm.isNull():
+                    p.save()
+                    cp = QPainterPath()
+                    cp.addRoundedRect(draw_r, 5 if is_sel else 6, 5 if is_sel else 6)
+                    p.setClipPath(cp)
+                    p.drawPixmap(draw_r, pm)
+                    p.restore()
+                else:
+                    p.setPen(sub_col)
+                    ff = p.font()
+                    ff.setBold(True)
+                    ff.setPointSize(10)
+                    p.setFont(ff)
+                    lbl = f'▶ {rec["ext"].upper()}' if rec['type'] == 'video' else rec['ext'].upper()
+                    p.drawText(rect, Qt.AlignmentFlag.AlignCenter, lbl)
+
+                bx = rect.right() - 6
+                by = rect.top() + 6
+                if rec['type'] == 'video':
+                    br = QRect(bx - 42, by, 42, 19)
+                    p.setBrush(QColor(0, 0, 0, 175))
+                    p.setPen(Qt.PenStyle.NoPen)
+                    p.drawRoundedRect(br, 4, 4)
+                    p.setPen(QColor('#ffffff'))
+                    vf = p.font()
+                    vf.setPointSize(8)
+                    vf.setBold(True)
+                    p.setFont(vf)
+                    p.drawText(br, Qt.AlignmentFlag.AlignCenter, f'▶ {rec["ext"].upper()[:3]}')
+                    bx -= 46
+                if rec.get('fav'):
+                    br = QRect(bx - 21, by, 21, 19)
+                    p.setBrush(QColor(0, 0, 0, 175))
+                    p.setPen(Qt.PenStyle.NoPen)
+                    p.drawRoundedRect(br, 4, 4)
+                    p.setPen(QColor('#ff6b81'))
+                    p.drawText(br, Qt.AlignmentFlag.AlignCenter, '♥')
+
+                if is_hov:
+                    foot_r = QRect(rect.left(), rect.bottom() - 27, rect.width(), 28)
+                    grad = QLinearGradient(foot_r.left(), foot_r.top(), foot_r.left(), foot_r.bottom())
+                    grad.setColorAt(0.0, QColor(0, 0, 0, 0))
+                    grad.setColorAt(1.0, QColor(0, 0, 0, 195))
+                    p.save()
+                    p.setClipPath(path)
+                    p.fillRect(foot_r, QBrush(grad))
+                    p.setPen(QColor('#ffffff'))
+                    ff = p.font()
+                    ff.setPointSize(8)
+                    ff.setBold(False)
+                    p.setFont(ff)
+                    txt = f'📍 {rec["placeCity"]}' if rec.get('placeCity') else rec['name']
+                    elided = QFontMetrics(ff).elidedText(txt, Qt.TextElideMode.ElideRight, rect.width() - 12)
+                    p.drawText(QRect(rect.left() + 6, foot_r.top() + 8, rect.width() - 12, 18),
+                               Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, elided)
+                    p.restore()
+
+                if is_sel:
+                    p.setPen(QPen(accent, 2.5))
+                    p.setBrush(Qt.BrushStyle.NoBrush)
+                    p.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 6, 6)
+                    cb = QRect(rect.left() + 6, rect.top() + 6, 22, 22)
+                    p.setBrush(accent)
+                    p.setPen(Qt.PenStyle.NoPen)
+                    p.drawEllipse(cb)
+                    p.setPen(QColor('#0b101b' if self.dark_theme else '#ffffff'))
+                    cf = p.font()
+                    cf.setBold(True)
+                    cf.setPointSize(10)
+                    p.setFont(cf)
+                    p.drawText(cb, Qt.AlignmentFlag.AlignCenter, '✓')
+                elif is_hov or sel_mode:
+                    if is_hov:
+                        p.setPen(QPen(QColor(99, 145, 255, 160), 2))
+                        p.setBrush(Qt.BrushStyle.NoBrush)
+                        p.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 6, 6)
+                    cb = QRect(rect.left() + 6, rect.top() + 6, 20, 20)
+                    p.setBrush(QColor(0, 0, 0, 100))
+                    p.setPen(QPen(QColor(255, 255, 255, 220), 1.6))
+                    p.drawEllipse(cb)
+        p.end()
+
+    def mouseMoveEvent(self, event):
+        kind, val, _ = self._hit_test(event.position().toPoint())
+        new_hov = val if kind == 'tile' else -1
+        if new_hov != self.hovered_idx:
+            self.hovered_idx = new_hov
+            self.viewport().update()
+        if kind in ('tile', 'header_sel'):
+            self.viewport().setCursor(Qt.CursorShape.PointingHandCursor)
+        else:
+            self.viewport().setCursor(Qt.CursorShape.ArrowCursor)
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event):
+        if self.hovered_idx != -1:
+            self.hovered_idx = -1
+            self.viewport().update()
+        super().leaveEvent(event)
+
+    def _toggle_index(self, idx, shift=False):
+        if shift and self.last_sel_idx >= 0:
+            a, b = min(self.last_sel_idx, idx), max(self.last_sel_idx, idx)
+            for i in range(a, b + 1):
+                self.selected_ids.add(self.items[i]['id'])
+        else:
+            fid = self.items[idx]['id']
+            if fid in self.selected_ids:
+                self.selected_ids.remove(fid)
+            else:
+                self.selected_ids.add(fid)
+        self.last_sel_idx = idx
+        self.viewport().update()
+        self.selection_changed.emit()
+
+    def mousePressEvent(self, event):
+        pos = event.position().toPoint()
+        kind, val, in_cb = self._hit_test(pos)
+        if event.button() == Qt.MouseButton.RightButton and kind == 'tile':
+            sel = self.selected_records()
+            if self.items[val]['id'] not in self.selected_ids:
+                sel = [self.items[val]]
+            self.context_menu_requested.emit(self.viewport().mapToGlobal(pos), sel)
+            return
+        if event.button() != Qt.MouseButton.LeftButton:
+            return
+        if kind == 'header_sel':
+            ids = val['ids']
+            if all(fid in self.selected_ids for fid in ids):
+                for fid in ids:
+                    self.selected_ids.discard(fid)
+            else:
+                for fid in ids:
+                    self.selected_ids.add(fid)
+            self.viewport().update()
+            self.selection_changed.emit()
+            return
+        if kind == 'tile':
+            mods = event.modifiers()
+            shift = bool(mods & Qt.KeyboardModifier.ShiftModifier)
+            ctrl = bool(mods & Qt.KeyboardModifier.ControlModifier)
+            if in_cb or shift or ctrl or len(self.selected_ids) > 0:
+                self._toggle_index(val, shift=shift)
+            else:
+                self.open_item.emit(val)
+
+
+class PhotoListModel(QAbstractListModel):
+    def __init__(self, thumb_cache, roots_map):
+        super().__init__()
+        self.items = []
+        self.id_to_row = {}
+        self.thumb_cache = thumb_cache
+        self.roots_map = roots_map
+        self.thumb_cache.ready.connect(self._on_thumb_ready)
+
+    def set_items(self, items):
+        self.beginResetModel()
+        self.items = list(items)
+        self.id_to_row = {r['id']: i for i, r in enumerate(self.items)}
+        self.endResetModel()
+
+    def rowCount(self, parent=QModelIndex()):
+        return 0 if parent.isValid() else len(self.items)
+
+    def data(self, index, role=Qt.ItemDataRole.DisplayRole):
+        if not index.isValid() or index.row() >= len(self.items):
+            return None
+        rec = self.items[index.row()]
+        if role == Qt.ItemDataRole.UserRole:
+            return rec
+        if role == Qt.ItemDataRole.DisplayRole:
+            return rec['name']
+        if role == Qt.ItemDataRole.ToolTipRole:
+            rname = self.roots_map.get(rec['rootId'], {}).get('name', '')
+            place = f"\n📍 {rec['placeCity']}" if rec.get('placeCity') else ''
+            return f"{rec['name']}\n{fmt_datetime(rec['dateTaken'])}{place}\n{rname} / {rec['folder']}\n{fmt_bytes(rec['size'])}"
+        return None
+
+    @Slot(str)
+    def _on_thumb_ready(self, file_id):
+        row = self.id_to_row.get(file_id)
+        if row is not None:
+            idx = self.index(row, 0)
+            self.dataChanged.emit(idx, idx)
+
+    def refresh_row(self, file_id):
+        row = self.id_to_row.get(file_id)
+        if row is not None:
+            idx = self.index(row, 0)
+            self.dataChanged.emit(idx, idx)
+
+
+class PhotoTileDelegate(QStyledItemDelegate):
+    def __init__(self, thumb_cache, roots_map, parent=None):
+        super().__init__(parent)
+        self.thumb_cache = thumb_cache
+        self.roots_map = roots_map
+        self.tile_size = 168
+        self.dark_theme = True
+
+    def sizeHint(self, option, index):
+        return QSize(self.tile_size + 6, self.tile_size + 6)
+
+    def paint(self, painter, option, index):
+        rec = index.data(Qt.ItemDataRole.UserRole)
+        if not rec:
+            return
+
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+
+        rect = option.rect.adjusted(3, 3, -3, -3)
+        is_sel = bool(option.state & QStyle.StateFlag.State_Selected)
+        is_hov = bool(option.state & QStyle.StateFlag.State_MouseOver)
+
+        card_bg = QColor('#1f242e') if self.dark_theme else QColor('#e5e8ee')
+        sub_col = QColor('#98a2b3') if self.dark_theme else QColor('#586173')
+        accent = QColor('#6391ff') if self.dark_theme else QColor('#2563eb')
+
+        path = QPainterPath()
+        path.addRoundedRect(rect, 6, 6)
+        painter.fillPath(path, card_bg)
+
+        rinfo = self.roots_map.get(rec['rootId'], {})
+        full_path = os.path.normpath(os.path.join(rinfo.get('path', ''), rec['relPath'])) if rinfo.get('path') else ''
+        pm = self.thumb_cache.get(rec['id'], full_path)
+
+        draw_rect = rect.adjusted(5, 5, -5, -5) if is_sel else rect
+        if pm and not pm.isNull():
+            painter.save()
+            clip_p = QPainterPath()
+            clip_p.addRoundedRect(draw_rect, 5 if is_sel else 6, 5 if is_sel else 6)
+            painter.setClipPath(clip_p)
+            painter.drawPixmap(draw_rect, pm)
+            painter.restore()
+        else:
+            painter.setPen(sub_col)
+            f = painter.font()
+            f.setBold(True)
+            f.setPointSize(10)
+            painter.setFont(f)
+            lbl = f'▶ {rec["ext"].upper()}' if rec['type'] == 'video' else rec['ext'].upper()
+            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, lbl)
+
+        bx = rect.right() - 6
+        by = rect.top() + 6
+        if rec['type'] == 'video':
+            br = QRect(bx - 42, by, 42, 19)
+            painter.setBrush(QColor(0, 0, 0, 175))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.drawRoundedRect(br, 4, 4)
+            painter.setPen(QColor('#ffffff'))
+            vf = painter.font()
+            vf.setPointSize(8)
+            vf.setBold(True)
+            painter.setFont(vf)
+            painter.drawText(br, Qt.AlignmentFlag.AlignCenter, f'▶ {rec["ext"].upper()[:3]}')
+            bx -= 46
+
+        if rec.get('fav'):
+            br = QRect(bx - 21, by, 21, 19)
+            painter.setBrush(QColor(0, 0, 0, 175))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.drawRoundedRect(br, 4, 4)
+            painter.setPen(QColor('#ff6b81'))
+            painter.drawText(br, Qt.AlignmentFlag.AlignCenter, '♥')
+
+        if is_hov:
+            foot_h = 28
+            foot_r = QRect(rect.left(), rect.bottom() - foot_h + 1, rect.width(), foot_h)
+            grad = QLinearGradient(foot_r.left(), foot_r.top(), foot_r.left(), foot_r.bottom())
+            grad.setColorAt(0.0, QColor(0, 0, 0, 0))
+            grad.setColorAt(1.0, QColor(0, 0, 0, 195))
+            painter.save()
+            painter.setClipPath(path)
+            painter.fillRect(foot_r, QBrush(grad))
+            painter.setPen(QColor('#ffffff'))
+            ff = painter.font()
+            ff.setPointSize(8)
+            ff.setBold(False)
+            painter.setFont(ff)
+            fm = QFontMetrics(ff)
+            txt = f'📍 {rec["placeCity"]}' if rec.get('placeCity') else rec['name']
+            elided = fm.elidedText(txt, Qt.TextElideMode.ElideRight, rect.width() - 12)
+            painter.drawText(QRect(rect.left() + 6, foot_r.top() + 8, rect.width() - 12, 18),
+                             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, elided)
+            painter.restore()
+
+        if is_sel:
+            painter.setPen(QPen(accent, 2.5))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 6, 6)
+            cb = QRect(rect.left() + 6, rect.top() + 6, 22, 22)
+            painter.setBrush(accent)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.drawEllipse(cb)
+            painter.setPen(QColor('#0b101b' if self.dark_theme else '#ffffff'))
+            cf = painter.font()
+            cf.setBold(True)
+            cf.setPointSize(10)
+            painter.setFont(cf)
+            painter.drawText(cb, Qt.AlignmentFlag.AlignCenter, '✓')
+        elif is_hov:
+            painter.setPen(QPen(QColor(99, 145, 255, 160), 2))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 6, 6)
+            cb = QRect(rect.left() + 6, rect.top() + 6, 20, 20)
+            painter.setBrush(QColor(0, 0, 0, 95))
+            painter.setPen(QPen(QColor(255, 255, 255, 210), 1.6))
+            painter.drawEllipse(cb)
+
+        painter.restore()
+
+
+# ==================== REUSABLE COLLAGE & AVATAR CARDS ====================
+def make_collage_pixmap(file_ids, width=220, height=136):
+    pm = QPixmap(width, height)
+    pm.fill(QColor('#1f242e'))
+    picks = [fid for fid in file_ids if os.path.exists(thumb_path_for(fid))][:4]
+    if not picks:
+        return pm
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+    if len(picks) == 1:
+        src = QPixmap(thumb_path_for(picks[0]))
+        if not src.isNull():
+            p.drawPixmap(0, 0, width, height, src.scaled(width, height, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation))
+    else:
+        hw, hh = width // 2 - 1, height // 2 - 1
+        coords = [(0, 0), (hw + 2, 0), (0, hh + 2), (hw + 2, hh + 2)]
+        for idx, fid in enumerate(picks):
+            src = QPixmap(thumb_path_for(fid))
+            if not src.isNull():
+                x, y = coords[idx]
+                sc = src.scaled(hw, hh, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation)
+                cx = max(0, (sc.width() - hw) // 2)
+                cy = max(0, (sc.height() - hh) // 2)
+                p.drawPixmap(x, y, sc, cx, cy, hw, hh)
+    p.end()
+    return pm
+
+
+def make_circle_avatar(img_path, size=96):
+    out = QPixmap(size, size)
+    out.fill(Qt.GlobalColor.transparent)
+    p = QPainter(out)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+    clip = QPainterPath()
+    clip.addEllipse(1, 1, size - 2, size - 2)
+    p.setClipPath(clip)
+    if img_path and os.path.exists(img_path):
+        src = QPixmap(img_path)
+        if not src.isNull():
+            sc = src.scaled(size, size, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation)
+            cx = max(0, (sc.width() - size) // 2)
+            cy = max(0, (sc.height() - size) // 2)
+            p.drawPixmap(0, 0, sc, cx, cy, size, size)
+    else:
+        p.fillRect(0, 0, size, size, QColor('#1f242e'))
+    p.setClipping(False)
+    p.setPen(QPen(QColor('#2a313f'), 2))
+    p.drawEllipse(1, 1, size - 2, size - 2)
+    p.end()
+    return out
+
+
+
+# ==================== INTERACTIVE SLIPPY MAP WIDGET (OSM + OFFLINE CACHE) ====================
+class MapTileSignals(QObject):
+    loaded = Signal(int, int, int, QImage)
+
+
+class MapTileTask(QRunnable):
+    def __init__(self, z, x, y, dark_tiles, signals):
+        super().__init__()
+        self.z, self.x, self.y, self.dark_tiles = z, x, y, dark_tiles
+        self.signals = signals
+
+    def run(self):
+        style = 'dark' if self.dark_tiles else 'light'
+        tile_dir = os.path.join(MAP_TILE_DIR, style, str(self.z), str(self.x))
+        os.makedirs(tile_dir, exist_ok=True)
+        tile_path = os.path.join(tile_dir, f'{self.y}.png')
+        if not os.path.exists(tile_path) or os.path.getsize(tile_path) < 200:
+            sub = ('a', 'b', 'c', 'd')[(self.x + self.y) % 4]
+            if self.dark_tiles:
+                url = f'https://{sub}.basemaps.cartocdn.com/dark_all/{self.z}/{self.x}/{self.y}.png'
+            else:
+                url = f'https://{sub}.basemaps.cartocdn.com/rastertiles/voyager/{self.z}/{self.x}/{self.y}.png'
+            tmp = tile_path + f'.{threading.get_ident()}.tmp'
+            try:
+                req = urllib.request.Request(
+                    url,
+                    headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) PhotoShelf/4.0'}
+                )
+                with urllib.request.urlopen(req, timeout=15) as resp, open(tmp, 'wb') as out:
+                    shutil.copyfileobj(resp, out)
+                os.replace(tmp, tile_path)
+            except Exception:
+                if os.path.exists(tmp):
+                    try:
+                        os.remove(tmp)
+                    except OSError:
+                        pass
+                return
+        img = QImage(tile_path)
+        if not img.isNull():
+            self.signals.loaded.emit(self.z, self.x, self.y, img)
+
+
+class PlacesMapWidget(QWidget):
+    cluster_clicked = Signal(dict)
+
+    def __init__(self, clusters, dark_mode=True, parent=None):
+        super().__init__(parent)
+        self.clusters = clusters  # [{key, label, lat, lon, photos}]
+        self.dark_tiles = dark_mode
+        self.zoom = 4
+        self.center_lat = 20.5937
+        self.center_lon = 78.9629
+        self._dragging = False
+        self._drag_moved = False
+        self._last_pos = None
+        self._pin_rects = []  # [(QRect, cluster)]
+
+        self._tile_cache = OrderedDict()
+        self._pending_tiles = set()
+        self._tile_pool = QThreadPool()
+        self._tile_pool.setMaxThreadCount(4)
+        self._tile_signals = MapTileSignals()
+        self._tile_signals.loaded.connect(self._on_tile_loaded)
+        self._pin_avatars = {}
+
+        self.setMinimumHeight(460)
+        self.setMouseTracking(True)
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
+
+        # Floating overlay controls (top-right)
+        tb = QFrame(self)
+        tb.setObjectName('card')
+        tb.move(12, 12)
+        hl = QHBoxLayout(tb)
+        hl.setContentsMargins(6, 5, 6, 5)
+        hl.setSpacing(6)
+        b_zin = QPushButton('+')
+        b_zin.setFixedSize(28, 26)
+        b_zin.clicked.connect(lambda: self.set_zoom(self.zoom + 1))
+        b_zout = QPushButton('−')
+        b_zout.setFixedSize(28, 26)
+        b_zout.clicked.connect(lambda: self.set_zoom(self.zoom - 1))
+        b_fit = QPushButton('Fit All')
+        b_fit.setFixedHeight(26)
+        b_fit.clicked.connect(self.fit_all)
+        self.b_dark = QPushButton('Dark Map' if self.dark_tiles else 'Light Map')
+        self.b_dark.setFixedHeight(26)
+        self.b_dark.clicked.connect(self._toggle_dark_tiles)
+        for w in (b_zin, b_zout, b_fit, self.b_dark):
+            hl.addWidget(w)
+        tb.adjustSize()
+
+        self.fit_all()
+
+    def _toggle_dark_tiles(self):
+        self.dark_tiles = not self.dark_tiles
+        self.b_dark.setText('Dark Map' if self.dark_tiles else 'Light Map')
+        self._tile_cache.clear()
+        self.update()
+
+    def set_zoom(self, z):
+        self.zoom = max(2, min(17, int(z)))
+        self.update()
+
+    def fit_all(self):
+        if not self.clusters:
+            self.center_lat, self.center_lon, self.zoom = 20.5937, 78.9629, 4
+            self.update()
+            return
+        lats = [c['lat'] for c in self.clusters]
+        lons = [c['lon'] for c in self.clusters]
+        self.center_lat = (min(lats) + max(lats)) / 2.0
+        self.center_lon = (min(lons) + max(lons)) / 2.0
+        span = max(max(lats) - min(lats), max(lons) - min(lons))
+        if span < 0.05:
+            self.zoom = 12
+        elif span < 0.5:
+            self.zoom = 10
+        elif span < 2.5:
+            self.zoom = 8
+        elif span < 10:
+            self.zoom = 6
+        elif span < 35:
+            self.zoom = 4
+        else:
+            self.zoom = 3
+        self.update()
+
+    @staticmethod
+    def _latlon_to_world_px(lat, lon, z):
+        lat = max(-85.0511, min(85.0511, lat))
+        n = 256.0 * (2 ** z)
+        x = (lon + 180.0) / 360.0 * n
+        lat_rad = math.radians(lat)
+        y = (1.0 - math.log(math.tan(lat_rad) + 1.0 / math.cos(lat_rad)) / math.pi) / 2.0 * n
+        return x, y
+
+    @staticmethod
+    def _world_px_to_latlon(wx, wy, z):
+        n = 256.0 * (2 ** z)
+        lon = wx / n * 360.0 - 180.0
+        lat_rad = math.atan(math.sinh(math.pi * (1.0 - 2.0 * wy / n)))
+        lat = math.degrees(lat_rad)
+        return max(-85.0511, min(85.0511, lat)), ((lon + 180.0) % 360.0) - 180.0
+
+    def _get_tile(self, z, x, y):
+        key = (z, x, y, self.dark_tiles)
+        pm = self._tile_cache.get(key)
+        if pm is not None:
+            self._tile_cache.move_to_end(key)
+            return pm
+        raw_key = (z, x, y)
+        if raw_key not in self._pending_tiles:
+            self._pending_tiles.add(raw_key)
+            self._tile_pool.start(MapTileTask(z, x, y, self.dark_tiles, self._tile_signals))
+        return None
+
+    @Slot(int, int, int, QImage)
+    def _on_tile_loaded(self, z, x, y, img):
+        self._pending_tiles.discard((z, x, y))
+        pm = QPixmap.fromImage(img)
+        if not pm.isNull():
+            key = (z, x, y, self.dark_tiles)
+            self._tile_cache[key] = pm
+            while len(self._tile_cache) > 220:
+                self._tile_cache.popitem(last=False)
+            if z == self.zoom:
+                self.update()
+
+    def _pin_avatar(self, cluster):
+        key = cluster['key']
+        pm = self._pin_avatars.get(key)
+        if pm is not None:
+            return pm
+        tpath = ''
+        for rec in cluster['photos']:
+            tp = thumb_path_for(rec['id'])
+            if os.path.exists(tp):
+                tpath = tp
+                break
+        pm = make_circle_avatar(tpath, 44)
+        self._pin_avatars[key] = pm
+        return pm
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+
+        w, h = self.width(), self.height()
+        p.fillRect(0, 0, w, h, QColor('#12161f' if self.dark_tiles else '#e5e8ee'))
+
+        cx, cy = self._latlon_to_world_px(self.center_lat, self.center_lon, self.zoom)
+        top_left_x = cx - w / 2.0
+        top_left_y = cy - h / 2.0
+
+        max_tile = 2 ** self.zoom
+        tx0 = int(math.floor(top_left_x / 256.0))
+        ty0 = int(math.floor(top_left_y / 256.0))
+        tx1 = int(math.floor((top_left_x + w) / 256.0))
+        ty1 = int(math.floor((top_left_y + h) / 256.0))
+
+        for tx in range(tx0, tx1 + 1):
+            wx = tx % max_tile
+            for ty in range(ty0, ty1 + 1):
+                if ty < 0 or ty >= max_tile:
+                    continue
+                sx = int(tx * 256 - top_left_x)
+                sy = int(ty * 256 - top_left_y)
+                pm = self._get_tile(self.zoom, wx, ty)
+                if pm:
+                    p.drawPixmap(sx, sy, 256, 256, pm)
+                else:
+                    p.setPen(QColor('#2a313f' if self.dark_tiles else '#cfd5df'))
+                    p.drawRect(sx, sy, 256, 256)
+
+        # Draw circular photo pins
+        self._pin_rects = []
+        for cl in self.clusters:
+            px, py = self._latlon_to_world_px(cl['lat'], cl['lon'], self.zoom)
+            sx = int(px - top_left_x)
+            sy = int(py - top_left_y)
+            if sx < -40 or sx > w + 40 or sy < -40 or sy > h + 40:
+                continue
+            pin_r = QRect(sx - 22, sy - 22, 44, 44)
+            # Shadow + white ring
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(0, 0, 0, 110))
+            p.drawEllipse(pin_r.translated(0, 2))
+            p.drawPixmap(pin_r, self._pin_avatar(cl))
+            p.setPen(QPen(QColor('#ffffff'), 2.5))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawEllipse(pin_r)
+
+            # Count pill badge
+            cnt_txt = fmt_num(len(cl['photos']))
+            f = p.font()
+            f.setPointSize(8)
+            f.setBold(True)
+            p.setFont(f)
+            bw = max(20, QFontMetrics(f).horizontalAdvance(cnt_txt) + 10)
+            br = QRect(pin_r.right() - bw // 2, pin_r.top() - 6, bw, 18)
+            p.setBrush(QColor('#6391ff'))
+            p.setPen(QPen(QColor('#ffffff'), 1.5))
+            p.drawRoundedRect(br, 9, 9)
+            p.setPen(QColor('#0b101b'))
+            p.drawText(br, Qt.AlignmentFlag.AlignCenter, cnt_txt)
+
+            self._pin_rects.append((pin_r.adjusted(-4, -8, 12, 4), cl))
+
+        # OSM attribution (required by OSM Tile Usage Policy)
+        attr = '© OpenStreetMap · © CARTO'
+        af = p.font()
+        af.setPointSize(8)
+        af.setBold(False)
+        p.setFont(af)
+        aw = QFontMetrics(af).horizontalAdvance(attr) + 14
+        ar = QRect(w - aw - 8, h - 24, aw, 18)
+        p.setBrush(QColor(15, 17, 21, 185))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.drawRoundedRect(ar, 4, 4)
+        p.setPen(QColor('#eef1f6'))
+        p.drawText(ar, Qt.AlignmentFlag.AlignCenter, attr)
+        p.end()
+
+    def wheelEvent(self, event):
+        delta = event.angleDelta().y()
+        if delta == 0:
+            return
+        old_z = self.zoom
+        new_z = max(2, min(17, old_z + (1 if delta > 0 else -1)))
+        if new_z == old_z:
+            return
+        pos = event.position()
+        cx, cy = self._latlon_to_world_px(self.center_lat, self.center_lon, old_z)
+        mx = cx - self.width() / 2.0 + pos.x()
+        my = cy - self.height() / 2.0 + pos.y()
+        mlat, mlon = self._world_px_to_latlon(mx, my, old_z)
+        self.zoom = new_z
+        nmx, nmy = self._latlon_to_world_px(mlat, mlon, new_z)
+        ncx = nmx - pos.x() + self.width() / 2.0
+        ncy = nmy - pos.y() + self.height() / 2.0
+        self.center_lat, self.center_lon = self._world_px_to_latlon(ncx, ncy, new_z)
+        self.update()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._dragging = True
+            self._drag_moved = False
+            self._last_pos = event.position()
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        pos = event.position()
+        if self._dragging and self._last_pos is not None:
+            dx = pos.x() - self._last_pos.x()
+            dy = pos.y() - self._last_pos.y()
+            if abs(dx) > 2 or abs(dy) > 2:
+                self._drag_moved = True
+            self._last_pos = pos
+            cx, cy = self._latlon_to_world_px(self.center_lat, self.center_lon, self.zoom)
+            self.center_lat, self.center_lon = self._world_px_to_latlon(cx - dx, cy - dy, self.zoom)
+            self.update()
+        else:
+            pt = pos.toPoint()
+            hovered = None
+            for rect, cl in reversed(self._pin_rects):
+                if rect.contains(pt):
+                    hovered = cl
+                    break
+            if hovered:
+                self.setCursor(Qt.CursorShape.PointingHandCursor)
+                self.setToolTip(f"{hovered['label']}\n{fmt_num(len(hovered['photos']))} photo(s) — click to view")
+            else:
+                self.setCursor(Qt.CursorShape.OpenHandCursor)
+                self.setToolTip('')
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            was_drag = self._drag_moved
+            self._dragging = False
+            self.setCursor(Qt.CursorShape.OpenHandCursor)
+            if not was_drag:
+                pt = event.position().toPoint()
+                for rect, cl in reversed(self._pin_rects):
+                    if rect.contains(pt):
+                        self.cluster_clicked.emit(cl)
+                        break
+        super().mouseReleaseEvent(event)
+
+
+class ClickableCard(QFrame):
+    clicked = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName('colCard')
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit()
+        super().mousePressEvent(event)
+
+
+# ==================== DIALOGS ====================
+class TagAlbumDialog(QDialog):
+    def __init__(self, title, all_items, applied_counts, total_selected, placeholder, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.resize(430, 460)
+        self.all_items = list(all_items)
+        self.applied_counts = dict(applied_counts)
+        self.total_selected = total_selected
+        self.changes = {}
+        self.created = []
+
+        lay = QVBoxLayout(self)
+        lay.setSpacing(10)
+
+        top_row = QHBoxLayout()
+        self.search_inp = QLineEdit()
+        self.search_inp.setPlaceholderText(placeholder)
+        self.search_inp.textChanged.connect(self._rebuild_list)
+        self.btn_create = QPushButton('+ Create')
+        self.btn_create.setObjectName('primaryBtn')
+        self.btn_create.clicked.connect(self._create_new)
+        top_row.addWidget(self.search_inp, 1)
+        top_row.addWidget(self.btn_create)
+        lay.addLayout(top_row)
+
+        self.list_w = QListWidget()
+        self.list_w.itemChanged.connect(self._on_item_changed)
+        lay.addWidget(self.list_w, 1)
+
+        btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        btns.accepted.connect(self.accept)
+        btns.rejected.connect(self.reject)
+        lay.addWidget(btns)
+
+        self._building = False
+        self._rebuild_list()
+
+    def _create_new(self):
+        name = self.search_inp.text().strip()
+        if not name:
+            return
+        for key, lbl, _ in self.all_items:
+            if lbl.lstrip('#').lower() == name.lstrip('#').lower():
+                self.changes[key] = True
+                self.search_inp.clear()
+                self._rebuild_list()
+                return
+        self.created.append(name)
+        self.all_items.insert(0, (f'__new__:{name}', name, 0))
+        self.changes[f'__new__:{name}'] = True
+        self.search_inp.clear()
+        self._rebuild_list()
+
+    def _rebuild_list(self):
+        self._building = True
+        self.list_w.clear()
+        q = self.search_inp.text().strip().lower()
+
+        def sort_key(it):
+            k, lbl, cnt = it
+            in_sel = 1 if (self.changes.get(k) is True or self.applied_counts.get(k, 0) > 0) else 0
+            return (-in_sel, -cnt, lbl.lower())
+
+        for key, lbl, cnt in sorted(self.all_items, key=sort_key):
+            if q and q not in lbl.lower():
+                continue
+            item = QListWidgetItem(f'{lbl}  ({fmt_num(cnt)})')
+            item.setData(Qt.ItemDataRole.UserRole, key)
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            if key in self.changes:
+                item.setCheckState(Qt.CheckState.Checked if self.changes[key] else Qt.CheckState.Unchecked)
+            else:
+                ac = self.applied_counts.get(key, 0)
+                if ac == self.total_selected and ac > 0:
+                    item.setCheckState(Qt.CheckState.Checked)
+                elif ac > 0:
+                    item.setCheckState(Qt.CheckState.PartiallyChecked)
+                else:
+                    item.setCheckState(Qt.CheckState.Unchecked)
+            self.list_w.addItem(item)
+        self._building = False
+
+    def _on_item_changed(self, item):
+        if self._building:
+            return
+        key = item.data(Qt.ItemDataRole.UserRole)
+        st = item.checkState()
+        if st == Qt.CheckState.Checked:
+            self.changes[key] = True
+        elif st == Qt.CheckState.Unchecked:
+            self.changes[key] = False
+
+
+class LightboxDialog(QDialog):
+    def __init__(self, main_win, items, start_idx):
+        super().__init__(main_win)
+        self.main_win = main_win
+        self.items = items
+        self.idx = start_idx
+        self.zoom = 1.0
+        self.orig_pm = None
+
+        self.setWindowTitle('PhotoShelf Viewer')
+        self.resize(1220, 800)
+        self.setModal(True)
+
+        root_lay = QVBoxLayout(self)
+        root_lay.setContentsMargins(0, 0, 0, 0)
+        root_lay.setSpacing(0)
+
+        bar = QFrame()
+        bar.setObjectName('lbTopbar')
+        bar_lay = QHBoxLayout(bar)
+        bar_lay.setContentsMargins(14, 8, 14, 8)
+        self.lbl_title = QLabel()
+        self.lbl_title.setStyleSheet('font-weight: 600; font-size: 13.5px;')
+        bar_lay.addWidget(self.lbl_title, 1)
+
+        self.btn_fav = QPushButton('♥ Fav')
+        self.btn_fav.clicked.connect(self._toggle_fav)
+        self.btn_tags = QPushButton('Tags')
+        self.btn_tags.clicked.connect(self._edit_tags)
+        self.btn_albums = QPushButton('Albums')
+        self.btn_albums.clicked.connect(self._edit_albums)
+        self.btn_hide = QPushButton('Hide')
+        self.btn_hide.clicked.connect(self._toggle_hide)
+        self.btn_zout = QPushButton('−')
+        self.btn_zout.setFixedWidth(30)
+        self.btn_zout.clicked.connect(lambda: self._set_zoom(self.zoom - 0.25))
+        self.btn_zreset = QPushButton('Fit')
+        self.btn_zreset.setFixedWidth(48)
+        self.btn_zreset.clicked.connect(lambda: self._set_zoom(1.0))
+        self.btn_zin = QPushButton('+')
+        self.btn_zin.setFixedWidth(30)
+        self.btn_zin.clicked.connect(lambda: self._set_zoom(self.zoom + 0.25))
+        self.btn_explorer = QPushButton('Explorer')
+        self.btn_explorer.clicked.connect(self._open_explorer)
+        self.btn_info = QPushButton('ⓘ Info')
+        self.btn_info.setCheckable(True)
+        self.btn_info.setChecked(True)
+        self.btn_info.toggled.connect(lambda on: self.info_panel.setVisible(on))
+        self.btn_trash = QPushButton('🗑 Trash')
+        self.btn_trash.setObjectName('dangerBtn')
+        self.btn_trash.clicked.connect(self._trash_current)
+
+        for w in (self.btn_fav, self.btn_tags, self.btn_albums, self.btn_hide, self.btn_zout,
+                  self.btn_zreset, self.btn_zin, self.btn_explorer, self.btn_info, self.btn_trash):
+            bar_lay.addWidget(w)
+        root_lay.addWidget(bar)
+
+        body = QHBoxLayout()
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(0)
+
+        stage_wrap = QWidget()
+        stage_wrap.setStyleSheet('background: #07080b;')
+        stage_lay = QHBoxLayout(stage_wrap)
+        stage_lay.setContentsMargins(10, 10, 10, 10)
+
+        self.btn_prev = QPushButton('‹')
+        self.btn_prev.setFixedSize(42, 64)
+        self.btn_prev.setStyleSheet('font-size: 26px; border-radius: 21px; background: rgba(255,255,255,0.09); color: #fff; border: none;')
+        self.btn_prev.clicked.connect(lambda: self._step(-1))
+
+        self.scroll_img = QScrollArea()
+        self.scroll_img.setWidgetResizable(True)
+        self.scroll_img.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll_img.setStyleSheet('background: #07080b;')
+        self.lbl_img = QLabel()
+        self.lbl_img.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.scroll_img.setWidget(self.lbl_img)
+
+        self.btn_next = QPushButton('›')
+        self.btn_next.setFixedSize(42, 64)
+        self.btn_next.setStyleSheet('font-size: 26px; border-radius: 21px; background: rgba(255,255,255,0.09); color: #fff; border: none;')
+        self.btn_next.clicked.connect(lambda: self._step(1))
+
+        stage_lay.addWidget(self.btn_prev)
+        stage_lay.addWidget(self.scroll_img, 1)
+        stage_lay.addWidget(self.btn_next)
+        body.addWidget(stage_wrap, 1)
+
+        self.info_panel = QFrame()
+        self.info_panel.setObjectName('lbInfoPanel')
+        self.info_panel.setFixedWidth(330)
+        info_lay = QVBoxLayout(self.info_panel)
+        info_lay.setContentsMargins(14, 14, 14, 14)
+        info_lay.setSpacing(10)
+
+        self.lbl_meta = QLabel()
+        self.lbl_meta.setWordWrap(True)
+        self.lbl_meta.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        info_lay.addWidget(self.lbl_meta)
+
+        self.btn_open_ext = QPushButton('Open in Default App')
+        self.btn_open_ext.clicked.connect(self._open_default_app)
+        info_lay.addWidget(self.btn_open_ext)
+
+        self.lbl_people_info = QLabel()
+        self.lbl_people_info.setWordWrap(True)
+        info_lay.addWidget(self.lbl_people_info)
+
+        info_lay.addWidget(QLabel('Notes / Description:'))
+        self.notes_edit = QTextEdit()
+        self.notes_edit.setFixedHeight(76)
+        info_lay.addWidget(self.notes_edit)
+        self.btn_save_notes = QPushButton('Save Notes')
+        self.btn_save_notes.clicked.connect(self._save_notes)
+        info_lay.addWidget(self.btn_save_notes)
+
+        self.lbl_tags_info = QLabel()
+        self.lbl_tags_info.setWordWrap(True)
+        info_lay.addWidget(self.lbl_tags_info)
+
+        self.lbl_albums_info = QLabel()
+        self.lbl_albums_info.setWordWrap(True)
+        info_lay.addWidget(self.lbl_albums_info)
+
+        info_lay.addStretch(1)
+        body.addWidget(self.info_panel)
+        root_lay.addLayout(body, 1)
+
+        QShortcut(QKeySequence(Qt.Key.Key_Left), self, lambda: self._step(-1))
+        QShortcut(QKeySequence(Qt.Key.Key_Right), self, lambda: self._step(1))
+        QShortcut(QKeySequence(Qt.Key.Key_Escape), self, self.close)
+        QShortcut(QKeySequence('F'), self, self._toggle_fav)
+        QShortcut(QKeySequence('I'), self, lambda: self.btn_info.toggle())
+        QShortcut(QKeySequence(Qt.Key.Key_Delete), self, self._trash_current)
+
+        self._load_current()
+
+    def _current(self):
+        return self.items[self.idx] if 0 <= self.idx < len(self.items) else None
+
+    def _full_path(self, rec):
+        return self.main_win.full_path_for(rec)
+
+    def _step(self, delta):
+        if not self.items:
+            return
+        self.idx = (self.idx + delta) % len(self.items)
+        self.zoom = 1.0
+        self._load_current()
+
+    def _set_zoom(self, z):
+        self.zoom = max(0.25, min(4.0, z))
+        self.btn_zreset.setText('Fit' if abs(self.zoom - 1.0) < 0.01 else f'{int(self.zoom * 100)}%')
+        self._render_pixmap()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if abs(self.zoom - 1.0) < 0.01:
+            self._render_pixmap()
+
+    def _render_pixmap(self):
+        if not self.orig_pm or self.orig_pm.isNull():
+            return
+        vp = self.scroll_img.viewport().size()
+        if abs(self.zoom - 1.0) < 0.01:
+            scaled = self.orig_pm.scaled(vp - QSize(16, 16), Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+        else:
+            target = QSize(int(self.orig_pm.width() * self.zoom), int(self.orig_pm.height() * self.zoom))
+            scaled = self.orig_pm.scaled(target, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+        self.lbl_img.setPixmap(scaled)
+
+    def _load_current(self):
+        rec = self._current()
+        if not rec:
+            self.close()
+            return
+        self.lbl_title.setText(f'{rec["name"]}  ({self.idx + 1} / {fmt_num(len(self.items))})')
+        self.btn_fav.setText('♥ Fav' if rec.get('fav') else '♡ Fav')
+        self.btn_hide.setText('Unhide' if HIDDEN_ALBUM_ID in (rec.get('albums') or []) else 'Hide')
+        full_path = self._full_path(rec)
+
+        self.orig_pm = None
+        if rec['type'] == 'image' and full_path and os.path.isfile(full_path):
+            try:
+                with Image.open(full_path) as im:
+                    im = ImageOps.exif_transpose(im)
+                    if im.mode != 'RGB':
+                        im = im.convert('RGB')
+                    data = im.tobytes('raw', 'RGB')
+                    qimg = QImage(data, im.width, im.height, im.width * 3, QImage.Format.Format_RGB888).copy()
+                    self.orig_pm = QPixmap.fromImage(qimg)
+            except Exception:
+                self.orig_pm = QPixmap(full_path)
+            if self.orig_pm and not self.orig_pm.isNull():
+                self._render_pixmap()
+            else:
+                self.lbl_img.setPixmap(QPixmap())
+                self.lbl_img.setText('Preview unavailable for this image format.')
+        elif rec['type'] == 'video':
+            tpath = thumb_path_for(rec['id'])
+            if os.path.exists(tpath):
+                self.orig_pm = QPixmap(tpath)
+                self._render_pixmap()
+            else:
+                self.lbl_img.setPixmap(QPixmap())
+                self.lbl_img.setText(f'🎬 Video File: {rec["name"]}\n\nClick "Open in Default App" to play.')
+        else:
+            tpath = thumb_path_for(rec['id'])
+            if os.path.exists(tpath):
+                self.orig_pm = QPixmap(tpath)
+                self._render_pixmap()
+            else:
+                self.lbl_img.setPixmap(QPixmap())
+                self.lbl_img.setText('Original drive is offline.')
+
+        self._refresh_info(rec)
+
+    def _refresh_info(self, rec):
+        rname = self.main_win.roots_by_id.get(rec['rootId'], {}).get('name', '')
+        dims = f'{rec["width"]} × {rec["height"]}' if rec.get('width') else '—'
+        cam = rec.get('camera') or '—'
+        place = ', '.join(x for x in (rec.get('placeCity'), rec.get('placeState'), rec.get('placeCountry')) if x) or '—'
+        self.lbl_meta.setText(
+            f'<b>File:</b> {rec["name"]}<br>'
+            f'<b>Source:</b> {rname}<br>'
+            f'<b>Folder:</b> {rec["folder"]}<br>'
+            f'<b>Date:</b> {fmt_datetime(rec["dateTaken"])} ({rec.get("dateSource", "mtime")})<br>'
+            f'<b>Place:</b> {place}<br>'
+            f'<b>Size:</b> {fmt_bytes(rec["size"])}<br>'
+            f'<b>Dimensions:</b> {dims}<br>'
+            f'<b>Camera:</b> {cam}'
+        )
+        p_names = self.main_win.people_names_for_file(rec['id'])
+        self.lbl_people_info.setText('<b>People:</b> ' + (', '.join(p_names) if p_names else 'None'))
+        self.notes_edit.setPlainText(rec.get('notes') or '')
+        tags = rec.get('tags') or []
+        self.lbl_tags_info.setText('<b>Tags:</b> ' + (', '.join(f'#{t}' for t in tags) if tags else 'None'))
+        albs = [self.main_win.albums_by_id[a]['name'] for a in (rec.get('albums') or []) if a in self.main_win.albums_by_id]
+        self.lbl_albums_info.setText('<b>Albums:</b> ' + (', '.join(albs) if albs else 'None'))
+
+    def _toggle_hide(self):
+        rec = self._current()
+        if rec:
+            self.main_win.toggle_hide_photos([rec])
+            self.btn_hide.setText('Unhide' if HIDDEN_ALBUM_ID in (rec.get('albums') or []) else 'Hide')
+            self._refresh_info(rec)
+
+    def _toggle_fav(self):
+        rec = self._current()
+        if rec:
+            self.main_win.toggle_favourite([rec])
+            self.btn_fav.setText('♥ Fav' if rec.get('fav') else '♡ Fav')
+        self.btn_hide.setText('Unhide' if HIDDEN_ALBUM_ID in (rec.get('albums') or []) else 'Hide')
+
+    def _edit_tags(self):
+        rec = self._current()
+        if rec:
+            self.main_win.open_tags_dialog([rec])
+            self._refresh_info(rec)
+
+    def _edit_albums(self):
+        rec = self._current()
+        if rec:
+            self.main_win.open_albums_dialog([rec])
+            self._refresh_info(rec)
+
+    def _save_notes(self):
+        rec = self._current()
+        if rec:
+            rec['notes'] = self.notes_edit.toPlainText().strip()
+            with get_db() as conn:
+                conn.execute('UPDATE files SET notes = ? WHERE id = ?', (rec['notes'], rec['id']))
+            self.main_win.statusBar().showMessage('Notes saved.', 2500)
+
+    def _open_explorer(self):
+        rec = self._current()
+        if rec:
+            open_in_explorer(self._full_path(rec))
+
+    def _open_default_app(self):
+        rec = self._current()
+        if rec:
+            fp = self._full_path(rec)
+            if fp and os.path.isfile(fp):
+                os.startfile(fp)
+            else:
+                QMessageBox.warning(self, 'Offline', 'Original file is not currently accessible on disk.')
+
+    def _trash_current(self):
+        rec = self._current()
+        if rec and self.main_win.move_to_trash([rec]):
+            self.items.pop(self.idx)
+            if not self.items:
+                self.close()
+                return
+            self.idx = min(self.idx, len(self.items) - 1)
+            self._load_current()
+
+
+# ==================== EXACT HTML-MATCHING STYLESHEETS ====================
+DARK_QSS = '''
+QMainWindow, QDialog { background: #0f1115; color: #eef1f6; }
+QWidget { color: #eef1f6; font-family: "Segoe UI", Inter, sans-serif; font-size: 13px; }
+QFrame#topbar, QFrame#lbTopbar { background: #171a21; border-bottom: 1px solid #2a313f; }
+QFrame#sidebar { background: #171a21; border-right: 1px solid #2a313f; }
+QFrame#viewHeader { background: #0f1115; border-bottom: 1px solid #2a313f; }
+QFrame#lbInfoPanel { background: #171a21; border-left: 1px solid #2a313f; }
+QFrame#taskDock, QFrame#bulkBar, QFrame#card { background: #171a21; border: 1px solid #2a313f; border-radius: 10px; }
+QFrame#bulkBar { border-color: #6391ff; background: #171a21; border-radius: 14px; }
+QFrame#colCard { background: #171a21; border: 1px solid #2a313f; border-radius: 10px; }
+QFrame#colCard:hover { border-color: #6391ff; background: #1c212b; }
+QLineEdit#searchInput { background: #1f242e; border: 1px solid #2a313f; border-radius: 17px; padding: 6px 14px; color: #eef1f6; }
+QLineEdit#searchInput:focus { border-color: #6391ff; background: #0f1115; }
+QLineEdit, QTextEdit { background: #0f1115; border: 1px solid #2a313f; border-radius: 8px; padding: 6px 10px; color: #eef1f6; }
+QLineEdit:focus, QTextEdit:focus { border-color: #6391ff; }
+QComboBox { background: #1f242e; border: 1px solid #2a313f; border-radius: 15px; padding: 4px 12px; color: #eef1f6; font-size: 12px; }
+QComboBox:hover { border-color: #6391ff; }
+QComboBox::drop-down { border: none; width: 18px; }
+QPushButton { background: #171a21; border: 1px solid #2a313f; border-radius: 8px; padding: 5px 12px; color: #eef1f6; font-weight: 500; }
+QPushButton:hover { background: #252b37; }
+QPushButton#primaryBtn { background: #6391ff; color: #0b101b; border: none; font-weight: 600; }
+QPushButton#primaryBtn:hover { background: #7ea5ff; }
+QPushButton#tonalBtn { background: rgba(99,145,255,0.16); color: #6391ff; border: none; font-weight: 600; }
+QPushButton#tonalBtn:hover { background: rgba(99,145,255,0.24); }
+QPushButton#dangerBtn { background: rgba(240,101,101,0.14); color: #f06565; border: 1px solid #f06565; }
+QPushButton#dangerBtn:hover { background: rgba(240,101,101,0.25); }
+QPushButton#chipBtn { background: #171a21; border: 1px solid #2a313f; border-radius: 14px; padding: 4px 12px; font-size: 12px; color: #98a2b3; }
+QPushButton#chipBtn[active="true"] { background: rgba(99,145,255,0.16); border-color: #6391ff; color: #6391ff; font-weight: 600; }
+QFrame#navRow { border-radius: 9px; background: transparent; }
+QFrame#navRow:hover { background: #252b37; }
+QFrame#navRow[active="true"] { background: rgba(99,145,255,0.16); }
+QLabel#navBadge { background: #1f242e; color: #98a2b3; border-radius: 9px; padding: 1px 7px; font-size: 11px; font-weight: 600; }
+QLabel#navBadge[active="true"] { background: rgba(99,145,255,0.25); color: #6391ff; }
+QListView, QListWidget, QTableWidget { background: #0f1115; border: none; outline: none; }
+QScrollArea { background: #0f1115; border: none; }
+QHeaderView::section { background: #1f242e; color: #98a2b3; padding: 7px 10px; border: none; border-bottom: 1px solid #2a313f; font-weight: 600; font-size: 11px; }
+QProgressBar { background: #2a313f; border: none; border-radius: 3px; height: 6px; }
+QProgressBar::chunk { background: #6391ff; border-radius: 3px; }
+QStatusBar { background: #171a21; border-top: 1px solid #2a313f; color: #98a2b3; font-size: 12px; }
+QScrollBar:vertical { background: #0f1115; width: 10px; }
+QScrollBar::handle:vertical { background: #2a313f; border-radius: 5px; min-height: 28px; }
+QScrollBar::handle:vertical:hover { background: #3d485e; }
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+'''
+
+LIGHT_QSS = '''
+QMainWindow, QDialog { background: #f5f6f8; color: #161920; }
+QWidget { color: #161920; font-family: "Segoe UI", Inter, sans-serif; font-size: 13px; }
+QFrame#topbar, QFrame#lbTopbar { background: #ffffff; border-bottom: 1px solid #dce0e8; }
+QFrame#sidebar { background: #ffffff; border-right: 1px solid #dce0e8; }
+QFrame#viewHeader { background: #f5f6f8; border-bottom: 1px solid #dce0e8; }
+QFrame#lbInfoPanel { background: #ffffff; border-left: 1px solid #dce0e8; }
+QFrame#taskDock, QFrame#bulkBar, QFrame#card, QFrame#colCard { background: #ffffff; border: 1px solid #dce0e8; border-radius: 10px; }
+QFrame#bulkBar { border-color: #2563eb; border-radius: 14px; }
+QFrame#colCard:hover { border-color: #2563eb; }
+QLineEdit#searchInput { background: #eef0f4; border: 1px solid #dce0e8; border-radius: 17px; padding: 6px 14px; color: #161920; }
+QLineEdit#searchInput:focus { border-color: #2563eb; background: #ffffff; }
+QLineEdit, QTextEdit { background: #ffffff; border: 1px solid #dce0e8; border-radius: 8px; padding: 6px 10px; color: #161920; }
+QComboBox { background: #eef0f4; border: 1px solid #dce0e8; border-radius: 15px; padding: 4px 12px; color: #161920; font-size: 12px; }
+QPushButton { background: #ffffff; border: 1px solid #dce0e8; border-radius: 8px; padding: 5px 12px; color: #161920; font-weight: 500; }
+QPushButton:hover { background: #e5e8ee; }
+QPushButton#primaryBtn { background: #2563eb; color: #ffffff; border: none; font-weight: 600; }
+QPushButton#primaryBtn:hover { background: #1d4ed8; }
+QPushButton#tonalBtn { background: rgba(37,99,235,0.12); color: #2563eb; border: none; font-weight: 600; }
+QPushButton#dangerBtn { background: rgba(220,38,38,0.10); color: #dc2626; border: 1px solid #dc2626; }
+QPushButton#chipBtn { background: #ffffff; border: 1px solid #dce0e8; border-radius: 14px; padding: 4px 12px; font-size: 12px; color: #586173; }
+QPushButton#chipBtn[active="true"] { background: rgba(37,99,235,0.12); border-color: #2563eb; color: #2563eb; font-weight: 600; }
+QFrame#navRow { border-radius: 9px; background: transparent; }
+QFrame#navRow:hover { background: #e5e8ee; }
+QFrame#navRow[active="true"] { background: rgba(37,99,235,0.12); }
+QLabel#navBadge { background: #eef0f4; color: #586173; border-radius: 9px; padding: 1px 7px; font-size: 11px; font-weight: 600; }
+QLabel#navBadge[active="true"] { background: rgba(37,99,235,0.18); color: #2563eb; }
+QListView, QListWidget, QTableWidget, QScrollArea { background: #f5f6f8; border: none; outline: none; }
+QHeaderView::section { background: #eef0f4; color: #586173; padding: 7px 10px; border: none; border-bottom: 1px solid #dce0e8; font-weight: 600; font-size: 11px; }
+QProgressBar { background: #dce0e8; border: none; border-radius: 3px; height: 6px; }
+QProgressBar::chunk { background: #2563eb; border-radius: 3px; }
+QStatusBar { background: #ffffff; border-top: 1px solid #dce0e8; color: #586173; font-size: 12px; }
+'''
+
+
+# ==================== SIDEBAR NAV ITEM WITH PILL COUNT ====================
+class NavItemWidget(QFrame):
+    clicked = Signal(str)
+
+    def __init__(self, key, icon_txt, label_txt, parent=None):
+        super().__init__(parent)
+        self.key = key
+        self.setObjectName('navRow')
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        hl = QHBoxLayout(self)
+        hl.setContentsMargins(11, 7, 10, 7)
+        hl.setSpacing(10)
+        self.lbl_icon = QLabel(icon_txt)
+        self.lbl_icon.setFixedWidth(18)
+        self.lbl_text = QLabel(label_txt)
+        self.lbl_text.setStyleSheet('font-weight: 500;')
+        self.lbl_badge = QLabel('0')
+        self.lbl_badge.setObjectName('navBadge')
+        hl.addWidget(self.lbl_icon)
+        hl.addWidget(self.lbl_text, 1)
+        hl.addWidget(self.lbl_badge)
+
+    def set_count(self, text):
+        self.lbl_badge.setText(str(text))
+
+    def set_active(self, active, dark=True):
+        val = 'true' if active else 'false'
+        self.setProperty('active', val)
+        self.lbl_badge.setProperty('active', val)
+        color = ('#6391ff' if dark else '#2563eb') if active else ('#98a2b3' if dark else '#586173')
+        weight = '600' if active else '500'
+        self.lbl_text.setStyleSheet(f'color: {color}; font-weight: {weight};')
+        self.lbl_icon.setStyleSheet(f'color: {color};')
+        for w in (self, self.lbl_badge):
+            w.style().unpolish(w)
+            w.style().polish(w)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit(self.key)
+        super().mousePressEvent(event)
+
+
+# ==================== MAIN WINDOW ====================
+class PhotoShelfWindow(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle(f'PhotoShelf {APP_VERSION} — Offline Local Photo Organizer')
+        self.resize(1360, 860)
+        self.setMinimumSize(960, 620)
+
+        self.dark_theme = True
+        self.roots_by_id = {}
+        self.files_by_id = {}
+        self.albums_by_id = {}
+        self.people_by_id = {}
+        self.faces_by_id = {}
+        self.faces_by_file = {}
+        self.dup_groups = None
+
+        self.current_view = 'timeline'
+        self.active_album_id = None
+        self.active_tag = None
+        self.active_person_id = None
+        self.active_place_key = None
+        self.place_group_by = 'city'
+        self.timeline_group_by = 'month'
+        self.active_category = None
+        self.cat_match_mode = 'any'
+        self.people_filter = 'all'
+        self.selected_people_ids = set()
+        self.face_threshold = 0.38
+        self._task_started_at = 0.0
+
+        self.source_filter = 'all'
+        self.place_filter = 'all'
+        self.camera_filter = 'all'
+
+        self.scan_worker = None
+        self.pregen_worker = None
+        self.face_worker = None
+        self.things_worker = None
+        self.place_worker = None
+        self.dup_worker = None
+
+        self._search_timer = QTimer(self)
+        self._search_timer.setSingleShot(True)
+        self._search_timer.setInterval(160)
+        self._search_timer.timeout.connect(self._on_filter_changed)
+
+        self.thumb_cache = ThumbCache(max_items=1200)
+        self.model = PhotoListModel(self.thumb_cache, self.roots_by_id)
+
+        GEO_INDEX.load_from_disk()
+        self._build_ui()
+        self._apply_theme(True)
+        self.load_from_db()
+        QTimer.singleShot(350, self.start_thumb_pregen)
+
+    def _build_ui(self):
+        central = QWidget()
+        self.setCentralWidget(central)
+        outer = QVBoxLayout(central)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+
+        topbar = QFrame()
+        topbar.setObjectName('topbar')
+        topbar.setFixedHeight(58)
+        tb = QHBoxLayout(topbar)
+        tb.setContentsMargins(16, 6, 16, 6)
+        tb.setSpacing(10)
+
+        brand_wrap = QWidget()
+        brand_wrap.setFixedWidth(220)
+        bl = QHBoxLayout(brand_wrap)
+        bl.setContentsMargins(0, 0, 0, 0)
+        bl.setSpacing(9)
+        mark = QLabel('🖼')
+        mark.setFixedSize(28, 28)
+        mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        mark.setStyleSheet('border-radius: 8px; background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 #6391ff, stop:1 #8b5cf6); color: #fff; font-size: 14px;')
+        b_txt = QLabel('PhotoShelf')
+        b_txt.setStyleSheet('font-weight: 700; font-size: 16px;')
+        b_ver = QLabel(APP_VERSION)
+        b_ver.setStyleSheet('font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 9px; background: rgba(99,145,255,0.16); color: #6391ff; border: 1px solid rgba(99,145,255,0.35);')
+        bl.addWidget(mark)
+        bl.addWidget(b_txt)
+        bl.addWidget(b_ver)
+        bl.addStretch(1)
+        tb.addWidget(brand_wrap)
+
+        self.search_inp = QLineEdit()
+        self.search_inp.setObjectName('searchInput')
+        self.search_inp.setPlaceholderText('Search name, tag, album, person, city, camera...')
+        self.search_inp.setClearButtonEnabled(True)
+        self.search_inp.setMaximumWidth(440)
+        self.search_inp.textChanged.connect(lambda: self._search_timer.start())
+        tb.addWidget(self.search_inp, 1)
+
+        self.cmb_type = QComboBox()
+        self.cmb_type.addItems(['All media', 'Photos', 'Videos'])
+        self.cmb_type.currentIndexChanged.connect(self._on_filter_changed)
+        tb.addWidget(self.cmb_type)
+
+        self.cmb_source = QComboBox()
+        self.cmb_source.setMaximumWidth(145)
+        self.cmb_source.currentIndexChanged.connect(self._on_source_combo_changed)
+        tb.addWidget(self.cmb_source)
+
+        self.cmb_place = QComboBox()
+        self.cmb_place.setMaximumWidth(145)
+        self.cmb_place.currentIndexChanged.connect(self._on_place_combo_changed)
+        tb.addWidget(self.cmb_place)
+
+        self.cmb_camera = QComboBox()
+        self.cmb_camera.setMaximumWidth(145)
+        self.cmb_camera.currentIndexChanged.connect(self._on_camera_combo_changed)
+        tb.addWidget(self.cmb_camera)
+
+        self.btn_clear_filters = QPushButton('Clear')
+        self.btn_clear_filters.setObjectName('tonalBtn')
+        self.btn_clear_filters.setVisible(False)
+        self.btn_clear_filters.clicked.connect(self._clear_all_filters)
+        tb.addWidget(self.btn_clear_filters)
+
+        btn_add = QPushButton('+ Folder')
+        btn_add.clicked.connect(self.add_folder)
+        tb.addWidget(btn_add)
+
+        self.btn_scan = QPushButton('Scan')
+        self.btn_scan.setObjectName('primaryBtn')
+        self.btn_scan.clicked.connect(self.scan_all_connected)
+        tb.addWidget(self.btn_scan)
+
+        btn_theme = QPushButton('☀')
+        btn_theme.setFixedWidth(34)
+        btn_theme.setToolTip('Toggle light / dark theme')
+        btn_theme.clicked.connect(lambda: self._apply_theme(not self.dark_theme))
+        tb.addWidget(btn_theme)
+
+        outer.addWidget(topbar)
+
+        body = QHBoxLayout()
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(0)
+
+        sidebar = QFrame()
+        sidebar.setObjectName('sidebar')
+        sidebar.setFixedWidth(244)
+        sb = QVBoxLayout(sidebar)
+        sb.setContentsMargins(8, 10, 8, 10)
+        sb.setSpacing(2)
+
+        self.nav_items = {}
+        top_nav = [
+            ('timeline', '▦', 'Timeline'),
+            ('favourites', '♡', 'Favourites'),
+            ('albums', '◫', 'Albums'),
+            ('tags', '🏷', 'Tags & Things'),
+            ('people', '👥', 'People'),
+            ('places', '📍', 'Places'),
+        ]
+        bot_nav = [
+            ('folders', '📁', 'Folders'),
+            ('duplicates', '⧉', 'Duplicates'),
+            ('trash', '🗑', 'Trash'),
+            ('settings', '⚙', 'Settings & Backup'),
+        ]
+        for key, ico, lbl in top_nav:
+            ni = NavItemWidget(key, ico, lbl)
+            ni.clicked.connect(self.set_view)
+            sb.addWidget(ni)
+            self.nav_items[key] = ni
+
+        sep1 = QFrame()
+        sep1.setFrameShape(QFrame.Shape.HLine)
+        sep1.setStyleSheet('color: #2a313f; margin: 6px 6px;')
+        sb.addWidget(sep1)
+
+        for key, ico, lbl in bot_nav:
+            ni = NavItemWidget(key, ico, lbl)
+            ni.clicked.connect(self.set_view)
+            sb.addWidget(ni)
+            self.nav_items[key] = ni
+
+        sep2 = QFrame()
+        sep2.setFrameShape(QFrame.Shape.HLine)
+        sep2.setStyleSheet('color: #2a313f; margin: 6px 6px;')
+        sb.addWidget(sep2)
+
+        src_hdr = QHBoxLayout()
+        src_hdr.setContentsMargins(10, 2, 6, 2)
+        l_src = QLabel('SOURCES')
+        l_src.setStyleSheet('font-size: 11px; font-weight: 700; color: #6f7a8c;')
+        b_src_add = QPushButton('+')
+        b_src_add.setFixedSize(22, 22)
+        b_src_add.setStyleSheet('border: none; color: #6391ff; font-weight: 700; font-size: 15px; background: transparent;')
+        b_src_add.clicked.connect(self.add_folder)
+        src_hdr.addWidget(l_src)
+        src_hdr.addStretch(1)
+        src_hdr.addWidget(b_src_add)
+        sb.addLayout(src_hdr)
+
+        self.sources_list = QListWidget()
+        self.sources_list.setMaximumHeight(165)
+        self.sources_list.setStyleSheet('background: transparent; border: none;')
+        self.sources_list.itemClicked.connect(self._on_sidebar_source_clicked)
+        sb.addWidget(self.sources_list)
+
+        sb.addStretch(1)
+
+        self.task_dock = QFrame()
+        self.task_dock.setObjectName('taskDock')
+        self.task_dock.setVisible(False)
+        td = QVBoxLayout(self.task_dock)
+        td.setContentsMargins(10, 10, 10, 10)
+        td.setSpacing(6)
+
+        td_top = QHBoxLayout()
+        self.lbl_task_thumb = QLabel()
+        self.lbl_task_thumb.setFixedSize(38, 38)
+        self.lbl_task_thumb.setScaledContents(True)
+        self.lbl_task_thumb.setStyleSheet('border-radius: 6px; background: #0f1115;')
+        self.lbl_task_thumb.setVisible(False)
+        td_top.addWidget(self.lbl_task_thumb)
+
+        td_info = QVBoxLayout()
+        td_info.setSpacing(2)
+        td_title_row = QHBoxLayout()
+        self.lbl_task_title = QLabel('Working...')
+        self.lbl_task_title.setStyleSheet('font-weight: 600; font-size: 12px;')
+        self.btn_stop_task = QPushButton('Stop')
+        self.btn_stop_task.setFixedHeight(22)
+        self.btn_stop_task.setStyleSheet('font-size: 11px; padding: 0 8px;')
+        self.btn_stop_task.clicked.connect(self.cancel_active_tasks)
+        td_title_row.addWidget(self.lbl_task_title, 1)
+        td_title_row.addWidget(self.btn_stop_task)
+        self.lbl_task_detail = QLabel('')
+        self.lbl_task_detail.setStyleSheet('font-size: 11px; color: #98a2b3;')
+        self.lbl_task_detail.setWordWrap(True)
+        td_info.addLayout(td_title_row)
+        td_info.addWidget(self.lbl_task_detail)
+        td_top.addLayout(td_info, 1)
+        td.addLayout(td_top)
+
+        self.task_prog = QProgressBar()
+        self.task_prog.setTextVisible(False)
+        td.addWidget(self.task_prog)
+        sb.addWidget(self.task_dock)
+
+        body.addWidget(sidebar)
+
+        main_wrap = QWidget()
+        ml = QVBoxLayout(main_wrap)
+        ml.setContentsMargins(0, 0, 0, 0)
+        ml.setSpacing(0)
+
+        vh = QFrame()
+        vh.setObjectName('viewHeader')
+        vhl = QHBoxLayout(vh)
+        vhl.setContentsMargins(20, 12, 20, 12)
+        vhl.setSpacing(10)
+
+        self.lbl_view_title = QLabel('Timeline')
+        self.lbl_view_title.setStyleSheet('font-size: 19px; font-weight: 700;')
+        self.lbl_view_sub = QLabel('')
+        self.lbl_view_sub.setStyleSheet('color: #98a2b3; font-size: 12px;')
+        vhl.addWidget(self.lbl_view_title)
+        vhl.addWidget(self.lbl_view_sub)
+        vhl.addStretch(1)
+
+        self.hdr_actions = QHBoxLayout()
+        self.hdr_actions.setSpacing(8)
+        vhl.addLayout(self.hdr_actions)
+
+        self.zoom_wrap = QWidget()
+        zl = QHBoxLayout(self.zoom_wrap)
+        zl.setContentsMargins(0, 0, 0, 0)
+        zl.setSpacing(6)
+        self.slider_zoom = QSlider(Qt.Orientation.Horizontal)
+        self.slider_zoom.setRange(100, 260)
+        self.slider_zoom.setValue(168)
+        self.slider_zoom.setFixedWidth(92)
+        self.slider_zoom.valueChanged.connect(self._on_zoom_changed)
+        self.lbl_zoom = QLabel('168px')
+        self.lbl_zoom.setStyleSheet('color: #98a2b3; font-size: 11px;')
+        zl.addWidget(self.slider_zoom)
+        zl.addWidget(self.lbl_zoom)
+        vhl.addWidget(self.zoom_wrap)
+
+        ml.addWidget(vh)
+
+        # Prominent Live Progress Banner (always visible across all views during any background task)
+        self.live_banner = QFrame()
+        self.live_banner.setObjectName('card')
+        self.live_banner.setVisible(False)
+        self.live_banner.setStyleSheet('QFrame#card { border: 1px solid #6391ff; border-radius: 0px; border-left: none; border-right: none; }')
+        lbl_lay = QHBoxLayout(self.live_banner)
+        lbl_lay.setContentsMargins(20, 8, 20, 8)
+        lbl_lay.setSpacing(12)
+
+        self.lbl_banner_thumb = QLabel()
+        self.lbl_banner_thumb.setFixedSize(42, 42)
+        self.lbl_banner_thumb.setScaledContents(True)
+        self.lbl_banner_thumb.setStyleSheet('border-radius: 6px; background: #0f1115;')
+        self.lbl_banner_thumb.setVisible(False)
+        lbl_lay.addWidget(self.lbl_banner_thumb)
+
+        b_mid = QVBoxLayout()
+        b_mid.setSpacing(4)
+        b_top = QHBoxLayout()
+        self.lbl_banner_title = QLabel('Processing...')
+        self.lbl_banner_title.setStyleSheet('font-weight: 700; font-size: 13px;')
+        self.lbl_banner_pct = QLabel('')
+        self.lbl_banner_pct.setStyleSheet('color: #6391ff; font-weight: 700; font-size: 12px;')
+        b_top.addWidget(self.lbl_banner_title)
+        b_top.addWidget(self.lbl_banner_pct)
+        b_top.addStretch(1)
+        self.lbl_banner_rate = QLabel('')
+        self.lbl_banner_rate.setStyleSheet('color: #98a2b3; font-size: 11px;')
+        b_top.addWidget(self.lbl_banner_rate)
+        b_mid.addLayout(b_top)
+
+        self.banner_prog = QProgressBar()
+        self.banner_prog.setFixedHeight(8)
+        self.banner_prog.setTextVisible(False)
+        b_mid.addWidget(self.banner_prog)
+
+        self.lbl_banner_detail = QLabel('')
+        self.lbl_banner_detail.setStyleSheet('color: #98a2b3; font-size: 11.5px;')
+        b_mid.addWidget(self.lbl_banner_detail)
+        lbl_lay.addLayout(b_mid, 1)
+
+        self.btn_banner_stop = QPushButton('Stop')
+        self.btn_banner_stop.setObjectName('dangerBtn')
+        self.btn_banner_stop.clicked.connect(self.cancel_active_tasks)
+        lbl_lay.addWidget(self.btn_banner_stop)
+        ml.addWidget(self.live_banner)
+
+        self.stack = QStackedWidget()
+        ml.addWidget(self.stack, 1)
+
+        grid_page = QWidget()
+        gpl = QVBoxLayout(grid_page)
+        gpl.setContentsMargins(16, 12, 16, 12)
+        gpl.setSpacing(8)
+
+        self.grid_view = GroupedPhotoView(self.thumb_cache, self.roots_by_id, self)
+        self.grid_view.open_item.connect(self._on_grid_open_idx)
+        self.grid_view.selection_changed.connect(self._sync_bulk_bar)
+        self.grid_view.context_menu_requested.connect(self._on_grid_context_menu_at)
+        gpl.addWidget(self.grid_view, 1)
+
+        self.bulk_bar = QFrame()
+        self.bulk_bar.setObjectName('bulkBar')
+        self.bulk_bar.setVisible(False)
+        bb = QHBoxLayout(self.bulk_bar)
+        bb.setContentsMargins(14, 8, 14, 8)
+        bb.setSpacing(8)
+        self.lbl_sel_cnt = QLabel('0 selected')
+        self.lbl_sel_cnt.setStyleSheet('font-weight: 700;')
+        bb.addWidget(self.lbl_sel_cnt)
+        bb.addStretch(1)
+        for lbl, fn, obj in [
+            ('Albums', self._bulk_albums, 'primaryBtn'),
+            ('Tags', self._bulk_tags, 'tonalBtn'),
+            ('♥ Fav', self._bulk_fav, ''),
+            ('Hide', self._bulk_hide, ''),
+            ('Export', self._bulk_export, ''),
+            ('Explorer', self._bulk_explorer, ''),
+            ('🗑 Trash', self._bulk_trash, 'dangerBtn'),
+            ('Clear', lambda: self.grid_view.clear_selection(), ''),
+        ]:
+            b = QPushButton(lbl)
+            if obj:
+                b.setObjectName(obj)
+            b.clicked.connect(fn)
+            bb.addWidget(b)
+        gpl.addWidget(self.bulk_bar)
+        self.stack.addWidget(grid_page)
+
+        self.scroll_page = QScrollArea()
+        self.scroll_page.setWidgetResizable(True)
+        self.scroll_page.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll_page.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.scroll_page.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.page_container = QWidget()
+        self.page_layout = QVBoxLayout(self.page_container)
+        self.page_layout.setContentsMargins(20, 16, 20, 32)
+        self.page_layout.setSpacing(14)
+        self.scroll_page.setWidget(self.page_container)
+        self.stack.addWidget(self.scroll_page)
+
+        body.addWidget(main_wrap, 1)
+        outer.addLayout(body, 1)
+
+        hint = 'OpenCV active (Video Thumbs + Face AI + Things AI ready)' if HAS_CV2 else 'Install opencv-python-headless for Video Thumbs, Face AI & Things AI'
+        self.statusBar().showMessage(f'Data: {DATA_DIR}  ·  {hint}')
+
+    def _apply_theme(self, dark):
+        self.dark_theme = dark
+        self.grid_view.dark_theme = dark
+        self.setStyleSheet(DARK_QSS if dark else LIGHT_QSS)
+        self._refresh_nav_badges()
+        self.grid_view.viewport().update()
+
+    def load_from_db(self):
+        with get_db() as conn:
+            roots = conn.execute('SELECT * FROM roots ORDER BY addedAt ASC').fetchall()
+            files = conn.execute('SELECT * FROM files ORDER BY dateTaken DESC').fetchall()
+            albums = conn.execute('SELECT * FROM albums ORDER BY name ASC').fetchall()
+            people = conn.execute('SELECT * FROM people WHERE ignored = 0 ORDER BY name ASC').fetchall()
+            faces = conn.execute('SELECT * FROM faces WHERE ignored = 0').fetchall()
+
+        self.roots_by_id.clear()
+        for r in roots:
+            d = dict(r)
+            d['status'] = 'connected' if os.path.isdir(d['path']) else 'missing'
+            self.roots_by_id[d['rootId']] = d
+
+        self.files_by_id.clear()
+        for f in files:
+            d = dict(f)
+            d['fav'] = bool(d.get('fav'))
+            d['trashed'] = bool(d.get('trashed'))
+            d['tags'] = parse_json_list(d.get('tags'))
+            d['albums'] = parse_json_list(d.get('albums'))
+            self.files_by_id[d['id']] = d
+
+        self.albums_by_id = {dict(a)['albumId']: dict(a) for a in albums}
+        self.people_by_id = {}
+        for p in people:
+            dp = dict(p)
+            dp['categories'] = parse_json_list(dp.get('categories'))
+            self.people_by_id[dp['personId']] = dp
+        self.faces_by_id = {}
+        self.faces_by_file = {}
+        for fc in faces:
+            d = dict(fc)
+            self.faces_by_id[d['faceId']] = d
+            self.faces_by_file.setdefault(d['fileId'], []).append(d['faceId'])
+
+        with get_db() as conn:
+            srows = conn.execute('SELECT key, value FROM settings').fetchall()
+        smap = {r['key']: r['value'] for r in srows}
+        if 'faceThreshold' in smap:
+            try:
+                self.face_threshold = float(smap['faceThreshold'])
+            except Exception:
+                pass
+        if 'tileSize' in smap:
+            try:
+                ts = max(100, min(260, int(smap['tileSize'])))
+                self.slider_zoom.blockSignals(True)
+                self.slider_zoom.setValue(ts)
+                self.slider_zoom.blockSignals(False)
+                self.grid_view.set_tile_size(ts)
+                self.lbl_zoom.setText(f'{ts}px')
+            except Exception:
+                pass
+        self._refresh_combos_and_sidebar()
+        self.refresh_view()
+
+    def full_path_for(self, rec):
+        r = self.roots_by_id.get(rec['rootId'])
+        if not r:
+            return ''
+        rel = rec['trashPath'] if (rec.get('trashed') and rec.get('trashPath')) else rec['relPath']
+        return os.path.normpath(os.path.join(r['path'], rel))
+
+    def active_files(self):
+        return [f for f in self.files_by_id.values() if not f['trashed']]
+
+    def people_names_for_file(self, file_id):
+        names = []
+        seen = set()
+        for fid in self.faces_by_file.get(file_id, []):
+            fc = self.faces_by_id.get(fid)
+            if fc and fc.get('personId') in self.people_by_id and fc['personId'] not in seen:
+                seen.add(fc['personId'])
+                names.append(self.people_by_id[fc['personId']]['name'])
+        return names
+
+    def _active_people_entries(self):
+        by_pid = {}
+        for fc in self.faces_by_id.values():
+            pid = fc.get('personId')
+            if not pid or pid not in self.people_by_id:
+                continue
+            rec = self.files_by_id.get(fc['fileId'])
+            if not rec or rec['trashed']:
+                continue
+            by_pid.setdefault(pid, []).append(fc)
+
+        entries = []
+        for pid, flist in by_pid.items():
+            p = self.people_by_id[pid]
+            cov = next((x for x in flist if x['faceId'] == p.get('coverFaceId')), flist[0])
+            file_ids = list({x['fileId'] for x in flist})
+            named = not (p['name'].startswith('Person ') and p['name'][7:].isdigit())
+            entries.append({
+                'person': p, 'faces': flist, 'file_ids': file_ids,
+                'photo_count': len(file_ids), 'named': named,
+                'avatar': cov.get('thumbPath') or ''
+            })
+        entries.sort(key=lambda e: (0 if e['named'] else 1, -e['photo_count'], e['person']['name'].lower()))
+        return entries
+
+    def _refresh_nav_badges(self):
+        active = self.active_files()
+        trashed_cnt = sum(1 for f in self.files_by_id.values() if f['trashed'])
+        fav_cnt = sum(1 for f in active if f['fav'])
+        tag_set = {t for f in active for t in f['tags']}
+        place_set = {f['placeCity'] for f in active if f.get('placeCity')}
+        people_cnt = len(self._active_people_entries())
+
+        counts = {
+            'timeline': fmt_num(len(active)),
+            'favourites': fmt_num(fav_cnt),
+            'albums': fmt_num(len(self.albums_by_id)),
+            'tags': fmt_num(len(tag_set)),
+            'people': fmt_num(people_cnt),
+            'places': fmt_num(len(place_set)),
+            'folders': fmt_num(len(self.roots_by_id)),
+            'duplicates': fmt_num(len(self.dup_groups)) if self.dup_groups is not None else '–',
+            'trash': fmt_num(trashed_cnt),
+            'settings': '',
+        }
+        for k, ni in self.nav_items.items():
+            ni.set_count(counts[k])
+            ni.lbl_badge.setVisible(counts[k] != '')
+            is_act = (
+                k == self.current_view or
+                (k == 'albums' and self.current_view == 'albumDetail') or
+                (k == 'tags' and self.current_view == 'tagDetail') or
+                (k == 'people' and self.current_view == 'personDetail') or
+                (k == 'places' and self.current_view == 'placeDetail')
+            )
+            ni.set_active(is_act, self.dark_theme)
+
+    def _refresh_combos_and_sidebar(self):
+        self._refresh_nav_badges()
+        active = self.active_files()
+
+        self.cmb_source.blockSignals(True)
+        self.cmb_source.clear()
+        self.cmb_source.addItem('All folders', 'all')
+        for r in self.roots_by_id.values():
+            self.cmb_source.addItem(r['name'], r['rootId'])
+        self.cmb_source.setCurrentIndex(max(0, self.cmb_source.findData(self.source_filter)))
+        self.cmb_source.blockSignals(False)
+
+        place_cnts = {}
+        cam_cnts = {}
+        for f in active:
+            if f.get('placeCity'):
+                place_cnts[f['placeCity']] = place_cnts.get(f['placeCity'], 0) + 1
+            if f.get('camera'):
+                cam_cnts[f['camera']] = cam_cnts.get(f['camera'], 0) + 1
+
+        self.cmb_place.blockSignals(True)
+        self.cmb_place.clear()
+        self.cmb_place.addItem('All places', 'all')
+        for city, c in sorted(place_cnts.items(), key=lambda x: (-x[1], x[0])):
+            self.cmb_place.addItem(f'{city} ({fmt_num(c)})', city)
+        self.cmb_place.setCurrentIndex(max(0, self.cmb_place.findData(self.place_filter)))
+        self.cmb_place.blockSignals(False)
+
+        self.cmb_camera.blockSignals(True)
+        self.cmb_camera.clear()
+        self.cmb_camera.addItem('All cameras', 'all')
+        for cam, c in sorted(cam_cnts.items(), key=lambda x: (-x[1], x[0])):
+            self.cmb_camera.addItem(f'{cam} ({fmt_num(c)})', cam)
+        self.cmb_camera.setCurrentIndex(max(0, self.cmb_camera.findData(self.camera_filter)))
+        self.cmb_camera.blockSignals(False)
+
+        self.sources_list.clear()
+        for r in self.roots_by_id.values():
+            cnt = sum(1 for f in active if f['rootId'] == r['rootId'])
+            dot = '🟢' if r['status'] == 'connected' else '🔴'
+            it = QListWidgetItem(f'{dot}  {r["name"]} ({fmt_num(cnt)})')
+            it.setData(Qt.ItemDataRole.UserRole, r['rootId'])
+            it.setToolTip(r['path'])
+            self.sources_list.addItem(it)
+
+    def _has_active_filters(self):
+        return bool(
+            self.search_inp.text().strip() or self.cmb_type.currentIndex() != 0 or
+            self.source_filter != 'all' or self.place_filter != 'all' or self.camera_filter != 'all'
+        )
+
+    def _clear_all_filters(self):
+        self.search_inp.clear()
+        self.cmb_type.setCurrentIndex(0)
+        self.source_filter = 'all'
+        self.place_filter = 'all'
+        self.camera_filter = 'all'
+        self._refresh_combos_and_sidebar()
+        self.refresh_view()
+
+    def _apply_filters(self, items):
+        q = self.search_inp.text().strip().lower()
+        t_idx = self.cmb_type.currentIndex()
+        tf = 'image' if t_idx == 1 else ('video' if t_idx == 2 else 'all')
+        sf, pf, cf = self.source_filter, self.place_filter, self.camera_filter
+        self.btn_clear_filters.setVisible(self._has_active_filters())
+
+        out = []
+        for f in items:
+            if tf != 'all' and f['type'] != tf:
+                continue
+            if sf != 'all' and f['rootId'] != sf:
+                continue
+            if pf != 'all' and f.get('placeCity') != pf:
+                continue
+            if cf != 'all' and (f.get('camera') or '') != cf:
+                continue
+            if q:
+                alb_names = ' '.join(self.albums_by_id[a]['name'] for a in f['albums'] if a in self.albums_by_id)
+                p_names = ' '.join(self.people_names_for_file(f['id']))
+                hay = f"{f['name']} {f['folder']} {f.get('camera') or ''} {f.get('placeCity') or ''} {f.get('placeState') or ''} {f.get('notes') or ''} {' '.join(f['tags'])} {alb_names} {p_names}".lower()
+                if q not in hay:
+                    continue
+            out.append(f)
+        out.sort(key=lambda x: x.get('dateTaken') or 0, reverse=True)
+        return out
+
+    def _clear_header_actions(self):
+        while self.hdr_actions.count():
+            item = self.hdr_actions.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+
+    def _clear_page_layout(self):
+        while self.page_layout.count():
+            item = self.page_layout.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+            elif item.layout():
+                self._clear_sublayout(item.layout())
+
+    def _clear_sublayout(self, lay):
+        while lay.count():
+            it = lay.takeAt(0)
+            if it.widget():
+                it.widget().deleteLater()
+            elif it.layout():
+                self._clear_sublayout(it.layout())
+
+    def set_view(self, view_name, **kwargs):
+        self.current_view = view_name
+        self.active_album_id = kwargs.get('album_id')
+        self.active_tag = kwargs.get('tag')
+        self.active_person_id = kwargs.get('person_id')
+        self.active_place_key = kwargs.get('place_key')
+        self.active_category = kwargs.get('category')
+        self.grid_view.clear_selection()
+        self._refresh_nav_badges()
+        self.refresh_view()
+
+    def refresh_view(self):
+        self._clear_header_actions()
+        v = self.current_view
+        is_grid = v in ('timeline', 'favourites', 'albumDetail', 'catDetail', 'tagDetail', 'personDetail', 'placeDetail')
+        self.zoom_wrap.setVisible(is_grid)
+
+        if is_grid:
+            self.stack.setCurrentIndex(0)
+            base = self.active_files()
+            if v == 'timeline':
+                base = [f for f in base if HIDDEN_ALBUM_ID not in f['albums']]
+                self.lbl_view_title.setText('Timeline')
+            elif v == 'catDetail':
+                cat = self.active_category
+                base = self._photos_for_category(cat, self.cat_match_mode)
+                self.lbl_view_title.setText(f'👥 {cat}')
+                b_back = QPushButton('← Albums')
+                b_back.clicked.connect(lambda: self.set_view('albums'))
+                self.hdr_actions.addWidget(b_back)
+                for mk, mlbl in [('any', 'Any (OR)'), ('two', '2+ Together'), ('all', 'All (AND)')]:
+                    bm = QPushButton(mlbl)
+                    bm.setObjectName('chipBtn')
+                    bm.setProperty('active', 'true' if self.cat_match_mode == mk else 'false')
+                    bm.clicked.connect(lambda _=False, m=mk: self._set_cat_match_mode(m))
+                    self.hdr_actions.addWidget(bm)
+            elif v == 'favourites':
+                base = [f for f in base if f['fav']]
+                self.lbl_view_title.setText('Favourites')
+            elif v == 'albumDetail':
+                alb = self.albums_by_id.get(self.active_album_id)
+                if not alb:
+                    return self.set_view('albums')
+                base = [f for f in base if self.active_album_id in f['albums']]
+                self.lbl_view_title.setText(alb['name'])
+                for lbl, fn, obj in [
+                    ('← Albums', lambda: self.set_view('albums'), ''),
+                    ('Export Folder', lambda: self.export_files(self.grid_view.items, alb['name']), 'tonalBtn'),
+                    ('Rename', lambda: self._rename_album(alb['albumId']), ''),
+                    ('Delete', lambda: self._delete_album(alb['albumId']), 'dangerBtn'),
+                ]:
+                    b = QPushButton(lbl)
+                    if obj:
+                        b.setObjectName(obj)
+                    b.clicked.connect(fn)
+                    self.hdr_actions.addWidget(b)
+            elif v == 'tagDetail':
+                base = [f for f in base if self.active_tag in f['tags']]
+                self.lbl_view_title.setText(f'#{self.active_tag}')
+                b_back = QPushButton('← Tags')
+                b_back.clicked.connect(lambda: self.set_view('tags'))
+                b_exp = QPushButton('Export')
+                b_exp.setObjectName('tonalBtn')
+                b_exp.clicked.connect(lambda: self.export_files(self.grid_view.items, f'Tag_{self.active_tag}'))
+                self.hdr_actions.addWidget(b_back)
+                self.hdr_actions.addWidget(b_exp)
+            elif v == 'personDetail':
+                p = self.people_by_id.get(self.active_person_id)
+                if not p:
+                    return self.set_view('people')
+                fids = {fc['fileId'] for fc in self.faces_by_id.values() if fc.get('personId') == p['personId']}
+                base = [f for f in base if f['id'] in fids]
+                self.lbl_view_title.setText(p['name'])
+                for lbl, fn, obj in [
+                    ('← People', lambda: self.set_view('people'), ''),
+                    ('Rename', lambda: self._rename_person(p['personId']), 'tonalBtn'),
+                    ('Categories', lambda: self._open_people_categories_dialog([p['personId']]), ''),
+                    ('Ignore Cluster', lambda: self._ignore_people([p['personId']]), 'dangerBtn'),
+                ]:
+                    b = QPushButton(lbl)
+                    if obj:
+                        b.setObjectName(obj)
+                    b.clicked.connect(fn)
+                    self.hdr_actions.addWidget(b)
+            elif v == 'placeDetail':
+                k = self.active_place_key
+                if self.place_group_by == 'country':
+                    base = [f for f in base if (country_full_name(f.get('placeCountry') or '') or 'Unknown') == k]
+                elif self.place_group_by == 'state':
+                    def _st_key(f):
+                        st_nm = f.get('placeState') or ''
+                        cn = country_full_name(f.get('placeCountry') or '')
+                        return f'{st_nm}, {cn}' if (st_nm and cn) else (st_nm or cn or 'Unknown')
+                    base = [f for f in base if _st_key(f) == k]
+                else:
+                    base = [f for f in base if f.get('placeCity') == k]
+                self.lbl_view_title.setText(f'📍 {k}')
+                b_back = QPushButton('← Places')
+                b_back.clicked.connect(lambda: self.set_view('places'))
+                self.hdr_actions.addWidget(b_back)
+                if self.place_group_by == 'city':
+                    b_ren = QPushButton('Rename / Merge City')
+                    b_ren.setObjectName('tonalBtn')
+                    b_ren.clicked.connect(lambda: self._rename_city(k))
+                    self.hdr_actions.addWidget(b_ren)
+
+            for gk, glbl in [('year', 'Year'), ('month', 'Month'), ('day', 'Day')]:
+                bg = QPushButton(glbl)
+                bg.setObjectName('chipBtn')
+                bg.setProperty('active', 'true' if self.timeline_group_by == gk else 'false')
+                bg.clicked.connect(lambda _=False, k=gk: self._set_timeline_group(k))
+                self.hdr_actions.addWidget(bg)
+            filtered = self._apply_filters(base)
+            self.grid_view.set_items(filtered, group_by=self.timeline_group_by)
+            self.lbl_view_sub.setText(f'{fmt_num(len(filtered))} items across {len(self.roots_by_id)} folder(s)')
+            self._sync_bulk_bar()
+            return
+
+        self.stack.setCurrentIndex(1)
+        self._clear_page_layout()
+        if v == 'albums':
+            self._render_albums_page()
+        elif v == 'tags':
+            self._render_tags_page()
+        elif v == 'people':
+            self._render_people_page()
+        elif v == 'places':
+            self._render_places_page()
+        elif v == 'folders':
+            self._render_folders_page()
+        elif v == 'duplicates':
+            self._render_duplicates_page()
+        elif v == 'trash':
+            self._render_trash_page()
+        elif v == 'settings':
+            self._render_settings_page()
+
+    def _add_collage_card_grid(self, cards_spec):
+        wrap = QWidget()
+        grid = QGridLayout(wrap)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setSpacing(14)
+        cols = max(2, (self.width() - 310) // 236)
+        for idx, (title, sub, fids, on_click) in enumerate(cards_spec):
+            card = ClickableCard()
+            card.setFixedWidth(220)
+            card.clicked.connect(on_click)
+            vl = QVBoxLayout(card)
+            vl.setContentsMargins(0, 0, 0, 10)
+            vl.setSpacing(6)
+            cov = QLabel()
+            cov.setFixedSize(218, 136)
+            cov.setPixmap(make_collage_pixmap(fids, 218, 136))
+            cov.setStyleSheet('border-top-left-radius: 9px; border-top-right-radius: 9px;')
+            vl.addWidget(cov)
+            l_t = QLabel(title)
+            l_t.setStyleSheet('font-weight: 600; font-size: 13.5px; padding: 2px 10px 0 10px;')
+            l_s = QLabel(sub)
+            l_s.setStyleSheet('color: #98a2b3; font-size: 11.5px; padding: 0 10px;')
+            vl.addWidget(l_t)
+            vl.addWidget(l_s)
+            grid.addWidget(card, idx // cols, idx % cols, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+        grid.setColumnStretch(cols, 1)
+        self.page_layout.addWidget(wrap)
+
+    def _all_people_categories(self):
+        cats = set(DEFAULT_CATEGORIES)
+        for p in self.people_by_id.values():
+            for c in p.get('categories', []):
+                if c:
+                    cats.add(c)
+        return sorted(cats)
+
+    def _photos_for_category(self, cat, match_mode='any'):
+        pids = {pid for pid, p in self.people_by_id.items() if cat in p.get('categories', [])}
+        if not pids:
+            return []
+        file_people = {}
+        for fc in self.faces_by_id.values():
+            if fc.get('personId') in pids:
+                file_people.setdefault(fc['fileId'], set()).add(fc['personId'])
+        out = []
+        for fid, pset in file_people.items():
+            rec = self.files_by_id.get(fid)
+            if not rec or rec['trashed']:
+                continue
+            if match_mode == 'two' and len(pset) < 2:
+                continue
+            if match_mode == 'all' and len(pset) < len(pids):
+                continue
+            out.append(rec)
+        return out
+
+    def _render_albums_page(self):
+        self.lbl_view_title.setText('Albums')
+        self.lbl_view_sub.setText('People Categories (Auto-Albums) & Virtual Albums')
+        b_new = QPushButton('+ New Album')
+        b_new.setObjectName('primaryBtn')
+        b_new.clicked.connect(self._create_album_prompt)
+        self.hdr_actions.addWidget(b_new)
+
+        cat_specs = []
+        for cat in self._all_people_categories():
+            p_cnt = sum(1 for p in self.people_by_id.values() if cat in p.get('categories', []))
+            if p_cnt == 0:
+                continue
+            photos = self._photos_for_category(cat, 'any')
+            cat_specs.append((
+                cat,
+                f'{p_cnt} people · {fmt_num(len(photos))} photo(s)',
+                [f['id'] for f in photos[:4]],
+                lambda c=cat: self.set_view('catDetail', category=c)
+            ))
+
+        lbl_auto = QLabel(f'PEOPLE CATEGORIES (AUTO-ALBUMS · {len(cat_specs)})')
+        lbl_auto.setStyleSheet('font-size: 12px; font-weight: 700; color: #98a2b3;')
+        self.page_layout.addWidget(lbl_auto)
+        if cat_specs:
+            self._add_collage_card_grid(cat_specs)
+        else:
+            self.page_layout.addWidget(QLabel('Assign categories (Family, Friends, Work, Travel) to people in the People tab to create Auto-Albums.'))
+
+        lbl_my = QLabel(f'MY ALBUMS ({len(self.albums_by_id)})')
+        lbl_my.setStyleSheet('font-size: 12px; font-weight: 700; color: #98a2b3; margin-top: 8px;')
+        self.page_layout.addWidget(lbl_my)
+        if not self.albums_by_id:
+            self.page_layout.addWidget(QLabel("No custom albums yet. Click '+ New Album' or select photos in Timeline and click Albums."))
+            self.page_layout.addStretch(1)
+            return
+
+        active = self.active_files()
+        specs = []
+        for alb in sorted(self.albums_by_id.values(), key=lambda a: (1 if a['albumId'] == HIDDEN_ALBUM_ID else 0, a['name'].lower())):
+            photos = [f for f in active if alb['albumId'] in f['albums']]
+            title = f'🔒 {alb["name"]}' if alb['albumId'] == HIDDEN_ALBUM_ID else alb['name']
+            specs.append((
+                title,
+                f'{fmt_num(len(photos))} photo(s)',
+                [f['id'] for f in photos[:4]],
+                lambda aid=alb['albumId']: self.set_view('albumDetail', album_id=aid)
+            ))
+        self._add_collage_card_grid(specs)
+        self.page_layout.addStretch(1)
+
+    def _render_tags_page(self):
+        self.lbl_view_title.setText('Tags & Things')
+        b_scan_things = QPushButton('Scan Things (AI)')
+        b_scan_things.setObjectName('primaryBtn')
+        b_scan_things.clicked.connect(self.start_things_scan)
+        self.hdr_actions.addWidget(b_scan_things)
+
+        by_tag = {}
+        for f in self.active_files():
+            for t in f['tags']:
+                by_tag.setdefault(t, []).append(f['id'])
+        self.lbl_view_sub.setText(f'{fmt_num(len(by_tag))} tag(s) · Manual + Auto-detected Things')
+
+        if not by_tag:
+            self.page_layout.addWidget(QLabel("No tags yet. Click 'Scan Things (AI)' to auto-tag vehicles, animals, plants, screenshots & documents, or add manual tags in Timeline."))
+            self.page_layout.addStretch(1)
+            return
+
+        manual = [(t, fids) for t, fids in by_tag.items() if t.lower() not in AUTO_TAG_SET]
+        auto = [(t, fids) for t, fids in by_tag.items() if t.lower() in AUTO_TAG_SET]
+        manual.sort(key=lambda x: (-len(x[1]), x[0].lower()))
+        auto.sort(key=lambda x: (-len(x[1]), x[0].lower()))
+
+        if manual:
+            lbl1 = QLabel(f'MY TAGS ({len(manual)})')
+            lbl1.setStyleSheet('font-size: 12px; font-weight: 700; color: #98a2b3;')
+            self.page_layout.addWidget(lbl1)
+            self._add_collage_card_grid([
+                (f'#{t}', f'{fmt_num(len(fids))} photo(s)', fids[:4], lambda tag=t: self.set_view('tagDetail', tag=tag))
+                for t, fids in manual
+            ])
+
+        if auto:
+            lbl2 = QLabel(f'AUTOMATIC THINGS TAGS ({len(auto)})')
+            lbl2.setStyleSheet('font-size: 12px; font-weight: 700; color: #98a2b3; margin-top: 8px;')
+            self.page_layout.addWidget(lbl2)
+            self._add_collage_card_grid([
+                (f'#{t}', f'{fmt_num(len(fids))} photo(s) · Auto', fids[:4], lambda tag=t: self.set_view('tagDetail', tag=tag))
+                for t, fids in auto
+            ])
+        self.page_layout.addStretch(1)
+
+    def _render_people_page(self):
+        entries = self._active_people_entries()
+        unscanned = sum(1 for f in self.active_files() if f['type'] == 'image' and not f.get('faceScanned'))
+        self.lbl_view_title.setText('People')
+        self.lbl_view_sub.setText(f'{fmt_num(len(entries))} people · {fmt_num(len(self.faces_by_id))} faces')
+
+        if len(self.selected_people_ids) >= 2:
+            b_mrg = QPushButton(f'Merge Selected ({len(self.selected_people_ids)})')
+            b_mrg.setObjectName('tonalBtn')
+            b_mrg.clicked.connect(self._merge_selected_people)
+            self.hdr_actions.addWidget(b_mrg)
+        if self.selected_people_ids:
+            b_ign = QPushButton(f'Ignore ({len(self.selected_people_ids)})')
+            b_ign.setObjectName('dangerBtn')
+            b_ign.clicked.connect(lambda: self._ignore_people(list(self.selected_people_ids)))
+            self.hdr_actions.addWidget(b_ign)
+
+        b_scan = QPushButton(f'Scan Faces ({fmt_num(unscanned)})' if unscanned else 'Rescan Faces')
+        b_scan.setObjectName('primaryBtn')
+        b_scan.clicked.connect(lambda: self.start_face_scan(rescan=(unscanned == 0)))
+        self.hdr_actions.addWidget(b_scan)
+
+        if self.selected_people_ids:
+            b_cat = QPushButton('Category...')
+            b_cat.setObjectName('tonalBtn')
+            b_cat.clicked.connect(lambda: self._open_people_categories_dialog(list(self.selected_people_ids)))
+            self.hdr_actions.addWidget(b_cat)
+
+        chip_row = QHBoxLayout()
+        named_cnt = sum(1 for e in entries if e['named'])
+        unnamed_cnt = len(entries) - named_cnt
+        chips = [('all', f'All ({len(entries)})'), ('named', f'Named ({named_cnt})'), ('unnamed', f'Unnamed ({unnamed_cnt})')]
+        for cat in self._all_people_categories():
+            ccnt = sum(1 for e in entries if cat in e['person'].get('categories', []))
+            chips.append((f'cat:{cat}', f'{cat} ({ccnt})' if ccnt else cat))
+        for fk, flbl in chips:
+            ch = QPushButton(flbl)
+            ch.setObjectName('chipBtn')
+            ch.setProperty('active', 'true' if self.people_filter == fk else 'false')
+            ch.clicked.connect(lambda _=False, k=fk: self._set_people_filter(k))
+            chip_row.addWidget(ch)
+        chip_row.addStretch(1)
+        self.page_layout.addLayout(chip_row)
+
+        vis = [e for e in entries if (
+            self.people_filter == 'all' or
+            (self.people_filter == 'named' and e['named']) or
+            (self.people_filter == 'unnamed' and not e['named']) or
+            (self.people_filter.startswith('cat:') and self.people_filter[4:] in e['person'].get('categories', []))
+        )]
+
+        if not vis:
+            msg = 'No faces scanned yet. Click "Scan Faces" to detect and cluster people offline using OpenCV YuNet + SFace.' if not entries else 'No people match this filter.'
+            self.page_layout.addWidget(QLabel(msg))
+            self.page_layout.addStretch(1)
+            return
+
+        wrap = QWidget()
+        grid = QGridLayout(wrap)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setSpacing(14)
+        cols = max(3, (self.width() - 310) // 172)
+
+        for idx, e in enumerate(vis):
+            pid = e['person']['personId']
+            is_sel = pid in self.selected_people_ids
+            card = ClickableCard()
+            card.setFixedWidth(158)
+            if is_sel:
+                card.setStyleSheet('QFrame#colCard { border: 2px solid #6391ff; background: rgba(99,145,255,0.14); }')
+            vl = QVBoxLayout(card)
+            vl.setContentsMargins(10, 12, 10, 10)
+            vl.setSpacing(6)
+            vl.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+
+            av = QLabel()
+            av.setFixedSize(96, 96)
+            av.setPixmap(make_circle_avatar(e['avatar'], 96))
+            av.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            vl.addWidget(av, 0, Qt.AlignmentFlag.AlignHCenter)
+
+            nm = QLabel(e['person']['name'])
+            nm.setStyleSheet('font-weight: 600; font-size: 13px;')
+            nm.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            vl.addWidget(nm)
+
+            sub = QLabel(f'{fmt_num(e["photo_count"])} photo(s)')
+            sub.setStyleSheet('color: #98a2b3; font-size: 11px;')
+            sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            vl.addWidget(sub)
+
+            btn_row = QHBoxLayout()
+            btn_row.setSpacing(4)
+            b_sel = QPushButton('✓' if is_sel else 'Select')
+            b_sel.setFixedHeight(24)
+            b_sel.setStyleSheet('font-size: 11px; padding: 0 6px;')
+            b_sel.clicked.connect(lambda _=False, p=pid: self._toggle_select_person(p))
+            b_ren = QPushButton('✎')
+            b_ren.setFixedSize(26, 24)
+            b_ren.setToolTip('Rename')
+            b_ren.clicked.connect(lambda _=False, p=pid: self._rename_person(p))
+            btn_row.addWidget(b_sel, 1)
+            btn_row.addWidget(b_ren)
+            vl.addLayout(btn_row)
+
+            card.clicked.connect(lambda p=pid: self.set_view('personDetail', person_id=p))
+            grid.addWidget(card, idx // cols, idx % cols, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+
+        grid.setColumnStretch(cols, 1)
+        self.page_layout.addWidget(wrap)
+        self.page_layout.addStretch(1)
+
+    def _set_people_filter(self, k):
+        self.people_filter = k
+        self.refresh_view()
+
+    def _toggle_select_person(self, pid):
+        if pid in self.selected_people_ids:
+            self.selected_people_ids.remove(pid)
+        else:
+            self.selected_people_ids.add(pid)
+        self.refresh_view()
+
+    def _rename_person(self, pid):
+        p = self.people_by_id.get(pid)
+        if not p:
+            return
+        nm, ok = QInputDialog.getText(self, 'Rename Person', 'Person name:', text=p['name'])
+        if not ok or not nm.strip():
+            return
+        p['name'] = nm.strip()
+        with get_db() as conn:
+            conn.execute('UPDATE people SET name = ? WHERE personId = ?', (p['name'], pid))
+        self.refresh_view()
+
+    def _merge_selected_people(self):
+        pids = list(self.selected_people_ids)
+        if len(pids) < 2:
+            return
+        names = [self.people_by_id[p]['name'] for p in pids if p in self.people_by_id]
+        target_name, ok = QInputDialog.getText(self, f'Merge {len(pids)} People', 'Merged person name:', text=names[0])
+        if not ok or not target_name.strip():
+            return
+        target_id = pids[0]
+        others = pids[1:]
+        with get_db() as conn:
+            conn.execute('UPDATE people SET name = ? WHERE personId = ?', (target_name.strip(), target_id))
+            for oid in others:
+                conn.execute('UPDATE faces SET personId = ? WHERE personId = ?', (target_id, oid))
+                conn.execute('DELETE FROM people WHERE personId = ?', (oid,))
+        self.selected_people_ids.clear()
+        self.load_from_db()
+        self.statusBar().showMessage(f'Merged {len(pids)} people into "{target_name.strip()}".', 4500)
+
+    def _ignore_people(self, pids):
+        if not pids:
+            return
+        ans = QMessageBox.question(
+            self, 'Ignore Selected People?',
+            f'Hide {len(pids)} selected person cluster(s) from People?',
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+        )
+        if ans != QMessageBox.StandardButton.Yes:
+            return
+        with get_db() as conn:
+            for pid in pids:
+                conn.execute('UPDATE people SET ignored = 1 WHERE personId = ?', (pid,))
+                conn.execute('UPDATE faces SET ignored = 1 WHERE personId = ?', (pid,))
+        self.selected_people_ids.clear()
+        if self.current_view == 'personDetail':
+            self.current_view = 'people'
+        self.load_from_db()
+
+    def _render_places_page(self):
+        self.lbl_view_title.setText('Places')
+        sub = f'Offline GeoNames ready ({fmt_num(GEO_INDEX.city_count)} cities)' if GEO_INDEX.is_loaded() else 'Download offline GeoNames cities DB to resolve EXIF GPS'
+        self.lbl_view_sub.setText(sub)
+
+        for grp_k, grp_lbl in [('city', 'Cities'), ('state', 'States'), ('country', 'Countries'), ('map', '🗺 Map')]:
+            b = QPushButton(grp_lbl)
+            b.setObjectName('chipBtn')
+            b.setProperty('active', 'true' if self.place_group_by == grp_k else 'false')
+            b.clicked.connect(lambda _=False, k=grp_k: self._set_place_group(k))
+            self.hdr_actions.addWidget(b)
+
+        b_geo = QPushButton('Scan EXIF Places' if GEO_INDEX.is_loaded() else 'Download Cities DB & Scan')
+        b_geo.setObjectName('primaryBtn')
+        b_geo.clicked.connect(lambda: self.start_place_scan(download_geo=not GEO_INDEX.is_loaded()))
+        self.hdr_actions.addWidget(b_geo)
+
+        if self.place_group_by == 'map':
+            clusters_map = {}
+            for f in self.active_files():
+                lat, lon = f.get('lat'), f.get('lon')
+                if lat is None or lon is None:
+                    continue
+                city = f.get('placeCity') or ''
+                key = f'city:{city}' if city else f'gps:{lat:.2f},{lon:.2f}'
+                cl = clusters_map.get(key)
+                if not cl:
+                    lbl = ', '.join(x for x in (city, f.get('placeState'), f.get('placeCountry')) if x) or f'{lat:.4f}, {lon:.4f}'
+                    cl = {'key': key, 'city': city, 'label': lbl, 'lat_sum': 0.0, 'lon_sum': 0.0, 'photos': []}
+                    clusters_map[key] = cl
+                cl['lat_sum'] += lat
+                cl['lon_sum'] += lon
+                cl['photos'].append(f)
+
+            clusters = []
+            for cl in clusters_map.values():
+                n = len(cl['photos'])
+                cl['lat'] = cl['lat_sum'] / n
+                cl['lon'] = cl['lon_sum'] / n
+                clusters.append(cl)
+
+            if not clusters:
+                self.page_layout.addWidget(QLabel("No GPS-tagged photos found yet. Click 'Scan EXIF Places' to read GPS coordinates from your photos."))
+                self.page_layout.addStretch(1)
+                return
+
+            map_w = PlacesMapWidget(clusters, dark_mode=self.dark_theme)
+            map_w.setMinimumHeight(max(480, self.height() - 180))
+            map_w.cluster_clicked.connect(self._on_map_cluster_clicked)
+            self.page_layout.addWidget(map_w, 1)
+            return
+
+        groups = {}
+        for f in self.active_files():
+            if not f.get('placeCity'):
+                continue
+            cname = country_full_name(f.get('placeCountry') or '')
+            if self.place_group_by == 'country':
+                k = cname or 'Unknown'
+            elif self.place_group_by == 'state':
+                st_nm = f.get('placeState') or ''
+                k = f'{st_nm}, {cname}' if (st_nm and cname) else (st_nm or cname or 'Unknown')
+            else:
+                k = f['placeCity']
+            groups.setdefault(k, []).append(f)
+
+        if not groups:
+            self.page_layout.addWidget(QLabel("No GPS places resolved yet. Click 'Download Cities DB & Scan' to resolve EXIF GPS coordinates offline."))
+            self.page_layout.addStretch(1)
+            return
+
+        specs = []
+        for k, flist in sorted(groups.items(), key=lambda x: (-len(x[1]), x[0])):
+            sample_sub = f'{fmt_num(len(flist))} photo(s)'
+            if self.place_group_by == 'city':
+                st_nm = flist[0].get('placeState') or ''
+                c_nm = country_full_name(flist[0].get('placeCountry') or '')
+                extra = ', '.join(x for x in (st_nm, c_nm) if x)
+                if extra:
+                    sample_sub += f' · {extra}'
+            specs.append((
+                k, sample_sub, [f['id'] for f in flist[:4]],
+                lambda key=k: self.set_view('placeDetail', place_key=key)
+            ))
+        self._add_collage_card_grid(specs)
+        self.page_layout.addStretch(1)
+
+    def _on_map_cluster_clicked(self, cl):
+        dlg = QDialog(self)
+        dlg.setWindowTitle(cl['label'])
+        dlg.resize(400, 290)
+        vl = QVBoxLayout(dlg)
+        vl.setSpacing(10)
+        vl.addWidget(QLabel(f'<b style="font-size:15px;">📍 {cl["label"]}</b>'))
+        vl.addWidget(QLabel(f'<span style="color:#98a2b3;">{fmt_num(len(cl["photos"]))} photo(s) · {cl["lat"]:.4f}, {cl["lon"]:.4f}</span>'))
+
+        strip = QHBoxLayout()
+        for rec in cl['photos'][:4]:
+            lbl = QLabel()
+            lbl.setFixedSize(82, 82)
+            tp = thumb_path_for(rec['id'])
+            if os.path.exists(tp):
+                pm = QPixmap(tp).scaled(82, 82, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation)
+                lbl.setPixmap(pm)
+            lbl.setStyleSheet('border-radius: 6px; background: #1f242e;')
+            strip.addWidget(lbl)
+        strip.addStretch(1)
+        vl.addLayout(strip)
+
+        btn_row = QHBoxLayout()
+        b_open = QPushButton(f'Open All {fmt_num(len(cl["photos"]))} Photo(s)')
+        b_open.setObjectName('primaryBtn')
+        def _open_cluster():
+            dlg.accept()
+            if cl.get('city'):
+                self.place_group_by = 'city'
+                self.set_view('placeDetail', place_key=cl['city'])
+            else:
+                LightboxDialog(self, list(cl['photos']), 0).exec()
+        b_open.clicked.connect(_open_cluster)
+        b_close = QPushButton('Close')
+        b_close.clicked.connect(dlg.reject)
+        btn_row.addStretch(1)
+        btn_row.addWidget(b_close)
+        btn_row.addWidget(b_open)
+        vl.addLayout(btn_row)
+        dlg.exec()
+
+    def _set_place_group(self, k):
+        self.place_group_by = k
+        self.refresh_view()
+
+    def _rename_city(self, old_city):
+        new_city, ok = QInputDialog.getText(self, 'Rename / Merge City', f'Merge or rename "{old_city}" to:', text=old_city)
+        if not ok or not new_city.strip() or new_city.strip() == old_city:
+            return
+        with get_db() as conn:
+            conn.execute('UPDATE files SET placeCity = ? WHERE placeCity = ?', (new_city.strip(), old_city))
+        self.active_place_key = new_city.strip()
+        self.load_from_db()
+
+    def _render_folders_page(self):
+        self.lbl_view_title.setText('Folders & Sources')
+        self.lbl_view_sub.setText(f'{fmt_num(len(self.roots_by_id))} source folder(s)')
+        b_add = QPushButton('+ Add Folder')
+        b_add.setObjectName('primaryBtn')
+        b_add.clicked.connect(self.add_folder)
+        self.hdr_actions.addWidget(b_add)
+
+        if not self.roots_by_id:
+            self.page_layout.addWidget(QLabel("No folders added yet. Click '+ Add Folder' to index your local photos or external drive."))
+            self.page_layout.addStretch(1)
+            return
+
+        active = self.active_files()
+        for r in self.roots_by_id.values():
+            files = [f for f in active if f['rootId'] == r['rootId']]
+            vids = sum(1 for f in files if f['type'] == 'video')
+            sz = sum(f.get('size') or 0 for f in files)
+            card = QFrame()
+            card.setObjectName('card')
+            vl = QVBoxLayout(card)
+            vl.setContentsMargins(16, 14, 16, 14)
+            vl.setSpacing(6)
+            st = '<span style="color:#3ecf8e;font-weight:600;">● Connected</span>' if r['status'] == 'connected' else '<span style="color:#f06565;font-weight:600;">● Offline / Missing</span>'
+            vl.addWidget(QLabel(f'<b style="font-size:15px;">{r["name"]}</b> &nbsp; {st}'))
+            vl.addWidget(QLabel(f'<span style="color:#98a2b3;">{r["path"]}</span>'))
+            vl.addWidget(QLabel(f'{fmt_num(len(files))} items ({fmt_num(vids)} videos) · {fmt_bytes(sz)} · Last scan: {fmt_datetime(r.get("lastScannedAt"))}'))
+
+            row = QHBoxLayout()
+            for lbl, fn, obj in [
+                ('Scan', lambda _=False, rid=r['rootId']: self.start_scan([rid]), 'primaryBtn'),
+                ('Filter Timeline', lambda _=False, rid=r['rootId']: self._filter_by_root(rid), 'tonalBtn'),
+                ('Open in Explorer', lambda _=False, p=r['path']: open_in_explorer(p), ''),
+                ('Relink Moved', lambda _=False, rid=r['rootId']: self._relink_folder(rid), ''),
+                ('Remove', lambda _=False, rid=r['rootId']: self._remove_folder(rid), 'dangerBtn'),
+            ]:
+                b = QPushButton(lbl)
+                if obj:
+                    b.setObjectName(obj)
+                b.clicked.connect(fn)
+                row.addWidget(b)
+            row.addStretch(1)
+            vl.addLayout(row)
+            self.page_layout.addWidget(card)
+        self.page_layout.addStretch(1)
+
+    def _render_duplicates_page(self):
+        self.lbl_view_title.setText('Duplicates')
+        b_run = QPushButton('Find Duplicates')
+        b_run.setObjectName('primaryBtn')
+        b_run.clicked.connect(self.start_duplicate_scan)
+        self.hdr_actions.addWidget(b_run)
+
+        if self.dup_groups is None:
+            self.lbl_view_sub.setText('Exact size + SHA-256 comparison across all connected folders')
+            self.page_layout.addWidget(QLabel("Click 'Find Duplicates' to scan for exact duplicate files."))
+            self.page_layout.addStretch(1)
+            return
+
+        wasted = sum(g['size'] * (len(g['list']) - 1) for g in self.dup_groups)
+        self.lbl_view_sub.setText(f'{fmt_num(len(self.dup_groups))} group(s) · {fmt_bytes(wasted)} reclaimable')
+
+        if self.dup_groups:
+            b_all = QPushButton('Trash All Extras')
+            b_all.setObjectName('dangerBtn')
+            b_all.clicked.connect(self._trash_all_dups)
+            self.hdr_actions.addWidget(b_all)
+        else:
+            self.page_layout.addWidget(QLabel('No exact duplicates found.'))
+            self.page_layout.addStretch(1)
+            return
+
+        for g in self.dup_groups[:150]:
+            card = QFrame()
+            card.setObjectName('card')
+            vl = QVBoxLayout(card)
+            vl.setContentsMargins(14, 10, 14, 10)
+            top = QHBoxLayout()
+            top.addWidget(QLabel(f'<b>{len(g["list"])} identical copies · {fmt_bytes(g["size"])} each</b>'), 1)
+            b_tr = QPushButton(f'Trash Extras ({len(g["list"]) - 1})')
+            b_tr.setObjectName('dangerBtn')
+            b_tr.clicked.connect(lambda _=False, grp=g: self._trash_dup_group(grp))
+            top.addWidget(b_tr)
+            vl.addLayout(top)
+            for i, rec in enumerate(g['list']):
+                rname = self.roots_by_id.get(rec['rootId'], {}).get('name', '')
+                tag = '<span style="color:#3ecf8e;font-weight:700;">KEEP</span>' if i == 0 else '<span style="color:#f5b041;">EXTRA</span>'
+                vl.addWidget(QLabel(f'{tag} &nbsp; {rec["name"]} &nbsp; <span style="color:#98a2b3;">({rname} / {rec["folder"]})</span>'))
+            self.page_layout.addWidget(card)
+        self.page_layout.addStretch(1)
+
+    def _render_trash_page(self):
+        trashed = [f for f in self.files_by_id.values() if f['trashed']]
+        self.lbl_view_title.setText('Trash (_Trash)')
+        self.lbl_view_sub.setText(f'{fmt_num(len(trashed))} item(s)')
+
+        if not trashed:
+            self.page_layout.addWidget(QLabel("Trash is empty. Deleted files are safely moved into each source folder's _Trash/ directory."))
+            self.page_layout.addStretch(1)
+            return
+
+        b_all = QPushButton('Restore All')
+        b_all.setObjectName('primaryBtn')
+        b_all.clicked.connect(lambda: self.restore_from_trash(trashed))
+        self.hdr_actions.addWidget(b_all)
+
+        tbl = QTableWidget(len(trashed), 5)
+        tbl.setHorizontalHeaderLabels(['File', 'Source', 'Original Folder', 'Size', ''])
+        tbl.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        tbl.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        tbl.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        for row, rec in enumerate(trashed):
+            rname = self.roots_by_id.get(rec['rootId'], {}).get('name', '')
+            tbl.setItem(row, 0, QTableWidgetItem(rec['name']))
+            tbl.setItem(row, 1, QTableWidgetItem(rname))
+            tbl.setItem(row, 2, QTableWidgetItem(rec['folder']))
+            tbl.setItem(row, 3, QTableWidgetItem(fmt_bytes(rec['size'])))
+            btn = QPushButton('Restore')
+            btn.clicked.connect(lambda _=False, r=rec: self.restore_from_trash([r]))
+            tbl.setCellWidget(row, 4, btn)
+        self.page_layout.addWidget(tbl, 1)
+
+    def _dir_stats(self, folder):
+        cnt, total = 0, 0
+        if os.path.isdir(folder):
+            for root, _, files in os.walk(folder):
+                for fn in files:
+                    cnt += 1
+                    try:
+                        total += os.path.getsize(os.path.join(root, fn))
+                    except OSError:
+                        pass
+        return cnt, total
+
+    def _render_settings_page(self):
+        self.lbl_view_title.setText('Settings & Backup')
+        self.lbl_view_sub.setText('Offline AI models, GeoNames cities DB, cache storage & JSON backup')
+
+        db_sz = os.path.getsize(DB_PATH) if os.path.exists(DB_PATH) else 0
+        th_cnt, th_sz = self._dir_stats(THUMB_DIR)
+        fc_cnt, fc_sz = self._dir_stats(FACE_DIR)
+        md_cnt, md_sz = self._dir_stats(MODEL_DIR)
+        mp_cnt, mp_sz = self._dir_stats(MAP_TILE_DIR)
+        geo_sz = os.path.getsize(CITIES_PATH) if os.path.exists(CITIES_PATH) else 0
+
+        # 1. Appearance Card
+        c_app = QFrame()
+        c_app.setObjectName('card')
+        la = QVBoxLayout(c_app)
+        la.setContentsMargins(16, 14, 16, 14)
+        la.setSpacing(10)
+        la.addWidget(QLabel('<b style="font-size:15px;">Appearance</b>'))
+        r_app = QHBoxLayout()
+        b_th = QPushButton('Switch to Light Theme' if self.dark_theme else 'Switch to Dark Theme')
+        b_th.clicked.connect(lambda: (self._apply_theme(not self.dark_theme), self.refresh_view()))
+        r_app.addWidget(b_th)
+        r_app.addWidget(QLabel('Default Tile Size:'))
+        sl_sz = QSlider(Qt.Orientation.Horizontal)
+        sl_sz.setRange(100, 260)
+        sl_sz.setValue(self.grid_view.tile_size)
+        sl_sz.setFixedWidth(140)
+        l_sz = QLabel(f'{self.grid_view.tile_size}px')
+        def _save_tile_sz(v):
+            l_sz.setText(f'{v}px')
+            self.slider_zoom.setValue(v)
+            with get_db() as conn:
+                conn.execute('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', ('tileSize', str(v)))
+        sl_sz.valueChanged.connect(_save_tile_sz)
+        r_app.addWidget(sl_sz)
+        r_app.addWidget(l_sz)
+        r_app.addStretch(1)
+        la.addLayout(r_app)
+        self.page_layout.addWidget(c_app)
+
+        # 2. Face AI & Things AI Card
+        c_ai = QFrame()
+        c_ai.setObjectName('card')
+        lai = QVBoxLayout(c_ai)
+        lai.setContentsMargins(16, 14, 16, 14)
+        lai.setSpacing(10)
+        cv_txt = '<span style="color:#3ecf8e;">Installed</span>' if HAS_CV2 else '<span style="color:#f06565;">Missing (run: pip install opencv-python-headless)</span>'
+        lai.addWidget(QLabel(f'<b style="font-size:15px;">Face AI & Things AI</b> &nbsp; · &nbsp; OpenCV: {cv_txt}'))
+        lai.addWidget(QLabel(f'<span style="color:#98a2b3;">Cached ONNX/Caffe models: {md_cnt} file(s) ({fmt_bytes(md_sz)}) · Face crops: {fmt_num(fc_cnt)} ({fmt_bytes(fc_sz)})</span>'))
+
+        r_thr = QHBoxLayout()
+        r_thr.addWidget(QLabel('Face Match Threshold:'))
+        sl_thr = QSlider(Qt.Orientation.Horizontal)
+        sl_thr.setRange(25, 60)
+        sl_thr.setValue(int(round(self.face_threshold * 100)))
+        sl_thr.setFixedWidth(160)
+        l_thr = QLabel(f'{self.face_threshold:.2f}')
+        def _save_thr(v):
+            self.face_threshold = v / 100.0
+            l_thr.setText(f'{self.face_threshold:.2f}')
+            with get_db() as conn:
+                conn.execute('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', ('faceThreshold', f'{self.face_threshold:.2f}'))
+        sl_thr.valueChanged.connect(_save_thr)
+        r_thr.addWidget(sl_thr)
+        r_thr.addWidget(l_thr)
+        r_thr.addStretch(1)
+        lai.addLayout(r_thr)
+
+        r_ai_btns = QHBoxLayout()
+        for lbl, fn, obj in [
+            ('Scan Unscanned Faces', lambda: self.start_face_scan(rescan=False), 'primaryBtn'),
+            ('Rescan All Faces', lambda: self.start_face_scan(rescan=True), 'tonalBtn'),
+            ('Scan Things (AI)', self.start_things_scan, 'tonalBtn'),
+            ('Reset People Data', self._reset_people_data, 'dangerBtn'),
+        ]:
+            b = QPushButton(lbl)
+            if obj:
+                b.setObjectName(obj)
+            b.clicked.connect(fn)
+            r_ai_btns.addWidget(b)
+        r_ai_btns.addStretch(1)
+        lai.addLayout(r_ai_btns)
+        self.page_layout.addWidget(c_ai)
+
+        # 3. Places & GeoNames Card
+        c_geo = QFrame()
+        c_geo.setObjectName('card')
+        lg = QVBoxLayout(c_geo)
+        lg.setContentsMargins(16, 14, 16, 14)
+        lg.setSpacing(10)
+        geo_st = f'Loaded ({fmt_num(GEO_INDEX.city_count)} cities · {fmt_bytes(geo_sz)})' if GEO_INDEX.is_loaded() else 'Not downloaded yet'
+        lg.addWidget(QLabel(f'<b style="font-size:15px;">Places & Offline Map</b> &nbsp; · &nbsp; <span style="color:#98a2b3;">Cities DB: {geo_st}</span>'))
+        lg.addWidget(QLabel(f'<span style="color:#98a2b3;">Cached offline map tiles: {fmt_num(mp_cnt)} tiles ({fmt_bytes(mp_sz)})</span>'))
+        r_geo = QHBoxLayout()
+        for lbl, fn, obj in [
+            ('Download Cities DB & Scan', lambda: self.start_place_scan(download_geo=True), 'primaryBtn'),
+            ('Import Local cities.json', self._import_local_cities, ''),
+            ('Scan EXIF Places', lambda: self.start_place_scan(download_geo=False), 'tonalBtn'),
+            ('Clear Map Tiles', self._clear_map_tiles, 'dangerBtn'),
+        ]:
+            b = QPushButton(lbl)
+            if obj:
+                b.setObjectName(obj)
+            b.clicked.connect(fn)
+            r_geo.addWidget(b)
+        r_geo.addStretch(1)
+        lg.addLayout(r_geo)
+        self.page_layout.addWidget(c_geo)
+
+        # 4. Storage & Thumbnails Card
+        c_st = QFrame()
+        c_st.setObjectName('card')
+        ls = QVBoxLayout(c_st)
+        ls.setContentsMargins(16, 14, 16, 14)
+        ls.setSpacing(10)
+        ls.addWidget(QLabel('<b style="font-size:15px;">Storage & Thumbnails</b>'))
+        ls.addWidget(QLabel(
+            f'<span style="color:#98a2b3;">Data directory: <b>{DATA_DIR}</b><br>'
+            f'SQLite database: {fmt_bytes(db_sz)} · Thumbnails: {fmt_num(th_cnt)} ({fmt_bytes(th_sz)})</span>'
+        ))
+        r_st = QHBoxLayout()
+        for lbl, fn, obj in [
+            ('Open Data Folder', lambda: open_in_explorer(DATA_DIR), 'tonalBtn'),
+            ('Rebuild Missing Thumbnails', self.start_thumb_pregen, 'primaryBtn'),
+            ('Clear Thumbnail Cache', self._clear_thumb_cache, 'dangerBtn'),
+        ]:
+            b = QPushButton(lbl)
+            if obj:
+                b.setObjectName(obj)
+            b.clicked.connect(fn)
+            r_st.addWidget(b)
+        r_st.addStretch(1)
+        ls.addLayout(r_st)
+        self.page_layout.addWidget(c_st)
+
+        # 5. JSON Backup & Restore Card
+        c_bk = QFrame()
+        c_bk.setObjectName('card')
+        lb = QVBoxLayout(c_bk)
+        lb.setContentsMargins(16, 14, 16, 14)
+        lb.setSpacing(10)
+        lb.addWidget(QLabel('<b style="font-size:15px;">JSON Metadata Backup & Restore</b>'))
+        lb.addWidget(QLabel('<span style="color:#98a2b3;">Export or restore your Albums, Tags, Favourites, Notes, and Places to a portable JSON file.</span>'))
+        r_bk = QHBoxLayout()
+        b_ex = QPushButton('Export Backup (JSON)')
+        b_ex.setObjectName('primaryBtn')
+        b_ex.clicked.connect(self._export_json_backup)
+        b_im = QPushButton('Import Backup (JSON)')
+        b_im.clicked.connect(self._import_json_backup)
+        r_bk.addWidget(b_ex)
+        r_bk.addWidget(b_im)
+        r_bk.addStretch(1)
+        lb.addLayout(r_bk)
+        self.page_layout.addWidget(c_bk)
+        self.page_layout.addStretch(1)
+
+    def _reset_people_data(self):
+        ans = QMessageBox.question(
+            self, 'Reset All People Data?',
+            'Delete all detected faces and person profiles and mark all photos for fresh face scanning?',
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+        )
+        if ans != QMessageBox.StandardButton.Yes:
+            return
+        with get_db() as conn:
+            conn.execute('DELETE FROM faces')
+            conn.execute('DELETE FROM people')
+            conn.execute('UPDATE files SET faceScanned = 0')
+        shutil.rmtree(FACE_DIR, ignore_errors=True)
+        os.makedirs(FACE_DIR, exist_ok=True)
+        self.load_from_db()
+        self.statusBar().showMessage('People data reset.', 4000)
+
+    def _import_local_cities(self):
+        path, _ = QFileDialog.getOpenFileName(self, 'Select cities.json', '', 'JSON Files (*.json)')
+        if not path:
+            return
+        shutil.copy2(path, CITIES_PATH)
+        if GEO_INDEX.load_from_disk():
+            self.statusBar().showMessage(f'Loaded {fmt_num(GEO_INDEX.city_count)} offline cities.', 5000)
+            self.refresh_view()
+        else:
+            QMessageBox.warning(self, 'Invalid File', 'Could not parse that cities.json file.')
+
+    def _clear_thumb_cache(self):
+        ans = QMessageBox.question(self, 'Clear Thumbnail Cache?', 'Delete all cached JPEG thumbnails? They will regenerate automatically.', QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+        if ans != QMessageBox.StandardButton.Yes:
+            return
+        self.thumb_cache._cache.clear()
+        shutil.rmtree(THUMB_DIR, ignore_errors=True)
+        os.makedirs(THUMB_DIR, exist_ok=True)
+        self.refresh_view()
+        self.statusBar().showMessage('Thumbnail cache cleared.', 4000)
+
+    def _clear_map_tiles(self):
+        shutil.rmtree(MAP_TILE_DIR, ignore_errors=True)
+        os.makedirs(MAP_TILE_DIR, exist_ok=True)
+        self.refresh_view()
+        self.statusBar().showMessage('Map tile cache cleared.', 4000)
+
+    def _export_json_backup(self):
+        default_name = f'photoshelf-backup-{datetime.now().strftime("%Y%m%d")}.json'
+        path, _ = QFileDialog.getSaveFileName(self, 'Export Metadata Backup', default_name, 'JSON Files (*.json)')
+        if not path:
+            return
+        payload = {
+            'version': APP_VERSION,
+            'exportedAt': int(time.time() * 1000),
+            'albums': list(self.albums_by_id.values()),
+            'files': {
+                fid: {
+                    'fav': f['fav'], 'tags': f['tags'], 'albums': f['albums'],
+                    'notes': f.get('notes') or '', 'placeCity': f.get('placeCity') or '',
+                    'placeState': f.get('placeState') or '', 'placeCountry': f.get('placeCountry') or ''
+                }
+                for fid, f in self.files_by_id.items()
+                if f['fav'] or f['tags'] or f['albums'] or f.get('notes') or f.get('placeCity')
+            }
+        }
+        with open(path, 'w', encoding='utf-8') as out:
+            json.dump(payload, out, indent=2)
+        self.statusBar().showMessage(f'Exported backup for {fmt_num(len(payload["files"]))} item(s) to {path}', 6000)
+
+    def _import_json_backup(self):
+        path, _ = QFileDialog.getOpenFileName(self, 'Import Metadata Backup', '', 'JSON Files (*.json)')
+        if not path:
+            return
+        try:
+            with open(path, 'r', encoding='utf-8') as inp:
+                data = json.load(inp)
+        except Exception as e:
+            return QMessageBox.warning(self, 'Import Failed', f'Could not read JSON: {e}')
+
+        with get_db() as conn:
+            for a in data.get('albums', []):
+                if isinstance(a, dict) and a.get('albumId') and a.get('name'):
+                    conn.execute(
+                        'INSERT OR IGNORE INTO albums (albumId, name, createdAt) VALUES (?, ?, ?)',
+                        (a['albumId'], a['name'], a.get('createdAt') or int(time.time() * 1000))
+                    )
+            updates = []
+            for fid, meta in (data.get('files') or {}).items():
+                if fid in self.files_by_id and isinstance(meta, dict):
+                    updates.append((
+                        1 if meta.get('fav') else 0,
+                        json.dumps(meta.get('tags') or []),
+                        json.dumps(meta.get('albums') or []),
+                        meta.get('notes') or '',
+                        meta.get('placeCity') or '',
+                        meta.get('placeState') or '',
+                        meta.get('placeCountry') or '',
+                        fid
+                    ))
+            if updates:
+                conn.executemany(
+                    'UPDATE files SET fav=?, tags=?, albums=?, notes=?, placeCity=?, placeState=?, placeCountry=? WHERE id=?',
+                    updates
+                )
+        self.load_from_db()
+        self.statusBar().showMessage(f'Imported metadata for {fmt_num(len(updates))} file(s).', 6000)
+
+
+    def _on_filter_changed(self):
+        if self.current_view in ('timeline', 'favourites', 'albumDetail', 'tagDetail', 'personDetail', 'placeDetail'):
+            self.refresh_view()
+
+    def _on_source_combo_changed(self):
+        self.source_filter = self.cmb_source.currentData() or 'all'
+        self._on_filter_changed()
+
+    def _on_place_combo_changed(self):
+        self.place_filter = self.cmb_place.currentData() or 'all'
+        self._on_filter_changed()
+
+    def _on_camera_combo_changed(self):
+        self.camera_filter = self.cmb_camera.currentData() or 'all'
+        self._on_filter_changed()
+
+    def _on_sidebar_source_clicked(self, item):
+        rid = item.data(Qt.ItemDataRole.UserRole)
+        self.source_filter = 'all' if self.source_filter == rid else rid
+        self._refresh_combos_and_sidebar()
+        if self.current_view not in ('timeline', 'favourites'):
+            self.set_view('timeline')
+        else:
+            self.refresh_view()
+
+    def _on_zoom_changed(self, val):
+        self.grid_view.set_tile_size(val)
+        self.lbl_zoom.setText(f'{val}px')
+
+    def _selected_records(self):
+        return self.grid_view.selected_records()
+
+    def _sync_bulk_bar(self):
+        sel = self._selected_records()
+        self.bulk_bar.setVisible(len(sel) > 0 and self.stack.currentIndex() == 0)
+        self.lbl_sel_cnt.setText(f'{fmt_num(len(sel))} selected')
+
+    def _on_grid_open_idx(self, row_idx):
+        if 0 <= row_idx < len(self.grid_view.items):
+            dlg = LightboxDialog(self, list(self.grid_view.items), row_idx)
+            dlg.exec()
+            self._refresh_combos_and_sidebar()
+            self.refresh_view()
+
+    def _on_grid_context_menu_at(self, global_pos, sel):
+        if not sel:
+            return
+        idx = self.grid_view.id_to_idx.get(sel[0]['id'], 0)
+        menu = QMenu(self)
+        menu.addAction('Open Viewer', lambda: self._on_grid_open_idx(idx))
+        menu.addAction('Show in Explorer', lambda: open_in_explorer(self.full_path_for(sel[0])))
+        menu.addSeparator()
+        menu.addAction('Add / Remove Albums...', lambda: self.open_albums_dialog(sel))
+        menu.addAction('Add / Remove Tags...', lambda: self.open_tags_dialog(sel))
+        menu.addAction('Toggle Favourite', lambda: self.toggle_favourite(sel))
+        all_hid = all(HIDDEN_ALBUM_ID in r['albums'] for r in sel)
+        menu.addAction('Unhide from Timeline' if all_hid else 'Hide from Timeline', lambda: self.toggle_hide_photos(sel))
+        menu.addAction('Export Selected...', lambda: self.export_files(sel, 'PhotoShelf_Export'))
+        menu.addSeparator()
+        menu.addAction('Move to _Trash', lambda: self.move_to_trash(sel))
+        menu.exec(global_pos)
+
+    def add_folder(self):
+        folder = QFileDialog.getExistingDirectory(self, 'Select Photo Folder')
+        if not folder:
+            return
+        folder = os.path.normpath(folder)
+        name = os.path.basename(folder) or folder
+        root_id = 'root_' + hashlib.md5(folder.lower().encode('utf-8')).hexdigest()[:10]
+        now = int(time.time() * 1000)
+        with get_db() as conn:
+            conn.execute('''
+                INSERT INTO roots (rootId, name, path, addedAt, lastScannedAt)
+                VALUES (?, ?, ?, ?, 0)
+                ON CONFLICT(rootId) DO UPDATE SET name=excluded.name, path=excluded.path
+            ''', (root_id, name, folder, now))
+        self.load_from_db()
+        self.start_scan([root_id])
+
+    def _filter_by_root(self, root_id):
+        self.source_filter = root_id
+        self._refresh_combos_and_sidebar()
+        self.set_view('timeline')
+
+    def _relink_folder(self, root_id):
+        folder = QFileDialog.getExistingDirectory(self, 'Select New Location for Folder')
+        if not folder:
+            return
+        folder = os.path.normpath(folder)
+        name = os.path.basename(folder) or folder
+        try:
+            with get_db() as conn:
+                conn.execute('UPDATE roots SET path = ?, name = ? WHERE rootId = ?', (folder, name, root_id))
+            self.load_from_db()
+            self.statusBar().showMessage(f'Relinked "{name}" -> {folder}', 5000)
+        except sqlite3.IntegrityError:
+            QMessageBox.warning(self, 'Already Added', 'That folder path is already in your sources list.')
+
+    def _remove_folder(self, root_id):
+        r = self.roots_by_id.get(root_id)
+        if not r:
+            return
+        ans = QMessageBox.question(
+            self, 'Remove Folder from Index?',
+            f'Remove "{r["name"]}" and its cached metadata from PhotoShelf?\n\nYour original files on disk will NOT be deleted.',
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+        )
+        if ans != QMessageBox.StandardButton.Yes:
+            return
+        with get_db() as conn:
+            conn.execute('DELETE FROM files WHERE rootId = ?', (root_id,))
+            conn.execute('DELETE FROM roots WHERE rootId = ?', (root_id,))
+        if self.source_filter == root_id:
+            self.source_filter = 'all'
+        self.load_from_db()
+
+    def _any_worker_running(self):
+        return any(
+            w and w.isRunning()
+            for w in (self.scan_worker, self.pregen_worker, self.face_worker, self.things_worker, self.place_worker, self.dup_worker)
+        )
+
+    def _update_task_dock(self, title, detail, done, total, thumb_path):
+        if not self.live_banner.isVisible():
+            self._task_started_at = time.monotonic()
+        self.task_dock.setVisible(True)
+        self.live_banner.setVisible(True)
+        self.lbl_task_title.setText(title)
+        self.lbl_task_detail.setText(detail)
+        self.lbl_banner_title.setText(title)
+        self.lbl_banner_detail.setText(detail)
+
+        if total > 0:
+            pct = min(100, int((done / total) * 100))
+            self.task_prog.setRange(0, total)
+            self.task_prog.setValue(done)
+            self.banner_prog.setRange(0, total)
+            self.banner_prog.setValue(done)
+            self.lbl_banner_pct.setText(f'{pct}%')
+            elapsed = max(0.1, time.monotonic() - self._task_started_at)
+            rate = done / elapsed
+            self.lbl_banner_rate.setText(f'{elapsed:.1f}s elapsed' + (f' · {rate:.1f}/s' if done > 2 and total < 500000 else ''))
+        else:
+            self.task_prog.setRange(0, 0)
+            self.banner_prog.setRange(0, 0)
+            self.lbl_banner_pct.setText('Working...')
+            self.lbl_banner_rate.setText('')
+
+        self.statusBar().showMessage(f'{title}: {detail}')
+        if thumb_path and os.path.exists(thumb_path):
+            pm = QPixmap(thumb_path)
+            if not pm.isNull():
+                self.lbl_task_thumb.setPixmap(pm)
+                self.lbl_task_thumb.setVisible(True)
+                self.lbl_banner_thumb.setPixmap(pm)
+                self.lbl_banner_thumb.setVisible(True)
+
+    def _hide_task_dock(self, force=False):
+        if not force and self._any_worker_running():
+            return
+        self.task_dock.setVisible(False)
+        self.lbl_task_thumb.setVisible(False)
+        self.live_banner.setVisible(False)
+        self.lbl_banner_thumb.setVisible(False)
+
+    def cancel_active_tasks(self):
+        for w in (self.scan_worker, self.pregen_worker, self.face_worker, self.things_worker, self.place_worker, self.dup_worker):
+            if w and w.isRunning():
+                w.cancel()
+
+    def scan_all_connected(self):
+        connected = [r['rootId'] for r in self.roots_by_id.values() if r['status'] == 'connected']
+        if not connected:
+            return self.add_folder()
+        self.start_scan(connected)
+
+    def start_scan(self, root_ids):
+        if self.scan_worker and self.scan_worker.isRunning():
+            return
+        if self.pregen_worker and self.pregen_worker.isRunning():
+            self.pregen_worker.cancel()
+            self.pregen_worker.wait(1000)
+        self.btn_scan.setEnabled(False)
+        self._update_task_dock('Starting Folder Scan', 'Scanning disk...', 0, 0, '')
+        self.scan_worker = ScanWorker(root_ids)
+        self.scan_worker.progress.connect(self._update_task_dock)
+        self.scan_worker.finished_scan.connect(self._on_scan_finished)
+        self.scan_worker.start()
+
+    def _on_scan_finished(self, summary):
+        self.btn_scan.setEnabled(True)
+        self._hide_task_dock()
+        self.statusBar().showMessage(summary, 6000)
+        self.load_from_db()
+        self.start_thumb_pregen()
+
+    def start_thumb_pregen(self):
+        if any(w and w.isRunning() for w in (self.scan_worker, self.pregen_worker, self.face_worker, self.things_worker)):
+            return
+        self.pregen_worker = ThumbPregenWorker()
+        self.pregen_worker.progress.connect(self._update_task_dock)
+        self.pregen_worker.finished_pregen.connect(self._on_pregen_finished)
+        self.pregen_worker.start()
+
+    def _on_pregen_finished(self, generated):
+        self._hide_task_dock()
+        if generated > 0:
+            self.statusBar().showMessage(f'Cached {fmt_num(generated)} new photo/video thumbnail(s).', 5000)
+            self.grid_view.viewport().update()
+
+    def start_face_scan(self, rescan=False):
+        if self.face_worker and self.face_worker.isRunning():
+            return
+        if self.pregen_worker and self.pregen_worker.isRunning():
+            self.pregen_worker.cancel()
+        self._update_task_dock('Starting Face AI', 'Initializing YuNet & SFace...', 0, 0, '')
+        self.face_worker = FaceScanWorker(threshold=self.face_threshold, rescan=rescan)
+        self.face_worker.progress.connect(self._update_task_dock)
+        self.face_worker.finished_faces.connect(self._on_ai_finished)
+        self.face_worker.start()
+
+    def start_things_scan(self):
+        if self.things_worker and self.things_worker.isRunning():
+            return
+        if self.pregen_worker and self.pregen_worker.isRunning():
+            self.pregen_worker.cancel()
+        self._update_task_dock('Starting Things AI', 'Initializing MobileNet-SSD...', 0, 0, '')
+        self.things_worker = ThingsScanWorker()
+        self.things_worker.progress.connect(self._update_task_dock)
+        self.things_worker.finished_things.connect(self._on_ai_finished)
+        self.things_worker.start()
+
+    def start_place_scan(self, download_geo=False):
+        if self.place_worker and self.place_worker.isRunning():
+            return
+        self._update_task_dock('Starting Places Scan', 'Preparing offline GeoNames...', 0, 0, '')
+        self.place_worker = PlaceScanWorker(download_geo=download_geo)
+        self.place_worker.progress.connect(self._update_task_dock)
+        self.place_worker.finished_places.connect(self._on_ai_finished)
+        self.place_worker.start()
+
+    def _on_ai_finished(self, summary):
+        self._hide_task_dock()
+        self.statusBar().showMessage(summary, 7000)
+        self.load_from_db()
+
+    def start_duplicate_scan(self):
+        if self.dup_worker and self.dup_worker.isRunning():
+            return
+        self._update_task_dock('Finding Duplicates', 'Comparing file sizes...', 0, 0, '')
+        self.dup_worker = DuplicateWorker(self.active_files(), self.roots_by_id)
+        self.dup_worker.progress.connect(self._update_task_dock)
+        self.dup_worker.finished_dups.connect(self._on_dups_finished)
+        self.dup_worker.start()
+
+    def _on_dups_finished(self, groups):
+        self._hide_task_dock()
+        self.dup_groups = groups
+        self._refresh_combos_and_sidebar()
+        self.refresh_view()
+
+    def toggle_favourite(self, recs):
+        if not recs:
+            return
+        new_val = not all(r.get('fav') for r in recs)
+        with get_db() as conn:
+            conn.executemany('UPDATE files SET fav = ? WHERE id = ?', [(1 if new_val else 0, r['id']) for r in recs])
+        for r in recs:
+            r['fav'] = new_val
+            self.grid_view.viewport().update()
+        self._refresh_nav_badges()
+
+    def _create_album_prompt(self):
+        name, ok = QInputDialog.getText(self, 'New Album', 'Album name:')
+        if not ok or not name.strip():
+            return
+        aid = f'alb_{int(time.time() * 1000)}'
+        with get_db() as conn:
+            conn.execute('INSERT INTO albums (albumId, name, createdAt) VALUES (?, ?, ?)', (aid, name.strip(), int(time.time() * 1000)))
+        self.albums_by_id[aid] = {'albumId': aid, 'name': name.strip(), 'createdAt': int(time.time() * 1000)}
+        self._refresh_nav_badges()
+        self.refresh_view()
+
+    def _rename_album(self, album_id):
+        alb = self.albums_by_id.get(album_id)
+        if not alb:
+            return
+        name, ok = QInputDialog.getText(self, 'Rename Album', 'New album name:', text=alb['name'])
+        if not ok or not name.strip():
+            return
+        alb['name'] = name.strip()
+        with get_db() as conn:
+            conn.execute('UPDATE albums SET name = ? WHERE albumId = ?', (alb['name'], album_id))
+        self.refresh_view()
+
+    def _delete_album(self, album_id):
+        alb = self.albums_by_id.get(album_id)
+        if not alb:
+            return
+        ans = QMessageBox.question(
+            self, 'Delete Album?',
+            f'Delete virtual album "{alb["name"]}"?\nOriginal photos on disk are untouched.',
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+        )
+        if ans != QMessageBox.StandardButton.Yes:
+            return
+        updates = []
+        for f in self.files_by_id.values():
+            if album_id in f['albums']:
+                f['albums'] = [a for a in f['albums'] if a != album_id]
+                updates.append((json.dumps(f['albums']), f['id']))
+        with get_db() as conn:
+            if updates:
+                conn.executemany('UPDATE files SET albums = ? WHERE id = ?', updates)
+            conn.execute('DELETE FROM albums WHERE albumId = ?', (album_id,))
+        self.albums_by_id.pop(album_id, None)
+        self.set_view('albums')
+
+    def open_albums_dialog(self, recs):
+        if not recs:
+            return
+        active = self.active_files()
+        all_items = [
+            (a['albumId'], a['name'], sum(1 for f in active if a['albumId'] in f['albums']))
+            for a in self.albums_by_id.values()
+        ]
+        applied = {
+            a['albumId']: sum(1 for r in recs if a['albumId'] in r['albums'])
+            for a in self.albums_by_id.values()
+        }
+        dlg = TagAlbumDialog(f'Albums ({len(recs)} selected)', all_items, applied, len(recs), 'Search or type new album name...', self)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        new_map = {}
+        with get_db() as conn:
+            for name in dlg.created:
+                aid = f'alb_{int(time.time() * 1000)}_{len(new_map)}'
+                conn.execute('INSERT INTO albums (albumId, name, createdAt) VALUES (?, ?, ?)', (aid, name, int(time.time() * 1000)))
+                self.albums_by_id[aid] = {'albumId': aid, 'name': name, 'createdAt': int(time.time() * 1000)}
+                new_map[f'__new__:{name}'] = aid
+            updates = []
+            for r in recs:
+                s = set(r['albums'])
+                for k, add in dlg.changes.items():
+                    real_id = new_map.get(k, k)
+                    if add:
+                        s.add(real_id)
+                    else:
+                        s.discard(real_id)
+                r['albums'] = sorted(s)
+                updates.append((json.dumps(r['albums']), r['id']))
+            conn.executemany('UPDATE files SET albums = ? WHERE id = ?', updates)
+        self._refresh_nav_badges()
+        self.statusBar().showMessage(f'Updated albums for {fmt_num(len(recs))} item(s).', 3500)
+
+    def open_tags_dialog(self, recs):
+        if not recs:
+            return
+        counts = {}
+        for f in self.active_files():
+            for t in f['tags']:
+                counts[t] = counts.get(t, 0) + 1
+        all_items = [(t, f'#{t}', c) for t, c in counts.items()]
+        applied = {t: sum(1 for r in recs if t in r['tags']) for t in counts}
+        dlg = TagAlbumDialog(f'Tags ({len(recs)} selected)', all_items, applied, len(recs), 'Search or type new tag...', self)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        updates = []
+        for r in recs:
+            s = set(r['tags'])
+            for k, add in dlg.changes.items():
+                tag = k.replace('__new__:', '', 1).lstrip('#').strip()
+                if not tag:
+                    continue
+                if add:
+                    s.add(tag)
+                else:
+                    s.discard(tag)
+            r['tags'] = sorted(s)
+            updates.append((json.dumps(r['tags']), r['id']))
+        with get_db() as conn:
+            conn.executemany('UPDATE files SET tags = ? WHERE id = ?', updates)
+        self._refresh_nav_badges()
+        self.statusBar().showMessage(f'Updated tags for {fmt_num(len(recs))} item(s).', 3500)
+
+    def move_to_trash(self, recs):
+        targets = [r for r in recs if not r['trashed']]
+        if not targets:
+            return False
+        ans = QMessageBox.question(
+            self, 'Move to _Trash?',
+            f"Move {fmt_num(len(targets))} file(s) into their source folder's _Trash/ directory?\nYou can restore them anytime from the Trash tab.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+        )
+        if ans != QMessageBox.StandardButton.Yes:
+            return False
+        moved, failed, updates = 0, 0, []
+        for rec in targets:
+            r = self.roots_by_id.get(rec['rootId'])
+            if not r:
+                failed += 1
+                continue
+            src = os.path.normpath(os.path.join(r['path'], rec['relPath']))
+            trash_rel = f"_Trash/{rec['relPath']}"
+            dst = os.path.normpath(os.path.join(r['path'], '_Trash', rec['relPath']))
+            if not os.path.isfile(src):
+                failed += 1
+                continue
+            try:
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                shutil.move(src, dst)
+                rec['trashed'] = True
+                rec['trashPath'] = trash_rel
+                updates.append((trash_rel, rec['id']))
+                moved += 1
+            except Exception:
+                failed += 1
+        if updates:
+            with get_db() as conn:
+                conn.executemany('UPDATE files SET trashed = 1, trashPath = ? WHERE id = ?', updates)
+        self.grid_view.clear_selection()
+        self._refresh_combos_and_sidebar()
+        self.refresh_view()
+        self.statusBar().showMessage(f'Moved {fmt_num(moved)} item(s) to _Trash' + (f' ({failed} failed)' if failed else ''), 5000)
+        return moved > 0
+
+    def restore_from_trash(self, recs):
+        ok_cnt, updates = 0, []
+        for rec in recs:
+            if not rec.get('trashed'):
+                continue
+            r = self.roots_by_id.get(rec['rootId'])
+            if not r:
+                continue
+            trash_rel = rec.get('trashPath') or f"_Trash/{rec['relPath']}"
+            src = os.path.normpath(os.path.join(r['path'], trash_rel))
+            dst = os.path.normpath(os.path.join(r['path'], rec['relPath']))
+            if not os.path.isfile(src):
+                continue
+            try:
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                shutil.move(src, dst)
+                rec['trashed'] = False
+                rec['trashPath'] = None
+                updates.append((rec['id'],))
+                ok_cnt += 1
+            except Exception:
+                pass
+        if updates:
+            with get_db() as conn:
+                conn.executemany('UPDATE files SET trashed = 0, trashPath = NULL WHERE id = ?', updates)
+        self._refresh_combos_and_sidebar()
+        self.refresh_view()
+        self.statusBar().showMessage(f'Restored {fmt_num(ok_cnt)} item(s) from _Trash.', 4500)
+
+    def export_files(self, recs, folder_label):
+        if not recs:
+            return
+        dest_root = QFileDialog.getExistingDirectory(self, 'Choose Export Destination Folder')
+        if not dest_root:
+            return
+        safe = ''.join(c if c not in '\\/:*?"<>|' else '_' for c in folder_label).strip() or 'Export'
+        out_dir = os.path.join(dest_root, safe)
+        os.makedirs(out_dir, exist_ok=True)
+        copied, skipped = 0, 0
+        for rec in recs:
+            src = self.full_path_for(rec)
+            if not src or not os.path.isfile(src):
+                continue
+            dst = os.path.join(out_dir, rec['name'])
+            if os.path.exists(dst) and os.path.getsize(dst) == os.path.getsize(src):
+                skipped += 1
+                continue
+            if os.path.exists(dst):
+                base, ext = os.path.splitext(rec['name'])
+                dst = os.path.join(out_dir, f'{base}_{copied}{ext}')
+            try:
+                shutil.copy2(src, dst)
+                copied += 1
+            except Exception:
+                pass
+        self.statusBar().showMessage(f'Exported {fmt_num(copied)} file(s) to "{out_dir}" ({skipped} skipped).', 6000)
+        open_in_explorer(out_dir)
+
+
+    def _set_timeline_group(self, k):
+        self.timeline_group_by = k
+        self.refresh_view()
+
+    def _set_cat_match_mode(self, m):
+        self.cat_match_mode = m
+        self.refresh_view()
+
+    def _bulk_hide(self):
+        self.toggle_hide_photos(self._selected_records())
+
+    def toggle_hide_photos(self, recs):
+        if not recs:
+            return
+        should_hide = not all(HIDDEN_ALBUM_ID in r['albums'] for r in recs)
+        with get_db() as conn:
+            if should_hide and HIDDEN_ALBUM_ID not in self.albums_by_id:
+                now = int(time.time() * 1000)
+                conn.execute('INSERT OR IGNORE INTO albums (albumId, name, createdAt) VALUES (?, ?, ?)', (HIDDEN_ALBUM_ID, 'Hidden', now))
+                self.albums_by_id[HIDDEN_ALBUM_ID] = {'albumId': HIDDEN_ALBUM_ID, 'name': 'Hidden', 'createdAt': now}
+            updates = []
+            for r in recs:
+                s = set(r['albums'])
+                if should_hide:
+                    s.add(HIDDEN_ALBUM_ID)
+                else:
+                    s.discard(HIDDEN_ALBUM_ID)
+                r['albums'] = sorted(s)
+                updates.append((json.dumps(r['albums']), r['id']))
+            conn.executemany('UPDATE files SET albums = ? WHERE id = ?', updates)
+        self.grid_view.clear_selection()
+        self._refresh_nav_badges()
+        self.refresh_view()
+        self.statusBar().showMessage(
+            f'{"Hidden" if should_hide else "Unhidden"} {fmt_num(len(recs))} item(s) (see Albums → 🔒 Hidden).', 4500
+        )
+
+    def _open_people_categories_dialog(self, pids):
+        people = [self.people_by_id[p] for p in pids if p in self.people_by_id]
+        if not people:
+            return
+        all_cats = self._all_people_categories()
+        all_items = [(c, c, sum(1 for p in self.people_by_id.values() if c in p.get('categories', []))) for c in all_cats]
+        applied = {c: sum(1 for p in people if c in p.get('categories', [])) for c in all_cats}
+        dlg = TagAlbumDialog(f'People Categories ({len(people)} selected)', all_items, applied, len(people), 'Search or create category (Family, Friends...)...', self)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        updates = []
+        for p in people:
+            s = set(p.get('categories', []))
+            for k, add in dlg.changes.items():
+                cat = k.replace('__new__:', '', 1).strip()
+                if not cat:
+                    continue
+                if add:
+                    s.add(cat)
+                else:
+                    s.discard(cat)
+            p['categories'] = sorted(s)
+            updates.append((json.dumps(p['categories']), p['personId']))
+        with get_db() as conn:
+            conn.executemany('UPDATE people SET categories = ? WHERE personId = ?', updates)
+        self.selected_people_ids.clear()
+        self._refresh_nav_badges()
+        self.refresh_view()
+        self.statusBar().showMessage(f'Updated categories for {len(people)} person(s).', 3500)
+
+    def _bulk_albums(self): self.open_albums_dialog(self._selected_records())
+    def _bulk_tags(self): self.open_tags_dialog(self._selected_records())
+    def _bulk_fav(self): self.toggle_favourite(self._selected_records())
+    def _bulk_export(self): self.export_files(self._selected_records(), 'PhotoShelf_Selection')
+    def _bulk_trash(self): self.move_to_trash(self._selected_records())
+    def _bulk_explorer(self):
+        sel = self._selected_records()
+        if sel:
+            open_in_explorer(self.full_path_for(sel[0]))
+
+    def _trash_dup_group(self, grp):
+        if self.move_to_trash(grp['list'][1:]):
+            self.dup_groups = [g for g in self.dup_groups if g is not grp]
+            self._refresh_combos_and_sidebar()
+            self.refresh_view()
+
+    def _trash_all_dups(self):
+        extras = [r for g in (self.dup_groups or []) for r in g['list'][1:]]
+        if self.move_to_trash(extras):
+            self.dup_groups = []
+            self._refresh_combos_and_sidebar()
+            self.refresh_view()
+
+    def closeEvent(self, event):
+        self.cancel_active_tasks()
+        for w in (self.scan_worker, self.pregen_worker, self.face_worker, self.things_worker, self.place_worker, self.dup_worker):
+            if w and w.isRunning():
+                w.wait(1500)
+        self.thumb_cache.clear_pending()
+        super().closeEvent(event)
+
+
+def main():
+    init_db()
+    app = QApplication(sys.argv)
+    app.setApplicationName('PhotoShelf')
+    win = PhotoShelfWindow()
+    win.show()
+    sys.exit(app.exec())
+
+
+if __name__ == '__main__':
+    main()

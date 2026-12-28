@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>PhotoShelf v35 — Offline Local Photo Organizer</title>
+<title>PhotoShelf v38p — Offline Local Photo Organizer</title>
 <style>
   :root {
     --bg: #0f1115;
@@ -1004,7 +1004,7 @@
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-6 6-2-2-5 5"/></svg>
       </div>
       <span>PhotoShelf</span>
-      <span class="brand-ver" id="appVersionBadge" title="Loaded build version">v35</span>
+      <span class="brand-ver" id="appVersionBadge" title="Loaded build version">v38p</span>
     </div>
 
     <div class="search-wrap" id="searchWrap">
@@ -1241,6 +1241,7 @@ const DB_VERSION = 3;
 const HUMAN_VERSION = '3.3.6';
 const HUMAN_ESM_URL = `https://cdn.jsdelivr.net/npm/@vladmandic/human@${HUMAN_VERSION}/dist/human.esm.js`;
 const HUMAN_MODEL_BASE = `https://cdn.jsdelivr.net/npm/@vladmandic/human@${HUMAN_VERSION}/models/`;
+const TFJS_WASM_BASE = 'https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-backend-wasm@4.22.0/dist/';
 const CITIES_VERSIONS = ['1.1.67', '1.1.66'];
 const DISMISSED_MERGES_KEY = 'photoshelf-dismissed-merges';
 const DEFAULT_CATEGORIES = ['Family', 'Friends', 'Work', 'Travel'];
@@ -1252,6 +1253,7 @@ const NATIVE_IMG_EXTS = new Set(['jpg','jpeg','png','webp','gif','bmp','avif']);
 const IGNORED_DIRS = new Set(['_trash', '$recycle.bin', 'system volume information', '.thumbnails', '.trashes', '@eadir']);
 
 const $ = id => document.getElementById(id);
+const isDesktop = () => !!(window.pywebview && window.pywebview.api);
 const escHtml = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const uid = (p = 'id') => `${p}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 
@@ -2216,7 +2218,7 @@ function renderScanFeedModalBody() {
     <div class="scan-feed-grid" id="sfGrid"></div>
   `;
 
-  if ($('sfStopBtn')) $('sfStopBtn').onclick = () => { state.scanAbort = true; renderScanFeedModalBody(); };
+  if ($('sfStopBtn')) $('sfStopBtn').onclick = () => { state.scanAbort = true; if (isDesktop() && typeof window.pywebview.api.cancel_task === 'function') window.pywebview.api.cancel_task(); renderScanFeedModalBody(); };
   $('sfFilterChips').querySelectorAll('.chip').forEach(ch => ch.onclick = () => {
     state.scanFeedFilter = ch.dataset.sf;
     renderScanFeedModalBody();
@@ -3131,6 +3133,7 @@ function clearDirCacheForRoot(rootId) {
 
 // Fast non-recursive reachability check to detect unplugged drives or changed Windows drive letters
 async function probeRootAccessible(root) {
+  if (isDesktop()) return !!(root && root.status === 'connected');
   if (!root || !root.handle) return false;
   try {
     const it = root.handle.entries();
@@ -3158,6 +3161,11 @@ async function probeRootAccessible(root) {
 }
 
 async function ensureRootPermission(root, request = false, requireWrite = false) {
+  if (isDesktop()) {
+    if (!root) return false;
+    if (root.status === 'connected') { root.accessMode = 'readwrite'; return true; }
+    return false;
+  }
   if (!root || !root.handle) return false;
   try {
     let rw = await root.handle.queryPermission({ mode: 'readwrite' });
@@ -3259,6 +3267,16 @@ async function pickDirectoryWithFallback(forceReadOnly = false) {
 async function reconnectRoot(rootId, silent = false) {
   const root = state.rootsById.get(rootId);
   if (!root) return false;
+  if (isDesktop()) {
+    const roots = await window.pywebview.api.get_roots();
+    for (const r of roots) state.rootsById.set(r.rootId, r);
+    const updated = state.rootsById.get(rootId);
+    renderSidebarSources();
+    if (state.view === 'folders') renderFoldersView($('contentScroll'));
+    const ok = !!(updated && updated.status === 'connected');
+    if (!silent) toast(ok ? `Connected "${updated.name}".` : `"${root.name}" not found on disk. Plug the drive in or click Relink Moved.`, 5000);
+    return ok;
+  }
   const permOk = await ensureRootPermission(root, true, false);
   if (!permOk) {
     renderSidebarSources();
@@ -3718,6 +3736,7 @@ function openSyncReportModal({ sourceName, destPath, copied, skipped, errors, ab
 }
 
 function openFolderSyncModal(preselectSourceId = null) {
+  if (isDesktop()) return toast('Folder Sync is currently available in browser mode; in desktop mode, copy files directly in Windows Explorer and click Scan.');
   const roots = Array.from(state.rootsById.values()).filter(r => r.handle);
   if (!roots.length) return toast('Add your phone/source folder in Folders first.');
 
@@ -3862,6 +3881,12 @@ async function getDirHandleFor(rootId, relFolder) {
 }
 
 async function getFileFromRec(rec, requestPerm = false) {
+  if (isDesktop()) {
+    const resp = await fetch(`/media?id=${encodeURIComponent(rec.id)}`);
+    if (!resp.ok) return null;
+    const blob = await resp.blob();
+    return new File([blob], rec.name, { type: blob.type, lastModified: rec.lastModified || Date.now() });
+  }
   const root = state.rootsById.get(rec.rootId);
   if (!root || root.status === 'unmounted') return null;
   const ok = await ensureRootPermission(root, requestPerm);
@@ -3951,6 +3976,7 @@ async function generateThumbnail(file, ext, type) {
 }
 
 async function getThumbUrl(fileId) {
+  if (isDesktop()) return `/thumb?id=${encodeURIComponent(fileId)}`;
   const cached = thumbURLCache.get(fileId);
   if (cached) return cached;
   let blob = state.thumbCacheMem.get(fileId);
@@ -3964,6 +3990,17 @@ async function getThumbUrl(fileId) {
 
 /* ==================== MULTI-FOLDER MANAGEMENT & SCANNER ==================== */
 async function addNewFolder(forceReadOnly = false) {
+  if (isDesktop()) {
+    const root = await window.pywebview.api.pick_and_add_folder();
+    if (!root) return;
+    root.status = 'connected';
+    state.rootsById.set(root.rootId, root);
+    updateSourceFilterOptions();
+    renderSidebarSources();
+    updateNavCounts();
+    await scanRoot(root.rootId, false);
+    return;
+  }
   if (!window.showDirectoryPicker) {
     const inp = $('mobileFolderInput');
     if (inp) {
@@ -4037,6 +4074,156 @@ async function addNewFolder(forceReadOnly = false) {
   }
 }
 
+let _desktopPollTimer = null;
+let _desktopLastDoneSeq = 0;
+let _desktopLastFeedId = '';
+
+function _normalizeDesktopFileRow(r) {
+  const prev = state.filesById.get(r.id);
+  r.fav = prev ? !!prev.fav : !!r.fav;
+  r.tags = (prev && prev.tags && prev.tags.length) ? prev.tags : (r.tags || []);
+  r.albums = (prev && prev.albums && prev.albums.length) ? prev.albums : (r.albums || []);
+  r.excludedGroups = (prev && prev.excludedGroups) ? prev.excludedGroups : (r.excludedGroups || []);
+  r.lat = typeof r.lat === 'number' ? r.lat : (prev && typeof prev.lat === 'number' ? prev.lat : null);
+  r.lon = typeof r.lon === 'number' ? r.lon : (prev && typeof prev.lon === 'number' ? prev.lon : null);
+  r.place = r.place || (prev ? prev.place || null : null);
+  r.exif = r.exif || (prev ? prev.exif || {} : {});
+  r.faceScanned = prev ? !!prev.faceScanned : !!r.faceScanned;
+  r.faceCount = prev ? (prev.faceCount || 0) : (r.faceCount || 0);
+  r.trashed = !!r.trashed;
+  r.dateSource = r.dateSource || (prev ? prev.dateSource : 'mtime');
+  return r;
+}
+
+async function loadDesktopLibrary(resetScroll = true) {
+  if (!isDesktop()) return;
+  const roots = await window.pywebview.api.get_roots();
+  state.rootsById.clear();
+  for (const r of roots) state.rootsById.set(r.rootId, r);
+
+  const seenIds = new Set();
+  let offset = 0;
+  const pageSize = 2000;
+  while (true) {
+    const rows = await window.pywebview.api.get_files_page(pageSize, offset, 'all');
+    if (!rows || !rows.length) break;
+    for (const r of rows) {
+      seenIds.add(r.id);
+      state.filesById.set(r.id, _normalizeDesktopFileRow(r));
+    }
+    if (rows.length < pageSize) break;
+    offset += pageSize;
+  }
+
+  if (typeof window.pywebview.api.get_trashed_files === 'function') {
+    const trashedRows = await window.pywebview.api.get_trashed_files();
+    for (const r of (trashedRows || [])) {
+      seenIds.add(r.id);
+      state.filesById.set(r.id, _normalizeDesktopFileRow(r));
+    }
+  }
+
+  for (const existingId of Array.from(state.filesById.keys())) {
+    if (!seenIds.has(existingId)) state.filesById.delete(existingId);
+  }
+
+  updateSourceFilterOptions();
+  updatePlaceFilterOptions();
+  renderSidebarSources();
+  refreshAllUI(resetScroll);
+}
+
+function startDesktopProgressPoller() {
+  if (!isDesktop() || _desktopPollTimer) return;
+  const tick = async () => {
+    _desktopPollTimer = null;
+    if (!isDesktop() || typeof window.pywebview.api.get_progress !== 'function') return;
+    try {
+      const p = await window.pywebview.api.get_progress();
+      if (!p) return;
+
+      if (p.doneSeq && p.doneSeq !== _desktopLastDoneSeq) {
+        const wasFirst = _desktopLastDoneSeq === 0;
+        _desktopLastDoneSeq = p.doneSeq;
+        if (!wasFirst && p.lastSummary) {
+          await loadDesktopLibrary(false);
+          toast(p.lastSummary, 5000);
+        }
+      }
+
+      if (p.active) {
+        state.scanActive = (p.mode === 'scan');
+        state.scanLiveStats = {
+          rootName: p.rootName || (p.mode === 'thumbs' ? 'Thumbnails' : 'Folder'),
+          processed: p.processed || 0,
+          total: p.total || 0,
+          added: p.added || 0,
+          updated: p.updated || 0,
+          skipped: p.skipped || 0,
+          active: true,
+          phase: p.phase || ''
+        };
+
+        if (p.currentId && p.currentId !== _desktopLastFeedId) {
+          _desktopLastFeedId = p.currentId;
+          pushScanFeed({
+            id: p.currentId,
+            name: p.currentName || p.currentId,
+            folder: p.currentFolder || '/',
+            dateTaken: p.currentDate || 0,
+            place: null
+          }, p.status || 'new');
+        }
+
+        const pct = p.total > 0 ? Math.min(100, (p.processed / p.total) * 100) : 5;
+        const title = p.mode === 'thumbs'
+          ? `Generating Thumbs`
+          : `Scanning ${p.rootName || 'Folder'}`;
+        const detail = p.total > 0
+          ? `${fmtNum(p.processed)} / ${fmtNum(p.total)}${p.mode === 'scan' ? ` · +${fmtNum(p.added)} new` : ''} · ${p.currentName || ''}`
+          : (p.phase || 'Listing files…');
+
+        setTaskDock(
+          true,
+          title,
+          detail,
+          pct,
+          () => { if (typeof window.pywebview.api.cancel_task === 'function') window.pywebview.api.cancel_task(); },
+          p.currentId || null
+        );
+        updateLiveScanHeaderCount();
+        scheduleScanFeedRefresh();
+        _desktopPollTimer = setTimeout(tick, 300);
+        return;
+      }
+
+      // Idle
+      if (state.scanLiveStats.active || state.scanActive) {
+        state.scanActive = false;
+        state.scanLiveStats.active = false;
+        setTaskDock(false);
+        scheduleScanFeedRefresh();
+        updateLiveScanHeaderCount();
+      }
+      _desktopPollTimer = setTimeout(tick, 2000);
+    } catch (_) {
+      _desktopPollTimer = setTimeout(tick, 2500);
+    }
+  };
+  _desktopPollTimer = setTimeout(tick, 250);
+}
+
+window.addEventListener('pywebviewready', async () => {
+  await loadDesktopLibrary(true);
+  startDesktopProgressPoller();
+});
+if (isDesktop()) {
+  setTimeout(async () => {
+    if (!state.rootsById.size) await loadDesktopLibrary(true);
+    startDesktopProgressPoller();
+  }, 80);
+}
+
 async function applyRelinkRoot(rootId, newHandle, clearIndex = false, accessMode = 'readwrite') {
   const root = state.rootsById.get(rootId);
   if (!root) return;
@@ -4057,7 +4244,18 @@ async function applyRelinkRoot(rootId, newHandle, clearIndex = false, accessMode
 
 async function relinkMovedRoot(rootId, forceReadOnly = false) {
   const root = state.rootsById.get(rootId);
-  if (!root || !window.showDirectoryPicker) return;
+  if (!root) return;
+  if (isDesktop()) {
+    if (typeof window.pywebview.api.relink_root !== 'function') return toast('Update photoshelf_app.py to use Relink Moved.');
+    const res = await window.pywebview.api.relink_root(rootId);
+    if (!res) return;
+    if (res.error) return toast(res.error, 5500);
+    await loadDesktopLibrary(false);
+    toast(`Relinked "${res.name}" → ${res.path}`);
+    await scanRoot(rootId, false);
+    return;
+  }
+  if (!window.showDirectoryPicker) return;
   try {
     const { handle, accessMode } = await pickDirectoryWithFallback(forceReadOnly === true);
     let isSame = false;
@@ -4173,6 +4371,9 @@ async function purgeRootRecords(rootId, removeRootEntry = true) {
   if (removeRootEntry) {
     state.rootsById.delete(rootId);
     await DB.del('roots', rootId);
+    if (isDesktop() && typeof window.pywebview.api.remove_root === 'function') {
+      await window.pywebview.api.remove_root(rootId);
+    }
     if (state.sourceFilter === rootId) state.sourceFilter = 'all';
   }
   state.dupGroups = null;
@@ -4180,6 +4381,31 @@ async function purgeRootRecords(rootId, removeRootEntry = true) {
 
 async function scanAllConnectedRoots() {
   if (state.scanActive) return;
+  if (isDesktop()) {
+    const roots = Array.from(state.rootsById.values());
+    if (!roots.length) return addNewFolder(false);
+    const connectedIds = roots.filter(r => r.status === 'connected').map(r => r.rootId);
+    if (!connectedIds.length) {
+      setView('folders');
+      return toast('No folders are currently connected.', 5000);
+    }
+    state.scanFeed = [];
+    _desktopLastFeedId = '';
+    if (typeof window.pywebview.api.start_scan_roots === 'function') {
+      const res = await window.pywebview.api.start_scan_roots(connectedIds);
+      if (res && res.error) return toast(res.error, 5000);
+      startDesktopProgressPoller();
+    } else if (typeof window.pywebview.api.scan_root === 'function') {
+      for (const rid of connectedIds) {
+        const r = state.rootsById.get(rid);
+        toast(`Scanning "${r?.name || rid}"…`);
+        await window.pywebview.api.scan_root(rid);
+      }
+      await loadDesktopLibrary(false);
+      toast(`Scanned ${connectedIds.length} folder(s).`);
+    }
+    return;
+  }
   const roots = Array.from(state.rootsById.values());
   if (!roots.length) return addNewFolder(false);
 
@@ -4258,6 +4484,25 @@ async function scanRoot(rootId, silentAutoCheck = false) {
   if (state.scanActive) return;
   const root = state.rootsById.get(rootId);
   if (!root) return;
+  if (isDesktop()) {
+    state.scanFeed = [];
+    _desktopLastFeedId = '';
+    if (typeof window.pywebview.api.start_scan_roots === 'function') {
+      const res = await window.pywebview.api.start_scan_roots([rootId]);
+      if (res && res.error) return toast(res.error, 5000);
+      startDesktopProgressPoller();
+    } else if (typeof window.pywebview.api.scan_root === 'function') {
+      toast(`Scanning "${root.name}"…`);
+      const res = await window.pywebview.api.scan_root(rootId);
+      if (res && !res.error) {
+        await loadDesktopLibrary(false);
+        toast(`Scanned ${fmtNum(res.scanned)} files in "${root.name}".`);
+      } else {
+        toast(res?.error || `Could not scan "${root.name}".`);
+      }
+    }
+    return;
+  }
   const ok = await ensureRootPermission(root, !silentAutoCheck, false);
   if (!ok || !(await probeRootAccessible(root))) {
     renderSidebarSources();
@@ -4744,6 +4989,7 @@ function buildFaceWorkerCode() {
     const DB_VER = ${DB_VERSION};
     const HUMAN_ESM = '${HUMAN_ESM_URL}';
     const MODEL_BASE = '${HUMAN_MODEL_BASE}';
+    const WASM_BASE = '${TFJS_WASM_BASE}';
 
     function openIDB() {
       return new Promise((res, rej) => {
@@ -4774,7 +5020,7 @@ function buildFaceWorkerCode() {
     const origFetch = self.fetch.bind(self);
     self.fetch = async (input, init) => {
       const url = typeof input === 'string' ? input : (input && input.url) || '';
-      if (url.includes('@vladmandic/human')) {
+      if (url.includes('@vladmandic/human') || url.includes('tfjs-backend-wasm')) {
         try {
           const hit = await idbGet(url);
           if (hit && hit.blob) {
@@ -4813,7 +5059,8 @@ function buildFaceWorkerCode() {
       const mod = await import(esmUrl);
       const HumanCtor = mod.Human || mod.default;
       const cfg = {
-        backend: 'webgl',
+        backend: 'wasm',
+        wasmPath: WASM_BASE,
         modelBasePath: MODEL_BASE,
         cacheSensitivity: 0,
         debug: false,
@@ -4836,7 +5083,8 @@ function buildFaceWorkerCode() {
         human = new HumanCtor(cfg);
         await human.load();
       } catch (e) {
-        cfg.backend = 'wasm';
+        console.warn('WASM backend failed in worker, falling back to CPU:', e);
+        cfg.backend = 'cpu';
         human = new HumanCtor(cfg);
         await human.load();
       }
@@ -4906,7 +5154,7 @@ async function ensureFaceWorker() {
     const workerBlob = new Blob([buildFaceWorkerCode()], { type: 'text/javascript' });
     const worker = new Worker(URL.createObjectURL(workerBlob), { type: 'module' });
     await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('Face worker init timed out')), 90000);
+      const timer = setTimeout(() => reject(new Error('Face worker init timed out')), 25000);
       worker.onmessage = ev => {
         if (ev.data.type === 'ready') { clearTimeout(timer); resolve(); }
         else if (ev.data.type === 'error') { clearTimeout(timer); reject(new Error(ev.data.message)); }
@@ -4927,7 +5175,7 @@ async function ensureFaceWorker() {
       const origFetch = window.fetch.bind(window);
       window.fetch = async (input, init) => {
         const u = typeof input === 'string' ? input : (input && input.url) || '';
-        if (u.includes('@vladmandic/human')) {
+        if (u.includes('@vladmandic/human') || u.includes('tfjs-backend-wasm')) {
           const hit = await DB.get('assetCache', u);
           if (hit && hit.blob) return new Response(hit.blob, { status: 200, headers: { 'Content-Type': hit.mime || 'application/octet-stream' } });
           const r = await origFetch(input, init);
@@ -4941,13 +5189,21 @@ async function ensureFaceWorker() {
         }
         return origFetch(input, init);
       };
-      const human = new HumanCtor({
-        backend: 'webgl', modelBasePath: HUMAN_MODEL_BASE, debug: false,
+      const mainCfg = {
+        backend: 'wasm', wasmPath: TFJS_WASM_BASE, modelBasePath: HUMAN_MODEL_BASE, debug: false,
         filter: { enabled: false }, body: { enabled: false }, hand: { enabled: false },
         object: { enabled: true, minConfidence: 0.38, maxDetected: 20, iouThreshold: 0.45 }, gesture: { enabled: false }, segmentation: { enabled: false },
         face: { enabled: true, detector: { rotation: false, maxDetected: 25, minConfidence: 0.35 }, mesh: { enabled: true }, iris: { enabled: false }, emotion: { enabled: false }, description: { enabled: true } }
-      });
-      await human.load();
+      };
+      let human = new HumanCtor(mainCfg);
+      try {
+        await human.load();
+      } catch (eWasm) {
+        console.warn('WASM failed on main thread, falling back to CPU:', eWasm);
+        mainCfg.backend = 'cpu';
+        human = new HumanCtor(mainCfg);
+        await human.load();
+      }
       state.humanMainInstance = human;
       state.useMainThreadHuman = true;
       return true;
@@ -5737,7 +5993,7 @@ async function startFaceScan(rescanAll = false) {
     for (const rec of targets) {
       if (state.faceScanAbort) break;
       processed++;
-      setTaskDock(true, 'Scanning Faces', `${processed} / ${targets.length} · ${rec.name}`, (processed / targets.length) * 100, () => { state.faceScanAbort = true; });
+      setTaskDock(true, 'Scanning Faces', `${processed} / ${targets.length} · ${rec.name}`, (processed / targets.length) * 100, () => { state.faceScanAbort = true; }, rec.id);
       await new Promise(r => setTimeout(r, 0));
 
       state.faceJobInFlight = true;
@@ -5745,6 +6001,7 @@ async function startFaceScan(rescanAll = false) {
         const res = await processSingleFaceFile(rec, { rescan: rescanAll, forceDownload: true, flushImmediately: false });
         newFaces += res.added || 0;
         newIgnored += res.ignored || 0;
+        pushBgFaceFeed(rec, res.added || 0);
         if (state.faceDirtySaveCount >= 10) await flushFaceSaveBuffer();
       } finally {
         state.faceJobInFlight = false;
@@ -7279,7 +7536,7 @@ function renderGroupedTimeline(items, container) {
           <div class="row-flex" style="justify-content:center;margin-top:6px;">
             <button class="btn btn-primary" id="esAddFolder">+ Add Photo Folder</button>
           </div>
-          ${!window.showDirectoryPicker ? `<div class="banner-warn" style="margin-top:12px;">Your browser context does not expose the File System Access API. Open this file via <strong>HTTPS</strong> or <strong>http://localhost</strong> in desktop Chrome or Edge.</div>` : ''}
+          ${(!isDesktop() && !window.showDirectoryPicker) ? `<div class="banner-warn" style="margin-top:12px;">Your browser context does not expose the File System Access API. Open this file via <strong>HTTPS</strong> or <strong>http://localhost</strong> in desktop Chrome or Edge.</div>` : ''}
         </div>`
       : `<div class="empty-state"><h2>No matching items</h2><p>Try clearing search or changing the folder, place, or media filter.</p>${hasActiveFilters() ? `<button type="button" class="btn btn-sm btn-primary" onclick="document.getElementById('btnClearFilters')?.click()">Clear all filters</button>` : ''}</div>`;
     if ($('esAddFolder')) $('esAddFolder').onclick = () => addNewFolder(false);
@@ -7916,12 +8173,14 @@ function refreshAllUI(resetScroll = false) {
     bAdd.textContent = '+ Add Folder';
     bAdd.onclick = () => addNewFolder(false);
     tools.appendChild(bAdd);
-    const bAddRO = document.createElement('button');
-    bAddRO.className = 'btn btn-sm btn-outline';
-    bAddRO.textContent = '+ Read-only';
-    bAddRO.title = 'Add a write-protected or archival folder for browsing, albums, tags, and faces (Trash disabled)';
-    bAddRO.onclick = () => addNewFolder(true);
-    tools.appendChild(bAddRO);
+    if (!isDesktop()) {
+      const bAddRO = document.createElement('button');
+      bAddRO.className = 'btn btn-sm btn-outline';
+      bAddRO.textContent = '+ Read-only';
+      bAddRO.title = 'Add a write-protected or archival folder for browsing, albums, tags, and faces (Trash disabled)';
+      bAddRO.onclick = () => addNewFolder(true);
+      tools.appendChild(bAddRO);
+    }
     if (state.rootsById.size > 0) {
       const bSync = document.createElement('button');
       bSync.className = 'btn btn-sm btn-outline';
@@ -9760,6 +10019,9 @@ function renderFoldersView(cs = $('contentScroll')) {
       if (nm) {
         r.name = nm;
         await DB.put('roots', { rootId: r.rootId, name: r.name, handle: r.handle, addedAt: r.addedAt, lastScannedAt: r.lastScannedAt });
+        if (isDesktop() && typeof window.pywebview.api.rename_root === 'function') {
+          await window.pywebview.api.rename_root(r.rootId, nm);
+        }
         updateSourceFilterOptions();
         refreshAllUI(false);
       }
@@ -9874,7 +10136,7 @@ async function scanDuplicates() {
   let skippedOffline = 0, skippedLarge = 0;
   for (let i = 0; i < candidates.length; i++) {
     if (state.dupAbort) break;
-    setTaskDock(true, 'Finding Duplicates', `Hashing ${i + 1} / ${candidates.length} · ${candidates[i].name}`, ((i + 1) / candidates.length) * 100, () => { state.dupAbort = true; });
+    setTaskDock(true, 'Finding Duplicates', `Hashing ${i + 1} / ${candidates.length} · ${candidates[i].name}`, ((i + 1) / candidates.length) * 100, () => { state.dupAbort = true; }, candidates[i].id);
     await new Promise(r => setTimeout(r, 0));
     try {
       const res = await computeFileSha256(candidates[i]);
@@ -9979,6 +10241,37 @@ function renderDuplicatesView(cs) {
 
 /* ==================== TRASH (VERIFIED MOVE) & EXPORT ==================== */
 async function moveFilesToTrash(recs) {
+  if (isDesktop()) {
+    const targets = (recs || []).filter(r => r && !r.trashed);
+    if (!targets.length) return;
+    let moved = 0, failed = 0;
+    const showProg = targets.length >= 3;
+    if (showProg) WinProgress.start({ title: `Moving ${fmtNum(targets.length)} item(s) to _Trash`, total: targets.length, detail: 'Starting…' });
+    for (let i = 0; i < targets.length; i++) {
+      const rec = targets[i];
+      if (showProg) {
+        WinProgress.update({ done: i + 1, total: targets.length, detail: rec.name });
+        setTaskDock(true, 'Moving to _Trash', `${i + 1} / ${targets.length} · ${rec.name}`, ((i + 1) / targets.length) * 100, null, rec.id);
+      }
+      try {
+        const res = await window.pywebview.api.move_to_local_trash(rec.id);
+        if (res && res.ok) {
+          rec.trashed = true;
+          rec.trashPath = res.trashPath || `_Trash/${rec.relPath}`;
+          moved++;
+        } else {
+          failed++;
+        }
+      } catch (_) { failed++; }
+    }
+    if (showProg) { setTaskDock(false); WinProgress.finish(`Moved ${fmtNum(moved)} item(s) to _Trash`); }
+    state.selectedIds.clear();
+    syncSelectionBar();
+    updateNavCounts();
+    refreshAllUI(false);
+    toast(`Moved ${fmtNum(moved)} item(s) to _Trash${failed ? ` (${failed} failed)` : ''}.`, failed ? 5500 : 3800);
+    return;
+  }
   let moved = 0, failed = 0, readOnlySkipped = 0;
   for (const rec of recs) {
     if (rec.trashed) continue;
@@ -10036,6 +10329,31 @@ async function moveFilesToTrash(recs) {
 }
 
 async function restoreFromTrash(recs) {
+  if (isDesktop()) {
+    if (typeof window.pywebview.api.restore_from_local_trash !== 'function') return toast('Update photoshelf_app.py to restore from _Trash.');
+    const targets = (recs || []).filter(r => r && r.trashed);
+    if (!targets.length) return;
+    let okCnt = 0, failed = 0;
+    const showProg = targets.length >= 3;
+    if (showProg) WinProgress.start({ title: `Restoring ${fmtNum(targets.length)} item(s) from _Trash`, total: targets.length, detail: 'Starting…' });
+    for (let i = 0; i < targets.length; i++) {
+      const rec = targets[i];
+      if (showProg) {
+        WinProgress.update({ done: i + 1, total: targets.length, detail: rec.name });
+        setTaskDock(true, 'Restoring from _Trash', `${i + 1} / ${targets.length} · ${rec.name}`, ((i + 1) / targets.length) * 100, null, rec.id);
+      }
+      try {
+        const ok = await window.pywebview.api.restore_from_local_trash(rec.id);
+        if (ok) { rec.trashed = false; rec.trashPath = null; okCnt++; }
+        else failed++;
+      } catch (_) { failed++; }
+    }
+    if (showProg) { setTaskDock(false); WinProgress.finish(`Restored ${fmtNum(okCnt)} item(s)`); }
+    updateNavCounts();
+    refreshAllUI(false);
+    toast(`Restored ${fmtNum(okCnt)} item(s)${failed ? ` (${failed} failed)` : ''}.`);
+    return;
+  }
   let okCnt = 0, readOnlySkipped = 0;
   for (const rec of recs) {
     if (!rec.trashed || !rec.trashPath) continue;
@@ -10095,6 +10413,30 @@ function renderTrashView(cs, trashed) {
 
 async function exportFilesToFolder(items, label) {
   if (!items.length) return toast('No files to export.');
+  if (isDesktop()) {
+    if (typeof window.pywebview.api.pick_export_folder !== 'function') return toast('Update photoshelf_app.py to use Export Folder.');
+    const destDir = await window.pywebview.api.pick_export_folder();
+    if (!destDir) return;
+    const safeDir = label.replace(/[\\/:*?"<>|]/g, '_').trim() || 'Export';
+    let copied = 0, skipped = 0, failed = 0, cancelled = false;
+    WinProgress.start({ title: `Exporting to "${safeDir}"`, total: items.length, detail: 'Starting copy…', onCancel: () => { cancelled = true; } });
+    for (let i = 0; i < items.length; i++) {
+      if (cancelled) break;
+      const r = items[i];
+      setTaskDock(true, `Exporting ${safeDir}`, `${i + 1} / ${items.length} · ${r.name}`, ((i + 1) / items.length) * 100, () => { cancelled = true; }, r.id);
+      WinProgress.update({ done: i + 1, total: items.length, detail: `Item: ${r.name}` });
+      try {
+        const st = await window.pywebview.api.export_single_file(r.id, destDir, safeDir);
+        if (st === 'copied') copied++;
+        else if (st === 'skipped') skipped++;
+        else failed++;
+      } catch (_) { failed++; }
+    }
+    setTaskDock(false);
+    WinProgress.finish(cancelled ? 'Export stopped' : `Exported ${fmtNum(copied)} file(s)`);
+    toast(`Exported ${fmtNum(copied)} file(s) to "${safeDir}"${skipped ? `, ${skipped} skipped` : ''}${failed ? `, ${failed} failed` : ''}.`);
+    return;
+  }
   if (!window.showDirectoryPicker) return toast('Export requires File System Access API in Chrome/Edge.');
   try {
     const destRoot = await window.showDirectoryPicker({ mode: 'readwrite' });
@@ -10104,7 +10446,7 @@ async function exportFilesToFolder(items, label) {
     WinProgress.start({ title: `Exporting to "${safeDir}"`, total: items.length, detail: 'Starting copy…' });
     for (let i = 0; i < items.length; i++) {
       const r = items[i];
-      setTaskDock(true, `Exporting ${safeDir}`, `${i + 1} / ${items.length} · ${r.name}`, ((i + 1) / items.length) * 100);
+      setTaskDock(true, `Exporting ${safeDir}`, `${i + 1} / ${items.length} · ${r.name}`, ((i + 1) / items.length) * 100, null, r.id);
       WinProgress.update({ done: i + 1, total: items.length, detail: `Item: ${r.name}` });
       try {
         const src = await getFileFromRec(r, true);
@@ -10649,7 +10991,7 @@ function renderLightboxInfo() {
       <div class="info-kv">
         <span>Name</span><span>${escHtml(rec.name)}</span>
         <span>Source</span><span>${escHtml(rootName)}</span>
-        <span>Folder</span><span><code>${escHtml(rec.folder)}</code> <button type="button" class="btn-sm btn-outline" id="lbOpenFolder" style="height:20px;padding:0 6px;font-size:10.5px;margin-left:4px;">Open Day</button></span>
+        <span>Folder</span><span><code>${escHtml(rec.folder)}</code> <button type="button" class="btn-sm btn-outline" id="lbOpenFolder" style="height:20px;padding:0 6px;font-size:10.5px;margin-left:4px;">Open Day</button>${isDesktop() ? ` <button type="button" class="btn-sm btn-outline" id="lbShowExplorer" style="height:20px;padding:0 6px;font-size:10.5px;margin-left:4px;">Explorer</button>` : ''}</span>
         <span>Date</span><span>${fmtDateTime(rec.dateTaken)} <em style="color:var(--text-dim)">(${escHtml(rec.dateSource)})</em></span>
         <span>Size</span><span>${fmtBytes(rec.size)}</span>
         ${rec.width ? `<span>Dimensions</span><span>${rec.width} × ${rec.height}</span>` : ''}
@@ -10661,7 +11003,7 @@ function renderLightboxInfo() {
     <div class="info-block">
       <div class="info-label"><span>Place</span><span style="display:inline-flex;gap:4px;"><button class="btn-sm btn-outline" id="lbEditPlace" style="height:22px;padding:0 7px;font-size:11px;">Edit Place</button>${rec.lat !== null && rec.lon !== null ? `<button class="btn-sm btn-outline" id="lbSetPin" style="height:22px;padding:0 7px;font-size:11px;">Set Pin</button>` : ''}</span></div>
       ${rec.place ? `<button class="chip active" id="lbPlaceChip" style="width:fit-content;">📍 ${escHtml(rec.place.label)}${rec.place.distKm > 1 ? ` (~${rec.place.distKm} km)` : ''}</button>${rec.place.originalCity && rec.place.originalCity !== rec.place.city ? `<span style="font-size:11px;color:var(--text-dim);">EXIF/GeoNames: ${escHtml(rec.place.originalCity)} (merged)</span>` : ''}`
-        : `<span style="font-size:12px;color:var(--text-muted);">${rec.lat !== null && rec.lon !== null ? `${rec.lat.toFixed(4)}, ${rec.lon.toFixed(4)} (no city DB cached yet)` : 'No GPS / XMP location'}</span>`}
+        : `<span style="font-size:12px;color:var(--text-muted);">${typeof rec.lat === 'number' && typeof rec.lon === 'number' ? `${rec.lat.toFixed(4)}, ${rec.lon.toFixed(4)} (no city DB cached yet)` : 'No GPS / XMP location'}</span>`}
     </div>
 
     <div class="info-block">
@@ -10735,6 +11077,7 @@ function renderLightboxInfo() {
     );
   };
 
+  if ($('lbShowExplorer')) $('lbShowExplorer').onclick = () => { window.pywebview.api.open_in_explorer(rec.id); };
   if ($('lbOpenFolder')) $('lbOpenFolder').onclick = () => {
     const targetId = rec.id;
     const dk = dayKey(rec.dateTaken);
@@ -11103,17 +11446,19 @@ async function loadStateFromDB() {
     await DB.put('roots', lr);
   }
 
-  for (const r of roots) {
-    r.status = 'permission';
-    r.accessMode = null;
-    if (r.photoDataUrl) r.photoDataUrl = String(r.photoDataUrl);
-    state.rootsById.set(r.rootId, r);
-    ensureRootPermission(r, false, false).then(async ok => {
-      if (ok) await probeRootAccessible(r);
-      renderSidebarSources();
-      if (state.view === 'folders') renderFoldersView($('contentScroll'));
-      updateBgFaceDock('');
-    });
+  if (!isDesktop()) {
+    for (const r of roots) {
+      r.status = 'permission';
+      r.accessMode = null;
+      if (r.photoDataUrl) r.photoDataUrl = String(r.photoDataUrl);
+      state.rootsById.set(r.rootId, r);
+      ensureRootPermission(r, false, false).then(async ok => {
+        if (ok) await probeRootAccessible(r);
+        renderSidebarSources();
+        if (state.view === 'folders') renderFoldersView($('contentScroll'));
+        updateBgFaceDock('');
+      });
+    }
   }
   for (const f of files) {
     if (!f.rootId) f.rootId = 'legacy';
@@ -11217,7 +11562,7 @@ function wireUI() {
   $('selClear').onclick = () => { state.selectedIds.clear(); syncSelectionBar(); refreshAllUI(false); };
 
   // Clickable scanning docks -> live thumbnail feed modal
-  $('taskDock').onclick = () => openScanFeedModal('folder');
+  $('taskDock').onclick = () => openScanFeedModal(state.faceScanActive ? 'face' : 'folder');
   $('bgFaceDock').onclick = () => openScanFeedModal('face');
 
   // Decoupled Background Face Dock controls (stopPropagation so dock modal doesn't open)
