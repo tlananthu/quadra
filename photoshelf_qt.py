@@ -175,7 +175,7 @@ except ImportError:
     pdfium = None
     HAS_PDFIUM = False
 
-APP_VERSION = 'v23 Qt'
+APP_VERSION = 'v24 Qt'
 IMAGE_EXTS = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif', 'tif', 'tiff'}
 VIDEO_EXTS = {'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', '3gp', 'mts', 'm2ts'}
 PDF_EXTS = {'pdf'}
@@ -3731,8 +3731,8 @@ class PeopleListDelegate(QStyledItemDelegate):
 class PeopleFacesView(QAbstractScrollArea):
     '''60 FPS virtualized right-side Picasa face grid:
     - Shows ALL confirmed + suggested faces (never hides confirmed photos), sorted highest match -> lowest match
-    - Only retains Cross (✕) on thumbnail (no tick mark, no checkboxes)
-    - Single click selects face thumbnail; double click opens photo inline'''
+    - Only retains Cross (✕) on thumbnail + inline % match people dropdown (no tick mark, no checkboxes)
+    - Single click selects, drag-and-select marquee multi-selects (like Explorer), double click opens inline'''
     open_face = Signal(dict)
     reject_face = Signal(dict)
     reassign_dropdown_requested = Signal(object, dict)
@@ -3761,6 +3761,18 @@ class PeopleFacesView(QAbstractScrollArea):
         self._pad = 14
         self._hover_key = None  # (idx, part)
 
+        # Rubber-band drag-select (marquee) state
+        self._press_pos_vp = None
+        self._press_pos_doc = None
+        self._drag_cur_doc = None
+        self._drag_last_vp = None
+        self._drag_active = False
+        self._drag_mods = Qt.KeyboardModifier.NoModifier
+        self._drag_base_sel = set()
+        self._drag_scroll_timer = QTimer(self)
+        self._drag_scroll_timer.setInterval(25)
+        self._drag_scroll_timer.timeout.connect(self._on_drag_autoscroll)
+
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.viewport().setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -3769,8 +3781,18 @@ class PeopleFacesView(QAbstractScrollArea):
         self.face_cache.ready.connect(lambda _k: self.viewport().update())
         self.thumb_cache.ready.connect(lambda _k: self.viewport().update())
 
+    def _reset_drag_state(self):
+        self._drag_scroll_timer.stop()
+        self._press_pos_vp = None
+        self._press_pos_doc = None
+        self._drag_cur_doc = None
+        self._drag_last_vp = None
+        self._drag_active = False
+        self._drag_base_sel = set()
+
     def set_data(self, person_name, all_items, is_ignored=False, reset_scroll=True):
         prev = self.verticalScrollBar().value()
+        self._reset_drag_state()
         self.person_name = person_name or ''
         self.is_ignored_person = bool(is_ignored)
         self.items = list(all_items or [])
@@ -4027,10 +4049,99 @@ class PeopleFacesView(QAbstractScrollArea):
                 else:
                     p.setPen(sub_col)
                     p.drawText(score_r, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, f'{pct}% match')
+
+        # Draw translucent Windows-Explorer-style drag-selection box
+        if self._drag_active and self._press_pos_doc is not None and self._drag_cur_doc is not None:
+            p1 = QPoint(self._press_pos_doc.x(), self._press_pos_doc.y() - scroll_y)
+            p2 = QPoint(self._drag_cur_doc.x(), self._drag_cur_doc.y() - scroll_y)
+            rb_r = QRect(p1, p2).normalized()
+            rb_fill = QColor(99, 145, 255, 48) if self.dark_theme else QColor(37, 99, 235, 38)
+            p.setBrush(rb_fill)
+            p.setPen(QPen(accent, 1.5))
+            p.drawRect(rb_r)
         p.end()
 
+    def _update_drag_selection(self, vp_pos):
+        scroll_y = self.verticalScrollBar().value()
+        vp_w = self.viewport().width()
+        cx = max(0, min(vp_w, vp_pos.x()))
+        cy = max(0, min(max(self._total_h, self.viewport().height()), vp_pos.y() + scroll_y))
+        self._drag_cur_doc = QPoint(cx, cy)
+
+        sel_doc_r = QRect(self._press_pos_doc, self._drag_cur_doc).normalized()
+        hit_ids = set()
+        last_hit_idx = -1
+        for row in self._rows:
+            if row['type'] != 'tiles':
+                continue
+            if row['y'] + row['h'] < sel_doc_r.top():
+                continue
+            if row['y'] > sel_doc_r.bottom():
+                break
+            for col, item in enumerate(row['items']):
+                tx = self._pad + col * (self._cell + self._gap)
+                card_r, _, _, _ = self._tile_rects(tx, row['y'])
+                if card_r.intersects(sel_doc_r):
+                    hit_ids.add(item['faceId'])
+                    last_hit_idx = row['start'] + col
+
+        ctrl = bool(self._drag_mods & Qt.KeyboardModifier.ControlModifier)
+        shift = bool(self._drag_mods & Qt.KeyboardModifier.ShiftModifier)
+        if ctrl:
+            new_sel = self._drag_base_sel ^ hit_ids
+        elif shift:
+            new_sel = self._drag_base_sel | hit_ids
+        else:
+            new_sel = hit_ids
+
+        changed = (new_sel != self.selected_face_ids)
+        if changed:
+            self.selected_face_ids = new_sel
+            if last_hit_idx >= 0:
+                self.last_sel_idx = last_hit_idx
+            elif not new_sel:
+                self.last_sel_idx = -1
+            self.selection_changed.emit()
+        self.viewport().update()
+
+    def _on_drag_autoscroll(self):
+        if not self._drag_active or self._drag_last_vp is None:
+            self._drag_scroll_timer.stop()
+            return
+        y = self._drag_last_vp.y()
+        vp_h = self.viewport().height()
+        margin = 28
+        delta = 0
+        if y < margin:
+            delta = -max(6, int((margin - y) * 0.85))
+        elif y > vp_h - margin:
+            delta = max(6, int((y - (vp_h - margin)) * 0.85))
+        if delta != 0:
+            sb = self.verticalScrollBar()
+            old_v = sb.value()
+            new_v = max(sb.minimum(), min(sb.maximum(), old_v + delta))
+            if new_v != old_v:
+                sb.setValue(new_v)
+                self._update_drag_selection(self._drag_last_vp)
+
     def mouseMoveEvent(self, event):
-        idx, part, item = self._hit_test(event.position().toPoint())
+        pos = event.position().toPoint()
+        if self._press_pos_vp is not None and (event.buttons() & Qt.MouseButton.LeftButton):
+            if not self._drag_active:
+                dist = abs(pos.x() - self._press_pos_vp.x()) + abs(pos.y() - self._press_pos_vp.y())
+                if dist >= 6:
+                    self._drag_active = True
+                    self._hover_key = None
+                    self.viewport().setCursor(Qt.CursorShape.ArrowCursor)
+                    self.viewport().setToolTip('')
+                    if not self._drag_scroll_timer.isActive():
+                        self._drag_scroll_timer.start()
+            if self._drag_active:
+                self._drag_last_vp = pos
+                self._update_drag_selection(pos)
+                return
+
+        idx, part, item = self._hit_test(pos)
         new_k = (idx, part) if part else None
         if new_k != self._hover_key:
             self._hover_key = new_k
@@ -4043,14 +4154,23 @@ class PeopleFacesView(QAbstractScrollArea):
                 self.viewport().setToolTip('Choose a person to reassign this face immediately')
             elif item:
                 pct = int(round(max(0.0, min(1.0, float(item.get('matchScore', 1.0)))) * 100))
-                self.viewport().setToolTip(f"{item['file']['name']} ({pct}% match)\n{fmt_datetime(item['file'].get('dateTaken'))}\nSingle-click to select · Double-click to open")
+                self.viewport().setToolTip(f"{item['file']['name']} ({pct}% match)\n{fmt_datetime(item['file'].get('dateTaken'))}\nClick or drag to select · Double-click to open")
         else:
             self.viewport().setCursor(Qt.CursorShape.ArrowCursor)
             self.viewport().setToolTip('')
         super().mouseMoveEvent(event)
 
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and self._press_pos_vp is not None:
+            was_drag = self._drag_active
+            self._reset_drag_state()
+            if was_drag:
+                self.viewport().setCursor(Qt.CursorShape.ArrowCursor)
+                self.viewport().update()
+        super().mouseReleaseEvent(event)
+
     def leaveEvent(self, event):
-        if self._hover_key is not None:
+        if not self._drag_active and self._hover_key is not None:
             self._hover_key = None
             self.viewport().update()
         super().leaveEvent(event)
@@ -4059,6 +4179,7 @@ class PeopleFacesView(QAbstractScrollArea):
         pos = event.position().toPoint()
         idx, part, item = self._hit_test(pos)
         if event.button() == Qt.MouseButton.RightButton and item:
+            self._reset_drag_state()
             if item['faceId'] not in self.selected_face_ids:
                 self.selected_face_ids = {item['faceId']}
                 self.last_sel_idx = idx
@@ -4068,20 +4189,35 @@ class PeopleFacesView(QAbstractScrollArea):
             return
         if event.button() != Qt.MouseButton.LeftButton:
             return
-        if not item:
-            self.clear_selection()
-            return
         if part == 'cross':
+            self._reset_drag_state()
             self.reject_face.emit(item)
             return
         if part == 'dropdown':
+            self._reset_drag_state()
             gpos = self._item_dropdown_global_pos(idx)
             self.reassign_dropdown_requested.emit(gpos, item)
             return
-        # Single click selects the face photo (Ctrl toggles, Shift range-selects)
+
+        # Prepare potential drag-select marquee (works starting from empty space OR any tile)
         mods = event.modifiers()
         shift = bool(mods & Qt.KeyboardModifier.ShiftModifier)
         ctrl = bool(mods & Qt.KeyboardModifier.ControlModifier)
+        scroll_y = self.verticalScrollBar().value()
+        self._drag_base_sel = set(self.selected_face_ids)
+        self._press_pos_vp = pos
+        self._press_pos_doc = QPoint(pos.x(), pos.y() + scroll_y)
+        self._drag_cur_doc = QPoint(pos.x(), pos.y() + scroll_y)
+        self._drag_last_vp = pos
+        self._drag_mods = mods
+        self._drag_active = False
+
+        if not item:
+            if not (ctrl or shift):
+                self.clear_selection()
+            return
+
+        # Instant single-click selection (Ctrl toggles, Shift range-selects)
         fid = item['faceId']
         if shift and self.last_sel_idx >= 0:
             a, b = min(self.last_sel_idx, idx), max(self.last_sel_idx, idx)
@@ -4100,6 +4236,7 @@ class PeopleFacesView(QAbstractScrollArea):
 
     def mouseDoubleClickEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
+            self._reset_drag_state()
             idx, part, item = self._hit_test(event.position().toPoint())
             if item and part in ('img', 'card'):
                 self.open_face.emit(item)
@@ -4107,6 +4244,20 @@ class PeopleFacesView(QAbstractScrollArea):
         super().mouseDoubleClickEvent(event)
 
     def keyPressEvent(self, event):
+        if (event.modifiers() & Qt.KeyboardModifier.ControlModifier) and event.key() == Qt.Key.Key_A:
+            if self.items:
+                self.selected_face_ids = {it['faceId'] for it in self.items}
+                self.last_sel_idx = len(self.items) - 1
+                self.viewport().update()
+                self.selection_changed.emit()
+            return
+        if event.key() == Qt.Key.Key_Escape:
+            if self._drag_active:
+                self._reset_drag_state()
+                self.viewport().update()
+            else:
+                self.clear_selection()
+            return
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             if 0 <= self.last_sel_idx < len(self.items) and self.items[self.last_sel_idx]['faceId'] in self.selected_face_ids:
                 self.open_face.emit(self.items[self.last_sel_idx])
