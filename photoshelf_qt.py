@@ -72,7 +72,7 @@ except ImportError:
     pdfium = None
     HAS_PDFIUM = False
 
-APP_VERSION = 'v15 Qt'
+APP_VERSION = 'v16 Qt'
 IMAGE_EXTS = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif', 'tif', 'tiff'}
 VIDEO_EXTS = {'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', '3gp', 'mts', 'm2ts'}
 PDF_EXTS = {'pdf'}
@@ -90,6 +90,63 @@ for _d in (THUMB_DIR, FACE_DIR, MODEL_DIR, GEO_DIR, MAP_TILE_DIR):
     os.makedirs(_d, exist_ok=True)
 
 THUMB_SEM = threading.Semaphore(4)
+HDD_SEM = threading.Semaphore(1)
+HDD_MODE = False
+
+
+def set_hdd_mode(enabled):
+    global HDD_MODE
+    HDD_MODE = bool(enabled)
+
+
+def safe_trash_dest(root_path, rel_path):
+    dst = os.path.normpath(os.path.join(root_path, '_Trash', rel_path))
+    if not os.path.exists(dst):
+        return f'_Trash/{rel_path}', dst
+    base_rel, ext = os.path.splitext(rel_path)
+    n = 1
+    while True:
+        cand_rel = f'_Trash/{base_rel}_{n}{ext}'
+        cand_abs = os.path.normpath(os.path.join(root_path, cand_rel))
+        if not os.path.exists(cand_abs):
+            return cand_rel, cand_abs
+        n += 1
+
+
+def _escape_like(text):
+    return text.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
+
+
+def _scope_sql_clause(root_id='all', subfolder=''):
+    clauses = []
+    params = []
+    if root_id and root_id != 'all':
+        clauses.append('f.rootId = ?')
+        params.append(root_id)
+    sub = (subfolder or '').replace('\\', '/').strip().strip('/')
+    if sub:
+        clauses.append("(f.folder = ? OR f.folder LIKE ? ESCAPE '\\')")
+        params.append(sub)
+        params.append(_escape_like(sub) + '/%')
+    return clauses, params
+
+
+def _partial_fingerprint(full_path, size, sample=65536):
+    """Fast 192 KB fingerprint (head + middle + tail) to reject non-duplicate huge files without full reads."""
+    try:
+        hasher = hashlib.sha256()
+        with open(full_path, 'rb') as f:
+            head = f.read(sample)
+            hasher.update(head)
+            if size > sample * 2:
+                f.seek(max(0, size // 2 - sample // 2))
+                hasher.update(f.read(sample))
+            if size > sample:
+                f.seek(max(0, size - sample))
+                hasher.update(f.read(sample))
+        return hasher.hexdigest()
+    except Exception:
+        return None
 
 # Offline AI model URLs (downloaded once on demand & cached in Documents/PhotoShelf_Data/models)
 YUNET_URL = 'https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx'
@@ -522,8 +579,13 @@ def make_video_thumb(full_path, thumb_path):
 
 
 
-def extract_pdf_text(full_path, max_pages=6, max_chars=4000):
+def extract_pdf_text(full_path, max_pages=6, max_chars=4000, max_mb=100):
     if not HAS_PYPDF or not full_path or not os.path.isfile(full_path):
+        return ''
+    try:
+        if max_mb > 0 and os.path.getsize(full_path) > max_mb * 1024 * 1024:
+            return ''
+    except OSError:
         return ''
     try:
         reader = PdfReader(full_path)
@@ -584,20 +646,21 @@ def ensure_thumb_file(file_id, full_path):
     if not full_path or not os.path.isfile(full_path):
         return None
     ext = os.path.splitext(full_path)[1].lstrip('.').lower()
+    sem = HDD_SEM if HDD_MODE else THUMB_SEM
     if ext in VIDEO_EXTS:
-        with THUMB_SEM:
+        with sem:
             if os.path.exists(tpath):
                 return tpath
             return make_video_thumb(full_path, tpath)
     if ext in PDF_EXTS:
-        with THUMB_SEM:
+        with sem:
             if os.path.exists(tpath):
                 return tpath
             return make_pdf_thumb(full_path, tpath)
     if ext not in IMAGE_EXTS:
         return None
     try:
-        with THUMB_SEM:
+        with sem:
             if os.path.exists(tpath):
                 return tpath
             with Image.open(full_path) as img:
@@ -889,6 +952,9 @@ class ThumbCache(QObject):
             self._cache.popitem(last=False)
         self.ready.emit(file_id)
 
+    def set_hdd_mode(self, enabled):
+        self._pool.setMaxThreadCount(1 if enabled else 4)
+
     def clear_pending(self):
         self._pool.clear()
         self._pending.clear()
@@ -931,6 +997,7 @@ class ScanWorker(QThread):
 
             self.progress.emit(f'Scanning {root_name}', 'Listing files...', 0, 0, '')
             found = []
+            walk_last = [time.monotonic()]
 
             def walk(cur_dir, rel_prefix):
                 if self._cancel:
@@ -951,6 +1018,14 @@ class ScanWorker(QThread):
                                     continue
                                 rel_path = f'{rel_prefix}/{entry.name}' if rel_prefix else entry.name
                                 found.append((entry.path, rel_path, entry.name, rel_prefix or '/', ext))
+                                now_w = time.monotonic()
+                                if now_w - walk_last[0] >= 0.35:
+                                    walk_last[0] = now_w
+                                    self.progress.emit(
+                                        f'Listing {root_name}',
+                                        f'Found {fmt_num(len(found))} media file(s)... ({rel_prefix or "/"})',
+                                        0, 0, ''
+                                    )
                 except PermissionError:
                     pass
 
@@ -999,13 +1074,12 @@ class ScanWorker(QThread):
                     continue
 
                 if name.lower().startswith('.trash'):
-                    trash_rel = f'_Trash/{rel_path}'
-                    dst = os.path.normpath(os.path.join(root_path, '_Trash', rel_path))
+                    trash_rel, dst = safe_trash_dest(root_path, rel_path)
                     try:
                         os.makedirs(os.path.dirname(dst), exist_ok=True)
                         shutil.move(full_path, dst)
                         mtime_ms = int(st.st_mtime * 1000)
-                        ftype = 'video' if ext in VIDEO_EXTS else 'image'
+                        ftype = 'pdf' if ext in PDF_EXTS else ('video' if ext in VIDEO_EXTS else 'image')
                         with get_db() as conn:
                             conn.execute('''
                                 INSERT INTO files
@@ -1052,7 +1126,9 @@ class ScanWorker(QThread):
                     ))
                     added += 1
 
-                if len(batch) >= 40:
+                now = time.monotonic()
+                batch_limit = 50 if (total_added + added) <= 200 else 500
+                if len(batch) >= batch_limit or (batch and (now - last_emit) >= 3.0):
                     live_items = [{
                         'id': b[0], 'rootId': b[1], 'relPath': b[2], 'name': b[3], 'folder': b[4],
                         'ext': b[5], 'type': b[6], 'size': b[7], 'lastModified': b[8], 'dateTaken': b[9],
@@ -1066,10 +1142,16 @@ class ScanWorker(QThread):
                     flush()
                     self.batch_added.emit(live_items)
 
-                now = time.monotonic()
-                if idx == 1 or idx == total or (now - last_emit) >= 0.16:
+                emit_gap = 0.6 if HDD_MODE else 0.25
+                if idx == 1 or idx == total or (now - last_emit) >= emit_gap:
                     last_emit = now
-                    tpath = ensure_thumb_file(fid, full_path)
+                    existing_tp = thumb_path_for(fid)
+                    if os.path.exists(existing_tp):
+                        tpath = existing_tp
+                    elif ext in IMAGE_EXTS:
+                        tpath = ensure_thumb_file(fid, full_path)
+                    else:
+                        tpath = ''
                     self.progress.emit(
                         f'Scanning {root_name}',
                         f'{fmt_num(idx)} / {fmt_num(total)} · +{fmt_num(added)} new · {name}',
@@ -1139,7 +1221,7 @@ class ThumbPregenWorker(QThread):
                     f'{fmt_num(idx)} / {fmt_num(total)} · {kind}: {r["name"]}',
                     idx, total, tpath or ''
                 )
-            time.sleep(0.005)
+            time.sleep(0.025 if HDD_MODE else 0.003)
 
         self.finished_pregen.emit(generated)
 
@@ -1239,11 +1321,15 @@ class FaceScanWorker(QThread):
     progress = Signal(str, str, int, int, str)
     finished_faces = Signal(str)
 
-    def __init__(self, threshold=0.38, rescan=False, gentle_delay=0.0):
+    def __init__(self, threshold=0.38, rescan=False, gentle_delay=0.0, scope_root='all', scope_subfolder='', max_files=0, max_mb=50):
         super().__init__()
         self.threshold = threshold
         self.rescan = rescan
         self.gentle_delay = gentle_delay
+        self.scope_root = scope_root
+        self.scope_subfolder = scope_subfolder
+        self.max_files = int(max_files or 0)
+        self.max_mb = int(max_mb or 0)
         self._cancel = False
 
     def cancel(self):
@@ -1274,16 +1360,30 @@ class FaceScanWorker(QThread):
 
         with get_db() as conn:
             if self.rescan:
-                conn.execute('UPDATE files SET faceScanned = 0')
-                conn.execute('DELETE FROM faces')
-                conn.execute('DELETE FROM people')
-            rows = conn.execute('''
-                SELECT f.id, f.name, r.path AS rootPath, f.relPath
+                s_cl, s_pr = _scope_sql_clause(self.scope_root, self.scope_subfolder)
+                if s_cl:
+                    sql_reset = f"SELECT f.id FROM files f WHERE f.type = 'image' AND {' AND '.join(s_cl)}"
+                    reset_ids = [x['id'] for x in conn.execute(sql_reset, s_pr).fetchall()]
+                    if reset_ids:
+                        conn.executemany('UPDATE files SET faceScanned = 0 WHERE id = ?', [(i,) for i in reset_ids])
+                        conn.executemany('DELETE FROM faces WHERE fileId = ?', [(i,) for i in reset_ids])
+                else:
+                    conn.execute('UPDATE files SET faceScanned = 0')
+                    conn.execute('DELETE FROM faces')
+                    conn.execute('DELETE FROM people')
+            where_parts = ["f.trashed = 0", "f.type = 'image'", "COALESCE(f.faceScanned, 0) = 0"]
+            params = []
+            s_cl, s_pr = _scope_sql_clause(self.scope_root, self.scope_subfolder)
+            where_parts.extend(s_cl)
+            params.extend(s_pr)
+            lim_sql = f' LIMIT {self.max_files}' if self.max_files > 0 else ''
+            rows = conn.execute(f'''
+                SELECT f.id, f.name, f.size, r.path AS rootPath, f.relPath
                 FROM files f
                 JOIN roots r ON r.rootId = f.rootId
-                WHERE f.trashed = 0 AND f.type = 'image' AND COALESCE(f.faceScanned, 0) = 0
-                ORDER BY f.dateTaken DESC
-            ''').fetchall()
+                WHERE {' AND '.join(where_parts)}
+                ORDER BY f.dateTaken DESC{lim_sql}
+            ''', params).fetchall()
             existing_people = conn.execute('SELECT personId, name FROM people WHERE ignored = 0').fetchall()
             existing_faces = conn.execute('SELECT personId, embedding FROM faces WHERE ignored = 0 AND personId IS NOT NULL').fetchall()
 
@@ -1345,6 +1445,9 @@ class FaceScanWorker(QThread):
                 break
             fp = os.path.normpath(os.path.join(r['rootPath'], r['relPath']))
             if not os.path.isfile(fp):
+                continue
+            if self.max_mb > 0 and (r['size'] or 0) > self.max_mb * 1024 * 1024:
+                done_files_buf.append((r['id'],))
                 continue
             try:
                 with Image.open(fp) as pil_im:
@@ -1447,9 +1550,12 @@ class ThingsScanWorker(QThread):
     progress = Signal(str, str, int, int, str)
     finished_things = Signal(str)
 
-    def __init__(self, gentle_delay=0.0):
+    def __init__(self, gentle_delay=0.0, scope_root='all', scope_subfolder='', max_files=0):
         super().__init__()
         self.gentle_delay = gentle_delay
+        self.scope_root = scope_root
+        self.scope_subfolder = scope_subfolder
+        self.max_files = int(max_files or 0)
         self._cancel = False
 
     def cancel(self):
@@ -1474,13 +1580,19 @@ class ThingsScanWorker(QThread):
             model_warn = f' (AI model offline: {e}; applied rule tags only)'
 
         with get_db() as conn:
-            rows = conn.execute('''
+            where_parts = ["f.trashed = 0", "f.type = 'image'", "COALESCE(f.thingsScanned, 0) = 0"]
+            params = []
+            s_cl, s_pr = _scope_sql_clause(self.scope_root, self.scope_subfolder)
+            where_parts.extend(s_cl)
+            params.extend(s_pr)
+            lim_sql = f' LIMIT {self.max_files}' if self.max_files > 0 else ''
+            rows = conn.execute(f'''
                 SELECT f.id, f.name, f.folder, f.ext, f.camera, f.width, f.height, f.tags, r.path AS rootPath, f.relPath
                 FROM files f
                 JOIN roots r ON r.rootId = f.rootId
-                WHERE f.trashed = 0 AND f.type = 'image' AND COALESCE(f.thingsScanned, 0) = 0
-                ORDER BY f.dateTaken DESC
-            ''').fetchall()
+                WHERE {' AND '.join(where_parts)}
+                ORDER BY f.dateTaken DESC{lim_sql}
+            ''', params).fetchall()
 
         if not rows:
             self.finished_things.emit('All photos are already scanned for things/objects.')
@@ -1559,10 +1671,13 @@ class DocScanWorker(QThread):
     progress = Signal(str, str, int, int, str)
     finished_docs = Signal(str)
 
-    def __init__(self, rescan=False, gentle_delay=0.0):
+    def __init__(self, rescan=False, gentle_delay=0.0, scope_root='all', scope_subfolder='', max_files=0):
         super().__init__()
         self.rescan = rescan
         self.gentle_delay = gentle_delay
+        self.scope_root = scope_root
+        self.scope_subfolder = scope_subfolder
+        self.max_files = int(max_files or 0)
         self._cancel = False
 
     def cancel(self):
@@ -1570,15 +1685,24 @@ class DocScanWorker(QThread):
 
     def run(self):
         with get_db() as conn:
+            s_cl, s_pr = _scope_sql_clause(self.scope_root, self.scope_subfolder)
             if self.rescan:
-                conn.execute('UPDATE files SET docScanned = 0')
-            rows = conn.execute('''
+                if s_cl:
+                    conn.execute(f"UPDATE files SET docScanned = 0 WHERE id IN (SELECT f.id FROM files f WHERE f.type = 'image' AND {' AND '.join(s_cl)})", s_pr)
+                else:
+                    conn.execute('UPDATE files SET docScanned = 0')
+            where_parts = ["f.trashed = 0", "f.type = 'image'", "COALESCE(f.docScanned, 0) = 0"]
+            params = []
+            where_parts.extend(s_cl)
+            params.extend(s_pr)
+            lim_sql = f' LIMIT {self.max_files}' if self.max_files > 0 else ''
+            rows = conn.execute(f'''
                 SELECT f.id, f.name, f.folder, f.ext, f.camera, f.width, f.height, f.tags, COALESCE(f.ocrText, '') AS ocrText, r.path AS rootPath, f.relPath
                 FROM files f
                 JOIN roots r ON r.rootId = f.rootId
-                WHERE f.trashed = 0 AND f.type = 'image' AND COALESCE(f.docScanned, 0) = 0
-                ORDER BY f.dateTaken DESC
-            ''').fetchall()
+                WHERE {' AND '.join(where_parts)}
+                ORDER BY f.dateTaken DESC{lim_sql}
+            ''', params).fetchall()
             face_files = {
                 r['fileId'] for r in conn.execute('SELECT DISTINCT fileId FROM faces WHERE ignored = 0').fetchall()
             }
@@ -1649,10 +1773,15 @@ class OcrScanWorker(QThread):
     progress = Signal(str, str, int, int, str)
     finished_ocr = Signal(str)
 
-    def __init__(self, rescan=False, gentle_delay=0.0):
+    def __init__(self, rescan=False, gentle_delay=0.0, scope_root='all', scope_subfolder='', max_files=0, docs_only=True, max_mb=50):
         super().__init__()
         self.rescan = rescan
         self.gentle_delay = gentle_delay
+        self.scope_root = scope_root
+        self.scope_subfolder = scope_subfolder
+        self.max_files = int(max_files or 0)
+        self.docs_only = bool(docs_only)
+        self.max_mb = int(max_mb or 0)
         self._cancel = False
 
     def cancel(self):
@@ -1672,15 +1801,26 @@ class OcrScanWorker(QThread):
                 ocr_engine = None
 
         with get_db() as conn:
+            s_cl, s_pr = _scope_sql_clause(self.scope_root, self.scope_subfolder)
             if self.rescan:
-                conn.execute('UPDATE files SET ocrScanned = 0')
-            rows = conn.execute('''
-                SELECT f.id, f.name, f.type, f.tags, r.path AS rootPath, f.relPath
+                if s_cl:
+                    conn.execute(f"UPDATE files SET ocrScanned = 0 WHERE id IN (SELECT f.id FROM files f WHERE f.type IN ('image', 'pdf') AND {' AND '.join(s_cl)})", s_pr)
+                else:
+                    conn.execute('UPDATE files SET ocrScanned = 0')
+            where_parts = ["f.trashed = 0", "f.type IN ('image', 'pdf')", "COALESCE(f.ocrScanned, 0) = 0"]
+            if self.docs_only:
+                where_parts.append('''(f.type = 'pdf' OR f.tags LIKE '%"document"%' OR f.tags LIKE '%"screenshot"%' OR f.tags LIKE '%"id_document"%')''')
+            params = []
+            where_parts.extend(s_cl)
+            params.extend(s_pr)
+            lim_sql = f' LIMIT {self.max_files}' if self.max_files > 0 else ''
+            rows = conn.execute(f'''
+                SELECT f.id, f.name, f.type, f.size, f.tags, r.path AS rootPath, f.relPath
                 FROM files f
                 JOIN roots r ON r.rootId = f.rootId
-                WHERE f.trashed = 0 AND f.type IN ('image', 'pdf') AND COALESCE(f.ocrScanned, 0) = 0
-                ORDER BY f.dateTaken DESC
-            ''').fetchall()
+                WHERE {' AND '.join(where_parts)}
+                ORDER BY f.dateTaken DESC{lim_sql}
+            ''', params).fetchall()
 
         if not rows:
             self.finished_ocr.emit('All photos & PDFs are already OCR-indexed.')
@@ -1701,6 +1841,8 @@ class OcrScanWorker(QThread):
             if os.path.isfile(fp):
                 if r['type'] == 'pdf':
                     extracted = extract_pdf_text(fp)
+                elif self.max_mb > 0 and (r['size'] or 0) > self.max_mb * 1024 * 1024:
+                    extracted = ''
                 elif ocr_engine is not None:
                     try:
                         with Image.open(fp) as im:
@@ -1865,12 +2007,46 @@ class DuplicateWorker(QThread):
             if sz > 0:
                 by_size.setdefault(sz, []).append(rec)
 
-        candidates = [r for grp in by_size.values() if len(grp) >= 2 for r in grp]
+        size_candidates = [r for grp in by_size.values() if len(grp) >= 2 for r in grp]
+        if not size_candidates:
+            self.finished_dups.emit([])
+            return
+
+        # Pass 1: Fast 192 KB partial fingerprint (head+mid+tail) to skip non-matching multi-GB videos
+        by_partial = {}
+        p_total = len(size_candidates)
+        for idx, rec in enumerate(size_candidates, 1):
+            if self._cancel:
+                break
+            sz = rec.get('size') or 0
+            if rec.get('sha256') or sz <= 196608:
+                by_partial.setdefault((sz, '__full__'), []).append(rec)
+                continue
+            rpath = self.roots_map.get(rec['rootId'], {}).get('path', '')
+            full_path = os.path.normpath(os.path.join(rpath, rec['relPath'])) if rpath else ''
+            if full_path and os.path.isfile(full_path):
+                pf = _partial_fingerprint(full_path, sz)
+                if pf:
+                    by_partial.setdefault((sz, pf), []).append(rec)
+            if idx == 1 or idx == p_total or idx % 20 == 0:
+                tpath = thumb_path_for(rec['id'])
+                self.progress.emit(
+                    'Finding Duplicates (Quick Check)',
+                    f'Fingerprinting {fmt_num(idx)} / {fmt_num(p_total)} · {rec["name"]}',
+                    idx, p_total, tpath if os.path.exists(tpath) else ''
+                )
+
+        # Keep buckets with >= 2 matching partial fingerprints OR pre-hashed / small items sharing a size
+        candidates = []
+        for (sz, pf), grp in by_partial.items():
+            if pf == '__full__' or len(grp) >= 2:
+                candidates.extend(grp)
         total = len(candidates)
         if not total:
             self.finished_dups.emit([])
             return
 
+        # Pass 2: Full SHA-256 (1 MB sequential buffer) only for likely duplicates
         by_hash = {}
         updates = []
         for idx, rec in enumerate(candidates, 1):
@@ -1884,7 +2060,7 @@ class DuplicateWorker(QThread):
                     hasher = hashlib.sha256()
                     with open(full_path, 'rb') as f:
                         while True:
-                            chunk = f.read(1024 * 256)
+                            chunk = f.read(1024 * 1024)
                             if not chunk:
                                 break
                             hasher.update(chunk)
@@ -3771,7 +3947,13 @@ class PhotoShelfWindow(QMainWindow):
         self.doc_filter = 'all'
         self.selected_people_ids = set()
         self.face_threshold = 0.38
-        self.auto_bg_ai = True
+        self.auto_bg_ai = False
+        self.hdd_mode = False
+        self.ai_scope_root = 'all'
+        self.ai_scope_subfolder = ''
+        self.ai_max_files = 0
+        self.ocr_docs_only = True
+        self.max_ai_file_mb = 50
         self._task_started_at = 0.0
         self.tasks_state = OrderedDict()
         self._progress_widgets = {}
@@ -3801,6 +3983,11 @@ class PhotoShelfWindow(QMainWindow):
         self._search_timer.setSingleShot(True)
         self._search_timer.setInterval(160)
         self._search_timer.timeout.connect(self._on_filter_changed)
+
+        self._live_scan_refresh_timer = QTimer(self)
+        self._live_scan_refresh_timer.setSingleShot(True)
+        self._live_scan_refresh_timer.timeout.connect(self._flush_live_scan_refresh)
+        self._live_scan_pending = False
 
         self.thumb_cache = ThumbCache(max_items=1200)
         self.model = PhotoListModel(self.thumb_cache, self.roots_by_id)
@@ -4153,7 +4340,7 @@ class PhotoShelfWindow(QMainWindow):
             albums = conn.execute('SELECT * FROM albums ORDER BY name ASC').fetchall()
             date_albums = conn.execute('SELECT * FROM date_albums ORDER BY createdAt DESC').fetchall()
             people = conn.execute('SELECT * FROM people ORDER BY name ASC').fetchall()
-            faces = conn.execute('SELECT * FROM faces WHERE personId IS NOT NULL').fetchall()
+            faces = conn.execute('SELECT faceId, fileId, personId, thumbPath, score, ignored, createdAt FROM faces WHERE personId IS NOT NULL').fetchall()
 
         self.roots_by_id.clear()
         for r in roots:
@@ -4215,6 +4402,26 @@ class PhotoShelfWindow(QMainWindow):
                 pass
         if 'autoBgAi' in smap:
             self.auto_bg_ai = smap['autoBgAi'] != '0'
+        if 'hddMode' in smap:
+            self.hdd_mode = smap['hddMode'] == '1'
+            set_hdd_mode(self.hdd_mode)
+            self.thumb_cache.set_hdd_mode(self.hdd_mode)
+        if 'aiScopeRoot' in smap:
+            self.ai_scope_root = smap['aiScopeRoot'] or 'all'
+        if 'aiScopeSubfolder' in smap:
+            self.ai_scope_subfolder = smap['aiScopeSubfolder'] or ''
+        if 'aiMaxFiles' in smap:
+            try:
+                self.ai_max_files = max(0, int(smap['aiMaxFiles']))
+            except Exception:
+                self.ai_max_files = 0
+        if 'ocrDocsOnly' in smap:
+            self.ocr_docs_only = smap['ocrDocsOnly'] != '0'
+        if 'maxAiFileMb' in smap:
+            try:
+                self.max_ai_file_mb = max(0, int(smap['maxAiFileMb']))
+            except Exception:
+                self.max_ai_file_mb = 50
         if 'tileSize' in smap:
             try:
                 ts = max(100, min(260, int(smap['tileSize'])))
@@ -4301,15 +4508,18 @@ class PhotoShelfWindow(QMainWindow):
             nm = p['name']
             named = not (nm.startswith('Person ') and nm[7:].isdigit())
             centroid = None
-            if with_centroids and np is not None:
+            if with_centroids and np is not None and not ignored:
                 vecs = []
-                for xf in flist[:40]:
-                    emb = xf.get('embedding')
-                    if emb:
-                        try:
-                            vecs.append(np.array(json.loads(emb), dtype=np.float32))
-                        except Exception:
-                            pass
+                with get_db() as _emb_conn:
+                    erows = _emb_conn.execute(
+                        'SELECT embedding FROM faces WHERE personId = ? AND ignored = 0 AND embedding IS NOT NULL LIMIT 40',
+                        (pid,)
+                    ).fetchall()
+                for er in erows:
+                    try:
+                        vecs.append(np.array(json.loads(er['embedding']), dtype=np.float32))
+                    except Exception:
+                        pass
                 if vecs:
                     c = np.mean(vecs, axis=0)
                     nrm = float(np.linalg.norm(c))
@@ -4535,6 +4745,7 @@ class PhotoShelfWindow(QMainWindow):
                     self.hdr_actions.addWidget(bd)
                 b_ocr = QPushButton('Scan Text (OCR)')
                 b_ocr.setObjectName('primaryBtn')
+                b_ocr.setToolTip(f'Scope: {self._ai_scope_label()} · {"Docs/PDFs only" if self.ocr_docs_only else "All photos"}')
                 b_ocr.clicked.connect(lambda: self.start_ocr_scan(rescan=False))
                 self.hdr_actions.addWidget(b_ocr)
                 b_ds = QPushButton('Scan Docs & IDs')
@@ -4910,6 +5121,8 @@ class PhotoShelfWindow(QMainWindow):
         sub = f'{fmt_num(total_act)} people · {fmt_num(len(self.faces_by_id))} faces'
         if ign_cnt:
             sub += f' · {fmt_num(ign_cnt)} ignored'
+        if self.ai_scope_root != 'all' or self.ai_scope_subfolder or self.ai_max_files > 0:
+            sub += f' · Scope: {self._ai_scope_label()}'
         self.lbl_view_sub.setText(sub)
 
         labels = {
@@ -5961,6 +6174,126 @@ class PhotoShelfWindow(QMainWindow):
         la.addLayout(r_app)
         self.page_layout.addWidget(c_app)
 
+        # 1b. Performance & 1 TB Library Controls Card
+        c_perf = QFrame()
+        c_perf.setObjectName('card')
+        lp = QVBoxLayout(c_perf)
+        lp.setContentsMargins(16, 14, 16, 14)
+        lp.setSpacing(10)
+        lp.addWidget(QLabel('<b style="font-size:15px;">Performance & Large Library (1 TB) Controls</b>'))
+        lp.addWidget(QLabel('<span style="color:#98a2b3;">Keep spinning hard drives cool and responsive by serializing reads, scoping AI scans to subfolders, and capping batch sizes per run.</span>'))
+
+        r_hdd = QHBoxLayout()
+        b_hdd = QPushButton('HDD-Friendly Reader Mode (1 thread): ON' if self.hdd_mode else 'HDD-Friendly Reader Mode (1 thread): OFF')
+        b_hdd.setObjectName('tonalBtn' if self.hdd_mode else '')
+        def _toggle_hdd():
+            self.hdd_mode = not self.hdd_mode
+            set_hdd_mode(self.hdd_mode)
+            self.thumb_cache.set_hdd_mode(self.hdd_mode)
+            with get_db() as conn:
+                conn.execute('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', ('hddMode', '1' if self.hdd_mode else '0'))
+            self.refresh_view()
+        b_hdd.clicked.connect(_toggle_hdd)
+        r_hdd.addWidget(b_hdd)
+
+        b_ocr_docs = QPushButton('OCR Docs/Screenshots/PDFs Only: ON' if self.ocr_docs_only else 'OCR Docs/Screenshots/PDFs Only: OFF (All Photos)')
+        b_ocr_docs.setObjectName('tonalBtn' if self.ocr_docs_only else '')
+        def _toggle_ocr_docs():
+            self.ocr_docs_only = not self.ocr_docs_only
+            with get_db() as conn:
+                conn.execute('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', ('ocrDocsOnly', '1' if self.ocr_docs_only else '0'))
+            self.refresh_view()
+        b_ocr_docs.clicked.connect(_toggle_ocr_docs)
+        r_hdd.addWidget(b_ocr_docs)
+        r_hdd.addStretch(1)
+        lp.addLayout(r_hdd)
+
+        r_scope = QHBoxLayout()
+        r_scope.addWidget(QLabel('AI Scope Source:'))
+        cmb_sc_root = QComboBox()
+        cmb_sc_root.addItem('All folders', 'all')
+        for r in self.roots_by_id.values():
+            cmb_sc_root.addItem(r['name'], r['rootId'])
+        cmb_sc_root.setCurrentIndex(max(0, cmb_sc_root.findData(self.ai_scope_root)))
+        def _save_sc_root():
+            self.ai_scope_root = cmb_sc_root.currentData() or 'all'
+            with get_db() as conn:
+                conn.execute('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', ('aiScopeRoot', self.ai_scope_root))
+        cmb_sc_root.currentIndexChanged.connect(_save_sc_root)
+        r_scope.addWidget(cmb_sc_root)
+
+        r_scope.addWidget(QLabel('Subfolder:'))
+        inp_sub = QLineEdit(self.ai_scope_subfolder)
+        inp_sub.setPlaceholderText('e.g. 2025/Vacation (blank = all)')
+        inp_sub.setMinimumWidth(210)
+        def _save_sc_sub():
+            self.ai_scope_subfolder = inp_sub.text().strip().replace('\\', '/').strip('/')
+            with get_db() as conn:
+                conn.execute('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', ('aiScopeSubfolder', self.ai_scope_subfolder))
+        inp_sub.editingFinished.connect(_save_sc_sub)
+        r_scope.addWidget(inp_sub, 1)
+
+        b_pick_sub = QPushButton('Pick...')
+        def _pick_sub():
+            base_r = self.roots_by_id.get(self.ai_scope_root) if self.ai_scope_root != 'all' else None
+            start_dir = base_r['path'] if base_r and os.path.isdir(base_r['path']) else ''
+            chosen = QFileDialog.getExistingDirectory(self, 'Choose Subfolder for AI Scans', start_dir)
+            if not chosen:
+                return
+            chosen = os.path.normpath(chosen)
+            matched = False
+            for rid, rinfo in self.roots_by_id.items():
+                rp = os.path.normpath(rinfo['path'])
+                if chosen.lower() == rp.lower():
+                    self.ai_scope_root = rid
+                    self.ai_scope_subfolder = ''
+                    matched = True
+                    break
+                if chosen.lower().startswith(rp.lower().rstrip('\\/') + os.sep):
+                    self.ai_scope_root = rid
+                    self.ai_scope_subfolder = os.path.relpath(chosen, rp).replace('\\', '/')
+                    matched = True
+                    break
+            if not matched:
+                QMessageBox.information(self, 'Outside Added Sources', 'Choose a folder inside one of your added PhotoShelf source folders.')
+                return
+            with get_db() as conn:
+                conn.execute('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', ('aiScopeRoot', self.ai_scope_root))
+                conn.execute('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', ('aiScopeSubfolder', self.ai_scope_subfolder))
+            self.refresh_view()
+        b_pick_sub.clicked.connect(_pick_sub)
+        r_scope.addWidget(b_pick_sub)
+        lp.addLayout(r_scope)
+
+        r_cap = QHBoxLayout()
+        r_cap.addWidget(QLabel('Max Files per AI Run:'))
+        cmb_cap = QComboBox()
+        for val, lbl in [(0, 'Unlimited'), (500, '500 files'), (1000, '1,000 files'), (2500, '2,500 files'), (5000, '5,000 files'), (10000, '10,000 files')]:
+            cmb_cap.addItem(lbl, val)
+        cmb_cap.setCurrentIndex(max(0, cmb_cap.findData(self.ai_max_files)))
+        def _save_cap():
+            self.ai_max_files = int(cmb_cap.currentData() or 0)
+            with get_db() as conn:
+                conn.execute('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', ('aiMaxFiles', str(self.ai_max_files)))
+        cmb_cap.currentIndexChanged.connect(_save_cap)
+        r_cap.addWidget(cmb_cap)
+
+        r_cap.addSpacing(12)
+        r_cap.addWidget(QLabel('Skip Originals Larger Than:'))
+        cmb_mb = QComboBox()
+        for val, lbl in [(25, '25 MB'), (50, '50 MB'), (100, '100 MB'), (0, 'No limit')]:
+            cmb_mb.addItem(lbl, val)
+        cmb_mb.setCurrentIndex(max(0, cmb_mb.findData(self.max_ai_file_mb)))
+        def _save_mb():
+            self.max_ai_file_mb = int(cmb_mb.currentData() or 0)
+            with get_db() as conn:
+                conn.execute('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', ('maxAiFileMb', str(self.max_ai_file_mb)))
+        cmb_mb.currentIndexChanged.connect(_save_mb)
+        r_cap.addWidget(cmb_mb)
+        r_cap.addStretch(1)
+        lp.addLayout(r_cap)
+        self.page_layout.addWidget(c_perf)
+
         # 2. Face AI & Things AI Card
         c_ai = QFrame()
         c_ai.setObjectName('card')
@@ -5970,6 +6303,7 @@ class PhotoShelfWindow(QMainWindow):
         cv_txt = '<span style="color:#3ecf8e;">Installed</span>' if HAS_CV2 else '<span style="color:#f06565;">Missing (run: pip install opencv-python-headless)</span>'
         lai.addWidget(QLabel(f'<b style="font-size:15px;">Face AI & Things AI</b> &nbsp; · &nbsp; OpenCV: {cv_txt}'))
         lai.addWidget(QLabel(f'<span style="color:#98a2b3;">Cached ONNX/Caffe models: {md_cnt} file(s) ({fmt_bytes(md_sz)}) · Face crops: {fmt_num(fc_cnt)} ({fmt_bytes(fc_sz)})</span>'))
+        lai.addWidget(QLabel(f'<span style="color:#6391ff;font-size:12px;">Active AI Scope: <b>{self._ai_scope_label()}</b></span>'))
 
         r_thr = QHBoxLayout()
         r_thr.addWidget(QLabel('Face Match Threshold:'))
@@ -6463,16 +6797,56 @@ class PhotoShelfWindow(QMainWindow):
         self.scan_worker.finished_scan.connect(self._on_scan_finished)
         self.scan_worker.start()
 
+    def _ai_scope_label(self):
+        parts = []
+        if self.ai_scope_root != 'all' and self.ai_scope_root in self.roots_by_id:
+            parts.append(self.roots_by_id[self.ai_scope_root]['name'])
+        if self.ai_scope_subfolder:
+            parts.append(self.ai_scope_subfolder)
+        lbl = ' / '.join(parts) if parts else 'All folders'
+        if self.ai_max_files > 0:
+            lbl += f' · cap {fmt_num(self.ai_max_files)}'
+        return lbl
+
+    def _file_in_ai_scope(self, f):
+        if self.ai_scope_root != 'all' and f['rootId'] != self.ai_scope_root:
+            return False
+        sub = self.ai_scope_subfolder
+        if sub:
+            fld = (f.get('folder') or '').replace('\\', '/').strip('/')
+            if fld != sub and not fld.startswith(sub + '/'):
+                return False
+        return True
+
     def _on_scan_batch_added(self, new_recs):
         if not new_recs:
             return
         for rec in new_recs:
             self.files_by_id[rec['id']] = rec
+        n = len(self.files_by_id)
+        if 'timeline' in self.nav_items:
+            self.nav_items['timeline'].set_count(fmt_num(sum(1 for f in self.files_by_id.values() if not f['trashed'])))
+        if self.current_view in ('timeline', 'documents'):
+            if n <= 2000:
+                self._refresh_nav_badges()
+                self.refresh_view(reset_scroll=False)
+            else:
+                self._live_scan_pending = True
+                if not self._live_scan_refresh_timer.isActive():
+                    interval_ms = 5000 if n <= 25000 else 15000
+                    self._live_scan_refresh_timer.start(interval_ms)
+
+    def _flush_live_scan_refresh(self):
+        if not self._live_scan_pending:
+            return
+        self._live_scan_pending = False
         self._refresh_nav_badges()
         if self.current_view in ('timeline', 'documents'):
             self.refresh_view(reset_scroll=False)
 
     def _on_scan_finished(self, summary):
+        self._live_scan_refresh_timer.stop()
+        self._live_scan_pending = False
         self.btn_scan.setEnabled(True)
         self._mark_task_done('scan', summary, stopped='stopped' in summary.lower())
         self.statusBar().showMessage(summary, 6000)
@@ -6534,8 +6908,13 @@ class PhotoShelfWindow(QMainWindow):
         if self.pregen_worker and self.pregen_worker.isRunning():
             self.pregen_worker.cancel()
         lbl = 'Auto-Scanning Faces (BG)' if background else 'Starting Face AI'
-        self._on_task_progress('faces', lbl, 'Initializing YuNet & SFace...', 0, 0, '')
-        self.face_worker = FaceScanWorker(threshold=self.face_threshold, rescan=rescan, gentle_delay=0.03 if background else 0.0)
+        delay = 0.04 if (background or self.hdd_mode) else 0.0
+        self._on_task_progress('faces', lbl, f'Scope: {self._ai_scope_label()} · Initializing YuNet & SFace...', 0, 0, '')
+        self.face_worker = FaceScanWorker(
+            threshold=self.face_threshold, rescan=rescan, gentle_delay=delay,
+            scope_root=self.ai_scope_root, scope_subfolder=self.ai_scope_subfolder,
+            max_files=self.ai_max_files, max_mb=self.max_ai_file_mb
+        )
         self.face_worker.progress.connect(lambda t, d, dn, tot, tp: self._on_task_progress('faces', t, d, dn, tot, tp))
         self.face_worker.finished_faces.connect(lambda s: self._on_ai_finished(s, 'faces'))
         self.face_worker.start()
@@ -6546,8 +6925,12 @@ class PhotoShelfWindow(QMainWindow):
         if self.pregen_worker and self.pregen_worker.isRunning():
             self.pregen_worker.cancel()
         lbl = 'Auto-Scanning Things (BG)' if background else 'Starting Things AI'
-        self._on_task_progress('things', lbl, 'Initializing MobileNet-SSD...', 0, 0, '')
-        self.things_worker = ThingsScanWorker(gentle_delay=0.02 if background else 0.0)
+        delay = 0.025 if (background or self.hdd_mode) else 0.0
+        self._on_task_progress('things', lbl, f'Scope: {self._ai_scope_label()} · Initializing MobileNet-SSD...', 0, 0, '')
+        self.things_worker = ThingsScanWorker(
+            gentle_delay=delay, scope_root=self.ai_scope_root,
+            scope_subfolder=self.ai_scope_subfolder, max_files=self.ai_max_files
+        )
         self.things_worker.progress.connect(lambda t, d, dn, tot, tp: self._on_task_progress('things', t, d, dn, tot, tp))
         self.things_worker.finished_things.connect(lambda s: self._on_ai_finished(s, 'things'))
         self.things_worker.start()
@@ -6558,8 +6941,12 @@ class PhotoShelfWindow(QMainWindow):
         if self.pregen_worker and self.pregen_worker.isRunning():
             self.pregen_worker.cancel()
         lbl = 'Auto-Scanning Docs & IDs (BG)' if background else 'Scanning Docs, Screenshots & IDs'
-        self._on_task_progress('docs', lbl, 'Analyzing filenames, dimensions & visual layout...', 0, 0, '')
-        self.doc_worker = DocScanWorker(rescan=rescan, gentle_delay=0.015 if background else 0.0)
+        delay = 0.02 if (background or self.hdd_mode) else 0.0
+        self._on_task_progress('docs', lbl, f'Scope: {self._ai_scope_label()} · Analyzing layout & OCR...', 0, 0, '')
+        self.doc_worker = DocScanWorker(
+            rescan=rescan, gentle_delay=delay, scope_root=self.ai_scope_root,
+            scope_subfolder=self.ai_scope_subfolder, max_files=self.ai_max_files
+        )
         self.doc_worker.progress.connect(lambda t, d, dn, tot, tp: self._on_task_progress('docs', t, d, dn, tot, tp))
         self.doc_worker.finished_docs.connect(lambda s: self._on_ai_finished(s, 'docs'))
         self.doc_worker.start()
@@ -6574,8 +6961,14 @@ class PhotoShelfWindow(QMainWindow):
         if self.pregen_worker and self.pregen_worker.isRunning():
             self.pregen_worker.cancel()
         lbl = 'Auto-Indexing Text (OCR BG)' if background else 'Indexing Photo & PDF Text (OCR)'
-        self._on_task_progress('ocr', lbl, 'Starting offline OCR engine...', 0, 0, '')
-        self.ocr_worker = OcrScanWorker(rescan=rescan, gentle_delay=0.02 if background else 0.0)
+        delay = 0.03 if (background or self.hdd_mode) else 0.0
+        mode_lbl = 'Docs/PDFs only' if self.ocr_docs_only else 'All photos & PDFs'
+        self._on_task_progress('ocr', lbl, f'Scope: {self._ai_scope_label()} · {mode_lbl}...', 0, 0, '')
+        self.ocr_worker = OcrScanWorker(
+            rescan=rescan, gentle_delay=delay, scope_root=self.ai_scope_root,
+            scope_subfolder=self.ai_scope_subfolder, max_files=self.ai_max_files,
+            docs_only=self.ocr_docs_only, max_mb=self.max_ai_file_mb
+        )
         self.ocr_worker.progress.connect(lambda t, d, dn, tot, tp: self._on_task_progress('ocr', t, d, dn, tot, tp))
         self.ocr_worker.finished_ocr.connect(lambda s: self._on_ai_finished(s, 'ocr'))
         self.ocr_worker.start()
@@ -6622,21 +7015,25 @@ class PhotoShelfWindow(QMainWindow):
     def maybe_start_bg_ai(self):
         if not self.auto_bg_ai or not HAS_CV2 or self._any_worker_running():
             return
-        active = self.active_files()
-        unscanned_faces = sum(1 for f in active if f['type'] == 'image' and not f.get('faceScanned'))
-        if unscanned_faces > 0:
+        scoped = [f for f in self.active_files() if self._file_in_ai_scope(f)]
+        if sum(1 for f in scoped if f['type'] == 'image' and not f.get('faceScanned')) > 0:
             self.start_face_scan(rescan=False, background=True)
             return
-        unscanned_things = sum(1 for f in active if f['type'] == 'image' and not f.get('thingsScanned'))
-        if unscanned_things > 0:
+        if sum(1 for f in scoped if f['type'] == 'image' and not f.get('thingsScanned')) > 0:
             self.start_things_scan(background=True)
             return
-        unscanned_docs = sum(1 for f in active if f['type'] == 'image' and not f.get('docScanned'))
-        if unscanned_docs > 0:
+        if sum(1 for f in scoped if f['type'] == 'image' and not f.get('docScanned')) > 0:
             self.start_doc_scan(rescan=False, background=True)
             return
         if HAS_OCR or HAS_PYPDF:
-            unscanned_ocr = sum(1 for f in active if f['type'] in ('image', 'pdf') and not f.get('ocrScanned'))
+            if self.ocr_docs_only:
+                unscanned_ocr = sum(
+                    1 for f in scoped if not f.get('ocrScanned') and (
+                        f['type'] == 'pdf' or any(t in ('document', 'screenshot', 'id_document') for t in f['tags'])
+                    )
+                )
+            else:
+                unscanned_ocr = sum(1 for f in scoped if f['type'] in ('image', 'pdf') and not f.get('ocrScanned'))
             if unscanned_ocr > 0:
                 self.start_ocr_scan(rescan=False, background=True)
 
@@ -6929,8 +7326,7 @@ class PhotoShelfWindow(QMainWindow):
                 failed += 1
                 continue
             src = os.path.normpath(os.path.join(r['path'], rec['relPath']))
-            trash_rel = f"_Trash/{rec['relPath']}"
-            dst = os.path.normpath(os.path.join(r['path'], '_Trash', rec['relPath']))
+            trash_rel, dst = safe_trash_dest(r['path'], rec['relPath'])
             if not os.path.isfile(src):
                 failed += 1
                 continue
@@ -7138,9 +7534,15 @@ class PhotoShelfWindow(QMainWindow):
         elif act == 'reassign':
             entries = self._active_people_entries(with_centroids=True)
             src_vec = None
-            if np is not None and target_faces[0].get('embedding'):
+            if np is not None:
                 try:
-                    src_vec = np.array(json.loads(target_faces[0]['embedding']), dtype=np.float32)
+                    with get_db() as _emb_conn:
+                        erow = _emb_conn.execute(
+                            'SELECT embedding FROM faces WHERE faceId = ? AND embedding IS NOT NULL',
+                            (target_faces[0]['faceId'],)
+                        ).fetchone()
+                    if erow and erow['embedding']:
+                        src_vec = np.array(json.loads(erow['embedding']), dtype=np.float32)
                 except Exception:
                     src_vec = None
             pdlg = PersonPickerDialog(
