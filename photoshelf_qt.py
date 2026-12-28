@@ -72,22 +72,126 @@ except ImportError:
     pdfium = None
     HAS_PDFIUM = False
 
-APP_VERSION = 'v16 Qt'
+APP_VERSION = 'v17 Qt'
 IMAGE_EXTS = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif', 'tif', 'tiff'}
 VIDEO_EXTS = {'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', '3gp', 'mts', 'm2ts'}
 PDF_EXTS = {'pdf'}
 IGNORED_DIRS = {'_trash', '$recycle.bin', 'system volume information', '.thumbnails', '.trashes', '@eadir'}
 
-DATA_DIR = os.path.join(os.path.expanduser('~'), 'Documents', 'PhotoShelf_Data')
-THUMB_DIR = os.path.join(DATA_DIR, 'thumbs')
-FACE_DIR = os.path.join(DATA_DIR, 'faces')
-MODEL_DIR = os.path.join(DATA_DIR, 'models')
-GEO_DIR = os.path.join(DATA_DIR, 'geo')
-MAP_TILE_DIR = os.path.join(DATA_DIR, 'map_tiles_v4')
-DB_PATH = os.path.join(DATA_DIR, 'photoshelf.db')
+DEFAULT_DATA_DIR = os.path.normpath(os.path.join(os.path.expanduser('~'), 'Documents', 'PhotoShelf_Data'))
+CONFIG_PATH = os.path.join(os.path.expanduser('~'), '.photoshelf_config.json')
 
-for _d in (THUMB_DIR, FACE_DIR, MODEL_DIR, GEO_DIR, MAP_TILE_DIR):
-    os.makedirs(_d, exist_ok=True)
+DATA_DIR = DEFAULT_DATA_DIR
+THUMB_DIR = ''
+FACE_DIR = ''
+MODEL_DIR = ''
+GEO_DIR = ''
+MAP_TILE_DIR = ''
+DB_PATH = ''
+YUNET_PATH = ''
+SFACE_PATH = ''
+MOBILENET_PROTO_PATH = ''
+MOBILENET_MODEL_PATH = ''
+CITIES_PATH = ''
+ADMIN1_PATH = ''
+
+
+def load_bootstrap_config():
+    try:
+        if os.path.isfile(CONFIG_PATH):
+            with open(CONFIG_PATH, 'r', encoding='utf-8') as f:
+                data = json.load(f)
+                return data if isinstance(data, dict) else {}
+    except Exception:
+        pass
+    return {}
+
+
+def save_bootstrap_config(cfg):
+    tmp = CONFIG_PATH + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(cfg, f, indent=2)
+    os.replace(tmp, CONFIG_PATH)
+
+
+def save_configured_data_dir(new_dir):
+    cfg = load_bootstrap_config()
+    norm = os.path.normpath(new_dir) if new_dir else ''
+    if not norm or os.path.normcase(norm) == os.path.normcase(DEFAULT_DATA_DIR):
+        cfg.pop('dataDir', None)
+    else:
+        cfg['dataDir'] = norm
+    save_bootstrap_config(cfg)
+
+
+def get_configured_data_dir(argv=None):
+    args = sys.argv[1:] if argv is None else list(argv)
+    for i, a in enumerate(args):
+        if a == '--data-dir' and i + 1 < len(args) and args[i + 1].strip():
+            return os.path.normpath(os.path.expanduser(args[i + 1].strip())), True
+        if a.startswith('--data-dir='):
+            val = a.split('=', 1)[1].strip()
+            if val:
+                return os.path.normpath(os.path.expanduser(val)), True
+    env_dir = (os.environ.get('PHOTOSHELF_DATA_DIR') or '').strip()
+    if env_dir:
+        return os.path.normpath(os.path.expanduser(env_dir)), True
+    cfg_dir = (load_bootstrap_config().get('dataDir') or '').strip()
+    if cfg_dir:
+        return os.path.normpath(os.path.expanduser(cfg_dir)), True
+    return DEFAULT_DATA_DIR, False
+
+
+def apply_data_dir(new_dir, create_dirs=True):
+    global DATA_DIR, THUMB_DIR, FACE_DIR, MODEL_DIR, GEO_DIR, MAP_TILE_DIR, DB_PATH
+    global YUNET_PATH, SFACE_PATH, MOBILENET_PROTO_PATH, MOBILENET_MODEL_PATH, CITIES_PATH, ADMIN1_PATH
+    DATA_DIR = os.path.normpath(new_dir or DEFAULT_DATA_DIR)
+    THUMB_DIR = os.path.join(DATA_DIR, 'thumbs')
+    FACE_DIR = os.path.join(DATA_DIR, 'faces')
+    MODEL_DIR = os.path.join(DATA_DIR, 'models')
+    GEO_DIR = os.path.join(DATA_DIR, 'geo')
+    MAP_TILE_DIR = os.path.join(DATA_DIR, 'map_tiles_v4')
+    DB_PATH = os.path.join(DATA_DIR, 'photoshelf.db')
+    YUNET_PATH = os.path.join(MODEL_DIR, 'face_detection_yunet_2023mar.onnx')
+    SFACE_PATH = os.path.join(MODEL_DIR, 'face_recognition_sface_2021dec.onnx')
+    MOBILENET_PROTO_PATH = os.path.join(MODEL_DIR, 'mobilenet_ssd.prototxt')
+    MOBILENET_MODEL_PATH = os.path.join(MODEL_DIR, 'mobilenet_ssd.caffemodel')
+    CITIES_PATH = os.path.join(GEO_DIR, 'cities.json')
+    ADMIN1_PATH = os.path.join(GEO_DIR, 'admin1.json')
+    if create_dirs:
+        for _d in (DATA_DIR, THUMB_DIR, FACE_DIR, MODEL_DIR, GEO_DIR, MAP_TILE_DIR):
+            os.makedirs(_d, exist_ok=True)
+
+
+def detect_data_dir_candidate(chosen_dir):
+    """Return (resolved_dir, has_existing_db, used_nested_subfolder)."""
+    norm = os.path.normpath(chosen_dir)
+    if os.path.isfile(os.path.join(norm, 'photoshelf.db')):
+        return norm, True, False
+    nested = os.path.join(norm, 'PhotoShelf_Data')
+    if os.path.isfile(os.path.join(nested, 'photoshelf.db')):
+        return nested, True, True
+    return norm, False, False
+
+
+def face_thumb_path_for(face_id, stored_path=''):
+    """Resolve face crop inside the active FACE_DIR so manually moving DATA_DIR preserves all avatars."""
+    if face_id:
+        cand = os.path.join(FACE_DIR, f'{face_id}.jpg')
+        if os.path.exists(cand):
+            return cand
+    if stored_path:
+        bname = os.path.basename(str(stored_path))
+        if bname:
+            cand2 = os.path.join(FACE_DIR, bname)
+            if os.path.exists(cand2):
+                return cand2
+        if os.path.exists(stored_path):
+            return stored_path
+    return os.path.join(FACE_DIR, f'{face_id}.jpg') if face_id else ''
+
+
+apply_data_dir(get_configured_data_dir()[0], create_dirs=False)
 
 THUMB_SEM = threading.Semaphore(4)
 HDD_SEM = threading.Semaphore(1)
@@ -148,16 +252,12 @@ def _partial_fingerprint(full_path, size, sample=65536):
     except Exception:
         return None
 
-# Offline AI model URLs (downloaded once on demand & cached in Documents/PhotoShelf_Data/models)
+# Offline AI model URLs (downloaded once on demand & cached in <DATA_DIR>/models)
 YUNET_URL = 'https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx'
 SFACE_URL = 'https://github.com/opencv/opencv_zoo/raw/main/models/face_recognition_sface/face_recognition_sface_2021dec.onnx'
-YUNET_PATH = os.path.join(MODEL_DIR, 'face_detection_yunet_2023mar.onnx')
-SFACE_PATH = os.path.join(MODEL_DIR, 'face_recognition_sface_2021dec.onnx')
 
 MOBILENET_PROTO_URL = 'https://raw.githubusercontent.com/djmv/MobilNet_SSD_opencv/master/MobileNetSSD_deploy.prototxt'
 MOBILENET_MODEL_URL = 'https://github.com/djmv/MobilNet_SSD_opencv/raw/master/MobileNetSSD_deploy.caffemodel'
-MOBILENET_PROTO_PATH = os.path.join(MODEL_DIR, 'mobilenet_ssd.prototxt')
-MOBILENET_MODEL_PATH = os.path.join(MODEL_DIR, 'mobilenet_ssd.caffemodel')
 
 CITIES_URLS = [
     ('https://cdn.jsdelivr.net/npm/cities.json@1.1.67/cities.json',
@@ -165,8 +265,6 @@ CITIES_URLS = [
     ('https://cdn.jsdelivr.net/npm/cities.json@1.1.66/cities.json',
      'https://cdn.jsdelivr.net/npm/cities.json@1.1.66/admin1.json'),
 ]
-CITIES_PATH = os.path.join(GEO_DIR, 'cities.json')
-ADMIN1_PATH = os.path.join(GEO_DIR, 'admin1.json')
 
 # MobileNet-SSD VOC 20 classes -> PhotoShelf Things tags
 VOC_CLASSES = [
@@ -701,6 +799,9 @@ class OfflineGeoIndex:
 
     def load_from_disk(self):
         if not os.path.exists(CITIES_PATH):
+            self.grid = {}
+            self.admin1 = {}
+            self.city_count = 0
             return False
         try:
             with open(CITIES_PATH, 'r', encoding='utf-8') as f:
@@ -958,6 +1059,11 @@ class ThumbCache(QObject):
     def clear_pending(self):
         self._pool.clear()
         self._pending.clear()
+
+    def reset(self):
+        self.clear_pending()
+        self._pool.waitForDone(1500)
+        self._cache.clear()
 
 
 # ==================== BACKGROUND WORKERS ====================
@@ -1521,7 +1627,7 @@ class FaceScanWorker(QThread):
                         best_entry[2] = n + 1
 
                     new_faces_buf.append((
-                        face_id, r['id'], pid, json.dumps(feat.tolist()), fthumb, score, now_ms
+                        face_id, r['id'], pid, json.dumps(feat.tolist()), f'{face_id}.jpg', score, now_ms
                     ))
                     found_faces += 1
 
@@ -4528,7 +4634,7 @@ class PhotoShelfWindow(QMainWindow):
             entries.append({
                 'person': p, 'faces': flist, 'file_ids': list(seen_files),
                 'photo_count': len(seen_files), 'named': named,
-                'avatar': cov.get('thumbPath') or '', 'centroid': centroid,
+                'avatar': face_thumb_path_for(cov.get('faceId'), cov.get('thumbPath') or ''), 'centroid': centroid,
                 'ignored': ignored
             })
         entries.sort(key=lambda e: (0 if e['named'] else 1, -e['photo_count'], e['person']['name'].lower()))
@@ -6393,17 +6499,29 @@ class PhotoShelfWindow(QMainWindow):
         ls = QVBoxLayout(c_st)
         ls.setContentsMargins(16, 14, 16, 14)
         ls.setSpacing(10)
-        ls.addWidget(QLabel('<b style="font-size:15px;">Storage & Thumbnails</b>'))
-        ls.addWidget(QLabel(
+        is_custom_dir = os.path.normcase(os.path.normpath(DATA_DIR)) != os.path.normcase(DEFAULT_DATA_DIR)
+        loc_badge = ' <span style="color:#6391ff;font-size:11.5px;">(Custom)</span>' if is_custom_dir else ' <span style="color:#98a2b3;font-size:11.5px;">(Default)</span>'
+        ls.addWidget(QLabel(f'<b style="font-size:15px;">Storage & Data Folder</b>{loc_badge}'))
+        lbl_data_info = QLabel(
             f'<span style="color:#98a2b3;">Data directory: <b>{DATA_DIR}</b><br>'
-            f'SQLite database: {fmt_bytes(db_sz)} · Thumbnails: {fmt_num(th_cnt)} ({fmt_bytes(th_sz)})</span>'
-        ))
+            f'SQLite database: {fmt_bytes(db_sz)} · Thumbnails: {fmt_num(th_cnt)} ({fmt_bytes(th_sz)})<br>'
+            f'To move manually: close PhotoShelf, move this folder to your new drive/path, reopen, and click <b>Change / Relink Data Folder...</b></span>'
+        )
+        lbl_data_info.setWordWrap(True)
+        lbl_data_info.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        ls.addWidget(lbl_data_info)
         r_st = QHBoxLayout()
-        for lbl, fn, obj in [
+        st_btns = [
+            ('Change / Relink Data Folder...', self._change_or_relink_data_dir, 'primaryBtn'),
             ('Open Data Folder', lambda: open_in_explorer(DATA_DIR), 'tonalBtn'),
-            ('Rebuild Missing Thumbnails', self.start_thumb_pregen, 'primaryBtn'),
+        ]
+        if is_custom_dir:
+            st_btns.append(('Reset to Default', self._reset_data_dir_to_default, ''))
+        st_btns.extend([
+            ('Rebuild Missing Thumbnails', self.start_thumb_pregen, ''),
             ('Clear Thumbnail Cache', self._clear_thumb_cache, 'dangerBtn'),
-        ]:
+        ])
+        for lbl, fn, obj in st_btns:
             b = QPushButton(lbl)
             if obj:
                 b.setObjectName(obj)
@@ -6463,6 +6581,98 @@ class PhotoShelfWindow(QMainWindow):
             self.refresh_view()
         else:
             QMessageBox.warning(self, 'Invalid File', 'Could not parse that cities.json file.')
+
+    def _change_or_relink_data_dir(self):
+        start_dir = os.path.dirname(DATA_DIR) if os.path.isdir(os.path.dirname(DATA_DIR)) else os.path.expanduser('~')
+        chosen = QFileDialog.getExistingDirectory(self, 'Select Existing or New PhotoShelf Data Folder', start_dir)
+        if not chosen:
+            return
+        resolved, has_db, used_nested = detect_data_dir_candidate(chosen)
+        if used_nested:
+            ans_n = QMessageBox.question(
+                self, 'Existing Data Folder Found',
+                f'Found an existing PhotoShelf database inside:\n\n{resolved}\n\nRelink to that subfolder?',
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.Yes
+            )
+            if ans_n != QMessageBox.StandardButton.Yes:
+                resolved, has_db = os.path.normpath(chosen), False
+
+        if os.path.normcase(resolved) == os.path.normcase(os.path.normpath(DATA_DIR)):
+            self.statusBar().showMessage('Already using that data folder.', 3500)
+            return
+
+        if has_db:
+            ans = QMessageBox.question(
+                self, 'Relink Moved Data Folder?',
+                f'Found existing photoshelf.db in:\n\n{resolved}\n\nSwitch PhotoShelf to use this data folder now?',
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.Yes
+            )
+            if ans != QMessageBox.StandardButton.Yes:
+                return
+        else:
+            ans = QMessageBox.question(
+                self, 'Use Empty Folder as Data Folder?',
+                f'No existing photoshelf.db was found in:\n\n{resolved}\n\n'
+                f'Switch PhotoShelf to this location anyway?\n'
+                f'(If you want to keep your existing library, close PhotoShelf, manually move your old PhotoShelf_Data folder here first, then relink.)',
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No
+            )
+            if ans != QMessageBox.StandardButton.Yes:
+                return
+
+        self.switch_data_dir(resolved)
+
+    def _reset_data_dir_to_default(self):
+        if os.path.normcase(os.path.normpath(DATA_DIR)) == os.path.normcase(DEFAULT_DATA_DIR):
+            return
+        ans = QMessageBox.question(
+            self, 'Reset Data Folder to Default?',
+            f'Switch data folder back to the default location?\n\n{DEFAULT_DATA_DIR}',
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+        )
+        if ans != QMessageBox.StandardButton.Yes:
+            return
+        self.switch_data_dir(DEFAULT_DATA_DIR)
+
+    def switch_data_dir(self, new_dir):
+        self.cancel_active_tasks()
+        self._live_scan_refresh_timer.stop()
+        self._live_scan_pending = False
+        for w in (self.scan_worker, self.pregen_worker, self.face_worker, self.things_worker, self.doc_worker, self.ocr_worker, self.place_worker, self.map_worker, self.dup_worker):
+            if w and w.isRunning():
+                w.wait(2500)
+
+        self.thumb_cache.reset()
+        _AVATAR_CACHE.clear()
+
+        apply_data_dir(new_dir, create_dirs=True)
+        save_configured_data_dir(DATA_DIR)
+        init_db()
+        GEO_INDEX.load_from_disk()
+
+        self.selected_people_ids.clear()
+        self.dup_groups = None
+        self.tasks_state.clear()
+        self._hide_task_dock(force=True)
+        self.source_filter = 'all'
+        self.place_filter = 'all'
+        self.camera_filter = 'all'
+        self.active_album_id = None
+        self.active_date_album_id = None
+        self.active_tag = None
+        self.active_person_id = None
+        self.active_place_key = None
+        self.active_category = None
+
+        self.load_from_db()
+        hint = 'OpenCV active (Video Thumbs + Face AI + Things AI ready)' if HAS_CV2 else 'Install opencv-python-headless for Video Thumbs, Face AI & Things AI'
+        self.statusBar().showMessage(
+            f'Relinked Data Folder: {DATA_DIR}  ·  Loaded {fmt_num(len(self.files_by_id))} items, {fmt_num(len(self.people_by_id))} people  ·  {hint}',
+            8000
+        )
 
     def _clear_thumb_cache(self):
         ans = QMessageBox.question(self, 'Clear Thumbnail Cache?', 'Delete all cached JPEG thumbnails? They will regenerate automatically.', QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
@@ -7612,10 +7822,44 @@ class PhotoShelfWindow(QMainWindow):
         super().closeEvent(event)
 
 
+def _ensure_startup_data_dir():
+    target_dir, is_custom = get_configured_data_dir()
+    if is_custom and not os.path.isdir(target_dir):
+        box = QMessageBox()
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle('PhotoShelf Data Folder Not Found')
+        box.setText(f'Configured data folder was not found:\n\n{target_dir}')
+        box.setInformativeText('If you moved your data folder to a new drive or location, click Relink to point PhotoShelf to its new path.')
+        b_rel = box.addButton('Relink / Locate Folder...', QMessageBox.ButtonRole.AcceptRole)
+        b_def = box.addButton('Use Default Location', QMessageBox.ButtonRole.DestructiveRole)
+        b_new = box.addButton('Create Here', QMessageBox.ButtonRole.ActionRole)
+        b_exit = box.addButton('Exit', QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked == b_exit or clicked is None:
+            return False
+        if clicked == b_rel:
+            chosen = QFileDialog.getExistingDirectory(None, 'Locate Moved PhotoShelf Data Folder', os.path.expanduser('~'))
+            if not chosen:
+                return False
+            resolved, _, _ = detect_data_dir_candidate(chosen)
+            target_dir = resolved
+            save_configured_data_dir(target_dir)
+        elif clicked == b_def:
+            target_dir = DEFAULT_DATA_DIR
+            save_configured_data_dir(target_dir)
+        elif clicked == b_new:
+            pass
+    apply_data_dir(target_dir, create_dirs=True)
+    return True
+
+
 def main():
-    init_db()
     app = QApplication(sys.argv)
     app.setApplicationName('PhotoShelf')
+    if not _ensure_startup_data_dir():
+        sys.exit(0)
+    init_db()
     win = PhotoShelfWindow()
     win.show()
     sys.exit(app.exec())
