@@ -119,7 +119,7 @@ if __name__ == '__main__' and '--video-thumb-worker' in sys.argv:
 
 from PIL import Image, ImageOps
 from PySide6.QtCore import (
-    Qt, QSize, QRect, QTimer, QObject, Signal, Slot,
+    Qt, QSize, QRect, QPoint, QEvent, QTimer, QObject, Signal, Slot,
     QAbstractListModel, QModelIndex, QRunnable, QThreadPool, QThread
 )
 from PySide6.QtGui import (
@@ -175,7 +175,7 @@ except ImportError:
     pdfium = None
     HAS_PDFIUM = False
 
-APP_VERSION = 'v22 Qt'
+APP_VERSION = 'v23 Qt'
 IMAGE_EXTS = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif', 'tif', 'tiff'}
 VIDEO_EXTS = {'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', '3gp', 'mts', 'm2ts'}
 PDF_EXTS = {'pdf'}
@@ -3735,6 +3735,7 @@ class PeopleFacesView(QAbstractScrollArea):
     - Single click selects face thumbnail; double click opens photo inline'''
     open_face = Signal(dict)
     reject_face = Signal(dict)
+    reassign_dropdown_requested = Signal(object, dict)
     selection_changed = Signal()
     context_menu_requested = Signal(object, dict)
 
@@ -3850,9 +3851,23 @@ class PeopleFacesView(QAbstractScrollArea):
         card_r = QRect(tx, sy, self._cell, self._cell + 32)
         img_r = QRect(tx + 4, sy + 4, self._cell - 8, self._cell - 8)
         bar_y = sy + self._cell
-        score_r = QRect(tx + 6, bar_y, max(44, self._cell - 46), 26)
+        combo_r = QRect(tx + 4, bar_y + 1, max(54, self._cell - 42), 24)
         cross_r = QRect(tx + self._cell - 34, bar_y + 1, 30, 24)
-        return card_r, img_r, score_r, cross_r
+        return card_r, img_r, combo_r, cross_r
+
+    def _item_dropdown_global_pos(self, target_idx):
+        scroll_y = self.verticalScrollBar().value()
+        for row in self._rows:
+            if row['type'] != 'tiles':
+                continue
+            start = row['start']
+            if start <= target_idx < start + len(row['items']):
+                col = target_idx - start
+                tx = self._pad + col * (self._cell + self._gap)
+                sy = row['y'] - scroll_y
+                _, _, combo_r, _ = self._tile_rects(tx, sy)
+                return self.viewport().mapToGlobal(QPoint(combo_r.left(), combo_r.bottom() + 2))
+        return self.viewport().mapToGlobal(QPoint(0, 0))
 
     def _hit_test(self, pos):
         scroll_y = self.verticalScrollBar().value()
@@ -3867,9 +3882,12 @@ class PeopleFacesView(QAbstractScrollArea):
                     if tx <= mx <= tx + self._cell:
                         item = row['items'][col]
                         idx = row['start'] + col
-                        _, img_r, _, cross_r = self._tile_rects(tx, row['y'])
-                        if not self.is_ignored_person and cross_r.contains(mx, my):
-                            return (idx, 'cross', item)
+                        _, img_r, combo_r, cross_r = self._tile_rects(tx, row['y'])
+                        if not self.is_ignored_person:
+                            if cross_r.contains(mx, my):
+                                return (idx, 'cross', item)
+                            if combo_r.contains(mx, my):
+                                return (idx, 'dropdown', item)
                         if img_r.contains(mx, my):
                             return (idx, 'img', item)
                         return (idx, 'card', item)
@@ -3969,17 +3987,34 @@ class PeopleFacesView(QAbstractScrollArea):
                     p.setFont(qf)
                     p.drawText(qr, Qt.AlignmentFlag.AlignCenter, '?')
 
-                # Bottom bar: Match % on left + ONLY Cross (✕) button on right (no tick mark!)
+                # Bottom bar: Match % dropdown on left (reassign to person) + ONLY Cross (✕) on right
                 pct = int(round(max(0.0, min(1.0, float(item.get('matchScore', 1.0)))) * 100))
                 sf = p.font()
                 sf.setPointSize(8)
-                sf.setBold(is_sel)
+                sf.setBold(is_sel or hov_part == 'dropdown')
                 p.setFont(sf)
-                p.setPen(amber if is_sug else (accent if is_sel else sub_col))
-                lbl_left = f'{pct}% match' if not is_sug else f'{pct}% · ?'
-                p.drawText(score_r, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, lbl_left)
 
                 if not self.is_ignored_person:
+                    dd_bg = (
+                        QColor('#252b37') if (hov_part == 'dropdown' and self.dark_theme)
+                        else (QColor('#1f242e') if self.dark_theme
+                              else (QColor('#e2e6ef') if hov_part == 'dropdown' else QColor('#eef0f4')))
+                    )
+                    dd_bdr = accent if hov_part == 'dropdown' else (amber if is_sug else border_col)
+                    p.setBrush(dd_bg)
+                    p.setPen(QPen(dd_bdr, 1.1 if hov_part == 'dropdown' else 0.9))
+                    p.drawRoundedRect(score_r, 6, 6)
+
+                    p.setPen(amber if is_sug else (accent if (hov_part == 'dropdown' or is_sel) else sub_col))
+                    lbl_left = f'{pct}% match' if (not is_sug and score_r.width() >= 96) else (f'{pct}% ?' if is_sug else f'{pct}%')
+                    text_r = score_r.adjusted(6, 0, -16, 0)
+                    el_lbl = QFontMetrics(sf).elidedText(lbl_left, Qt.TextElideMode.ElideRight, max(10, text_r.width()))
+                    p.drawText(text_r, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, el_lbl)
+
+                    caret_r = QRect(score_r.right() - 16, score_r.top(), 14, score_r.height())
+                    p.setPen(accent if hov_part == 'dropdown' else sub_col)
+                    p.drawText(caret_r, Qt.AlignmentFlag.AlignCenter, '▾')
+
                     p.setBrush(QColor(240, 101, 101, 80 if hov_part == 'cross' else 24))
                     p.setPen(QPen(red if hov_part == 'cross' else QColor(240, 101, 101, 130), 1.1))
                     p.drawRoundedRect(cross_r, 6, 6)
@@ -3989,6 +4024,9 @@ class PeopleFacesView(QAbstractScrollArea):
                     p.setFont(bf)
                     p.setPen(red)
                     p.drawText(cross_r, Qt.AlignmentFlag.AlignCenter, '✕')
+                else:
+                    p.setPen(sub_col)
+                    p.drawText(score_r, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, f'{pct}% match')
         p.end()
 
     def mouseMoveEvent(self, event):
@@ -3997,10 +4035,12 @@ class PeopleFacesView(QAbstractScrollArea):
         if new_k != self._hover_key:
             self._hover_key = new_k
             self.viewport().update()
-        if part in ('cross', 'img', 'card'):
+        if part in ('cross', 'dropdown', 'img', 'card'):
             self.viewport().setCursor(Qt.CursorShape.PointingHandCursor)
             if part == 'cross':
                 self.viewport().setToolTip('Not this person — remove (✕)')
+            elif part == 'dropdown':
+                self.viewport().setToolTip('Choose a person to reassign this face immediately')
             elif item:
                 pct = int(round(max(0.0, min(1.0, float(item.get('matchScore', 1.0)))) * 100))
                 self.viewport().setToolTip(f"{item['file']['name']} ({pct}% match)\n{fmt_datetime(item['file'].get('dateTaken'))}\nSingle-click to select · Double-click to open")
@@ -4033,6 +4073,10 @@ class PeopleFacesView(QAbstractScrollArea):
             return
         if part == 'cross':
             self.reject_face.emit(item)
+            return
+        if part == 'dropdown':
+            gpos = self._item_dropdown_global_pos(idx)
+            self.reassign_dropdown_requested.emit(gpos, item)
             return
         # Single click selects the face photo (Ctrl toggles, Shift range-selects)
         mods = event.modifiers()
@@ -4749,8 +4793,8 @@ class TagAlbumDialog(QDialog):
 
 
 class PersonPickerDialog(QDialog):
-    """Visual searchable picker for Merge Into... with circular avatars, Named/All filter & similarity %."""
-    def __init__(self, title, subtitle, entries, exclude_ids=None, source_vec=None, confirm_label='Merge Into Selected', parent=None):
+    """Visual searchable picker for Reassign / Merge Into with circular avatars, Named/All filter & count/similarity sort."""
+    def __init__(self, title, subtitle, entries, exclude_ids=None, source_vec=None, confirm_label='Merge Into Selected', sort_by='count', parent=None):
         super().__init__(parent)
         self.setWindowTitle(title)
         self.resize(470, 540)
@@ -4771,12 +4815,19 @@ class PersonPickerDialog(QDialog):
                     sim = None
             prepared.append({**e, 'sim': sim})
 
-        prepared.sort(key=lambda x: (
-            0 if x['named'] else 1,
-            -(x['sim'] if x['sim'] is not None else -1.0),
-            -x['photo_count'],
-            x['person']['name'].lower()
-        ))
+        if sort_by == 'count':
+            prepared.sort(key=lambda x: (
+                -x['photo_count'],
+                0 if x['named'] else 1,
+                x['person']['name'].lower()
+            ))
+        else:
+            prepared.sort(key=lambda x: (
+                0 if x['named'] else 1,
+                -(x['sim'] if x['sim'] is not None else -1.0),
+                -x['photo_count'],
+                x['person']['name'].lower()
+            ))
         self.all_entries = prepared
         self.named_only = any(e['named'] for e in prepared)
 
@@ -4865,6 +4916,102 @@ class PersonPickerDialog(QDialog):
         if self.selected_pid:
             self.accept()
 
+
+
+class PeopleQuickAssignPopup(QFrame):
+    '''Compact inline dropdown popup on face thumbnails: people sorted by most photos on top; clicking reassigns immediately.'''
+    person_selected = Signal(str)
+
+    def __init__(self, entries, exclude_pid=None, parent=None):
+        super().__init__(parent, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint)
+        self.setObjectName('quickAssignPopup')
+        self.setFixedWidth(258)
+
+        filtered = [e for e in entries if e['person']['personId'] != exclude_pid]
+        filtered.sort(key=lambda x: (-x['photo_count'], 0 if x['named'] else 1, x['person']['name'].lower()))
+        self.all_entries = filtered
+        self.named_only = any(e['named'] for e in filtered)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(8, 8, 8, 8)
+        lay.setSpacing(6)
+
+        top = QHBoxLayout()
+        top.setSpacing(5)
+        self.search_inp = QLineEdit()
+        self.search_inp.setPlaceholderText('Reassign to...')
+        self.search_inp.setClearButtonEnabled(True)
+        self.search_inp.textChanged.connect(self._rebuild)
+        self.search_inp.returnPressed.connect(self._pick_current)
+        top.addWidget(self.search_inp, 1)
+
+        self.btn_mode = QPushButton('Named' if self.named_only else 'All')
+        self.btn_mode.setObjectName('chipBtn')
+        self.btn_mode.setProperty('active', 'true' if self.named_only else 'false')
+        self.btn_mode.setToolTip('Toggle between Named people and All clusters')
+        self.btn_mode.clicked.connect(self._toggle_mode)
+        top.addWidget(self.btn_mode)
+        lay.addLayout(top)
+
+        self.list_w = QListWidget()
+        self.list_w.setIconSize(QSize(26, 26))
+        self.list_w.setSpacing(1)
+        self.list_w.setFixedHeight(256)
+        self.list_w.itemClicked.connect(self._on_clicked)
+        lay.addWidget(self.list_w)
+
+        self._rebuild()
+
+    def _toggle_mode(self):
+        self.named_only = not self.named_only
+        self.btn_mode.setText('Named' if self.named_only else 'All')
+        self.btn_mode.setProperty('active', 'true' if self.named_only else 'false')
+        self.btn_mode.style().unpolish(self.btn_mode)
+        self.btn_mode.style().polish(self.btn_mode)
+        self._rebuild()
+
+    def _rebuild(self):
+        self.list_w.clear()
+        q = self.search_inp.text().strip().lower()
+        for e in self.all_entries:
+            if self.named_only and not e['named']:
+                continue
+            nm = e['person']['name']
+            cats = ' '.join(e['person'].get('categories', []))
+            if q and q not in nm.lower() and q not in cats.lower():
+                continue
+            it = QListWidgetItem(f"{nm}  ({fmt_num(e['photo_count'])})")
+            it.setData(Qt.ItemDataRole.UserRole, e['person']['personId'])
+            it.setIcon(make_circle_avatar(e['avatar'], 26))
+            it.setSizeHint(QSize(0, 34))
+            self.list_w.addItem(it)
+        if self.list_w.count() > 0:
+            self.list_w.setCurrentRow(0)
+
+    def _on_clicked(self, item):
+        pid = item.data(Qt.ItemDataRole.UserRole)
+        if pid:
+            self.close()
+            self.person_selected.emit(pid)
+
+    def _pick_current(self):
+        it = self.list_w.currentItem()
+        if it:
+            self._on_clicked(it)
+
+    def show_at(self, global_pos):
+        self.adjustSize()
+        scr = QApplication.screenAt(global_pos) or QApplication.primaryScreen()
+        x, y = global_pos.x(), global_pos.y()
+        if scr is not None:
+            geo = scr.availableGeometry()
+            if x + self.width() > geo.right() - 8:
+                x = max(geo.left() + 8, geo.right() - self.width() - 8)
+            if y + self.height() > geo.bottom() - 8:
+                y = max(geo.top() + 8, global_pos.y() - self.height() - 28)
+        self.move(x, y)
+        self.show()
+        self.search_inp.setFocus()
 
 
 MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
@@ -5477,6 +5624,8 @@ QFrame#peopleRightHeader { background: #171a21; border-bottom: 1px solid #2a313f
 QPushButton#successBtn { background: rgba(62,207,142,0.16); color: #3ecf8e; border: 1px solid #3ecf8e; font-weight: 600; }
 QPushButton#successBtn:hover { background: rgba(62,207,142,0.28); }
 QFrame#bulkBar { border-color: #6391ff; background: #171a21; border-radius: 14px; }
+QFrame#undoToast { background: #1c2230; border: 1.5px solid #6391ff; border-radius: 20px; }
+QFrame#quickAssignPopup { background: #171a21; border: 1.5px solid #6391ff; border-radius: 10px; }
 QFrame#colCard { background: #171a21; border: 1px solid #2a313f; border-radius: 10px; }
 QFrame#colCard:hover { border-color: #6391ff; background: #1c212b; }
 QFrame#colCard[selected="true"] { border: 2px solid #6391ff; background: rgba(99,145,255,0.14); }
@@ -5538,6 +5687,8 @@ QFrame#peopleRightHeader { background: #ffffff; border-bottom: 1px solid #dce0e8
 QPushButton#successBtn { background: rgba(22,163,74,0.12); color: #15803d; border: 1px solid #16a34a; font-weight: 600; }
 QPushButton#successBtn:hover { background: rgba(22,163,74,0.22); }
 QFrame#bulkBar { border-color: #2563eb; border-radius: 14px; }
+QFrame#undoToast { background: #ffffff; border: 1.5px solid #2563eb; border-radius: 20px; }
+QFrame#quickAssignPopup { background: #ffffff; border: 1.5px solid #2563eb; border-radius: 10px; }
 QFrame#colCard:hover { border-color: #2563eb; }
 QFrame#colCard[selected="true"] { border: 2px solid #2563eb; background: rgba(37,99,235,0.12); }
 QFrame#colCard[ignored="true"] { border: 1px dashed rgba(217,119,6,0.5); }
@@ -5655,6 +5806,8 @@ class PhotoShelfWindow(QMainWindow):
         self.selected_people_ids = set()
         self.selected_people_pid = None
         self._people_face_lock = None
+        self._people_undo_stack = []
+        self._quick_assign_popup = None
         self.people_zoom_to_faces = True
         self.face_threshold = 0.38
         self.auto_bg_ai = False
@@ -6084,8 +6237,10 @@ class PhotoShelfWindow(QMainWindow):
         lp_lay.addWidget(self.people_list_view, 1)
 
         # Right Panel: Right-side header with Person info & ALL action buttons + 60 FPS face thumbnails view
-        right_panel = QWidget()
+        self.people_right_panel = QWidget()
+        right_panel = self.people_right_panel
         right_panel.setObjectName('pageBg')
+        right_panel.installEventFilter(self)
         rp_lay = QVBoxLayout(right_panel)
         rp_lay.setContentsMargins(0, 0, 0, 0)
         rp_lay.setSpacing(0)
@@ -6122,9 +6277,35 @@ class PhotoShelfWindow(QMainWindow):
         self.people_faces_view = PeopleFacesView(self.face_thumb_cache, self.thumb_cache, self.roots_by_id, self)
         self.people_faces_view.open_face.connect(self._on_people_face_open)
         self.people_faces_view.reject_face.connect(self._on_people_face_reject)
+        self.people_faces_view.reassign_dropdown_requested.connect(self._on_people_face_dropdown_requested)
         self.people_faces_view.selection_changed.connect(self._on_people_face_selection_changed)
         self.people_faces_view.context_menu_requested.connect(self._on_people_face_context_menu)
         rp_lay.addWidget(self.people_faces_view, 1)
+
+        # Floating Undo button pill overlaid at bottom-center of People right panel after each action
+        self.undo_toast = QFrame(right_panel)
+        self.undo_toast.setObjectName('undoToast')
+        self.undo_toast.setVisible(False)
+        ut_lay = QHBoxLayout(self.undo_toast)
+        ut_lay.setContentsMargins(14, 7, 10, 7)
+        ut_lay.setSpacing(10)
+        self.lbl_undo_msg = QLabel('')
+        self.lbl_undo_msg.setStyleSheet('font-weight: 500; font-size: 12.5px;')
+        self.btn_undo_action = QPushButton('↶ Undo')
+        self.btn_undo_action.setObjectName('primaryBtn')
+        self.btn_undo_action.setToolTip('Undo last People action (Ctrl+Z)')
+        self.btn_undo_action.clicked.connect(self._undo_last_people_action)
+        self.btn_undo_dismiss = QPushButton('✕')
+        self.btn_undo_dismiss.setFixedSize(24, 24)
+        self.btn_undo_dismiss.setStyleSheet('border: none; background: transparent; color: #98a2b3; font-weight: 700;')
+        self.btn_undo_dismiss.setToolTip('Hide Undo button')
+        self.btn_undo_dismiss.clicked.connect(lambda: self.undo_toast.setVisible(False))
+        ut_lay.addWidget(self.lbl_undo_msg)
+        ut_lay.addWidget(self.btn_undo_action)
+        ut_lay.addWidget(self.btn_undo_dismiss)
+
+        sc_undo = QShortcut(QKeySequence.StandardKey.Undo, self.people_page, self._undo_last_people_action)
+        sc_undo.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
 
         self.people_splitter.addWidget(left_panel)
         self.people_splitter.addWidget(right_panel)
@@ -6156,6 +6337,165 @@ class PhotoShelfWindow(QMainWindow):
         self.grid_view.viewport().update()
         self.people_list_view.viewport().update()
         self.people_faces_view.viewport().update()
+
+    def eventFilter(self, obj, event):
+        if obj is getattr(self, 'people_right_panel', None) and event.type() == QEvent.Type.Resize:
+            self._position_undo_toast()
+        return super().eventFilter(obj, event)
+
+    def _position_undo_toast(self):
+        if not hasattr(self, 'undo_toast') or not self.undo_toast.isVisible():
+            return
+        parent = self.people_right_panel
+        self.undo_toast.adjustSize()
+        pw, ph = parent.width(), parent.height()
+        tw, th = min(self.undo_toast.sizeHint().width(), max(220, pw - 32)), self.undo_toast.sizeHint().height()
+        self.undo_toast.setFixedSize(tw, th)
+        self.undo_toast.move(max(12, (pw - tw) // 2), max(12, ph - th - 18))
+        self.undo_toast.raise_()
+
+    def _clone_people_face_lock(self):
+        lk = self._people_face_lock
+        if not lk:
+            return None
+        return {
+            'pid': lk['pid'],
+            'is_ignored': lk['is_ignored'],
+            'order': list(lk['order']),
+            'scores': dict(lk['scores']),
+        }
+
+    def _snapshot_face(self, fc):
+        return (
+            fc['faceId'],
+            fc.get('personId'),
+            1 if fc.get('confirmed', True) else 0,
+            1 if fc.get('ignored', False) else 0,
+            list(fc.get('rejectedPids') or []),
+        )
+
+    def _snapshot_person(self, p):
+        return {
+            'personId': p['personId'],
+            'name': p['name'],
+            'coverFaceId': p.get('coverFaceId'),
+            'categories': list(p.get('categories') or []),
+            'ignored': 1 if p.get('ignored', False) else 0,
+            'createdAt': p.get('createdAt') or int(time.time() * 1000),
+        }
+
+    def _push_people_undo(self, label, faces_before=None, people_before=None, created_pids=None, lock_before=None):
+        self._people_undo_stack.append({
+            'label': label,
+            'faces_before': list(faces_before or []),
+            'people_before': list(people_before or []),
+            'created_pids': list(created_pids or []),
+            'selected_pid': self.selected_people_pid,
+            'people_filter': self.people_filter,
+            'lock_before': lock_before,
+        })
+        if len(self._people_undo_stack) > 40:
+            self._people_undo_stack.pop(0)
+        self._sync_undo_toast(show=True)
+
+    def _sync_undo_toast(self, show=False):
+        if not hasattr(self, 'undo_toast'):
+            return
+        if not self._people_undo_stack:
+            self.undo_toast.setVisible(False)
+            return
+        top = self._people_undo_stack[-1]
+        depth = len(self._people_undo_stack)
+        self.lbl_undo_msg.setText(top['label'])
+        self.btn_undo_action.setText(f'↶ Undo ({depth})' if depth > 1 else '↶ Undo')
+        if show:
+            self.undo_toast.setVisible(True)
+        if self.undo_toast.isVisible():
+            self._position_undo_toast()
+
+    def _reload_people_from_db(self):
+        with get_db() as conn:
+            people = conn.execute('SELECT * FROM people ORDER BY name ASC').fetchall()
+            faces = conn.execute(
+                'SELECT faceId, fileId, personId, thumbPath, score, ignored, '
+                'COALESCE(confirmed, 1) AS confirmed, COALESCE(rejectedPids, "[]") AS rejectedPids, createdAt '
+                'FROM faces WHERE personId IS NOT NULL'
+            ).fetchall()
+
+        self.people_by_id = {}
+        self.ignored_people_by_id = {}
+        for p in people:
+            dp = dict(p)
+            dp['categories'] = parse_json_list(dp.get('categories'))
+            dp['ignored'] = bool(dp.get('ignored'))
+            if dp['ignored']:
+                self.ignored_people_by_id[dp['personId']] = dp
+            else:
+                self.people_by_id[dp['personId']] = dp
+
+        self.faces_by_id = {}
+        self.faces_by_file = {}
+        self.faces_by_person = {}
+        self.ignored_faces_by_id = {}
+        self.ignored_faces_by_person = {}
+        for fc in faces:
+            d = dict(fc)
+            d['ignored'] = bool(d.get('ignored'))
+            d['confirmed'] = bool(d.get('confirmed', 1))
+            d['rejectedPids'] = parse_json_list(d.get('rejectedPids'))
+            pid = d.get('personId')
+            if d['ignored'] or (pid in self.ignored_people_by_id):
+                self.ignored_faces_by_id[d['faceId']] = d
+                if pid:
+                    self.ignored_faces_by_person.setdefault(pid, []).append(d['faceId'])
+            else:
+                self.faces_by_id[d['faceId']] = d
+                self.faces_by_file.setdefault(d['fileId'], []).append(d['faceId'])
+                if pid:
+                    self.faces_by_person.setdefault(pid, []).append(d['faceId'])
+
+    def _undo_last_people_action(self):
+        if not self._people_undo_stack:
+            return
+        entry = self._people_undo_stack.pop()
+        with get_db() as conn:
+            if entry['people_before']:
+                conn.executemany(
+                    '''INSERT INTO people (personId, name, coverFaceId, categories, ignored, createdAt)
+                       VALUES (?, ?, ?, ?, ?, ?)
+                       ON CONFLICT(personId) DO UPDATE SET
+                           name=excluded.name,
+                           coverFaceId=excluded.coverFaceId,
+                           categories=excluded.categories,
+                           ignored=excluded.ignored''',
+                    [
+                        (p['personId'], p['name'], p.get('coverFaceId'), json.dumps(p.get('categories') or []), p['ignored'], p['createdAt'])
+                        for p in entry['people_before']
+                    ]
+                )
+            if entry['faces_before']:
+                conn.executemany(
+                    'UPDATE faces SET personId = ?, confirmed = ?, ignored = ?, rejectedPids = ? WHERE faceId = ?',
+                    [
+                        (pid, conf, ign, json.dumps(rej), fid)
+                        for (fid, pid, conf, ign, rej) in entry['faces_before']
+                    ]
+                )
+            if entry['created_pids']:
+                conn.executemany('DELETE FROM people WHERE personId = ?', [(pid,) for pid in entry['created_pids']])
+
+        self._reload_people_from_db()
+        self.people_filter = entry['people_filter']
+        self.selected_people_pid = entry['selected_pid']
+        self._people_face_lock = entry['lock_before']
+        self.people_faces_view.clear_selection()
+        self._refresh_nav_badges()
+        if self.current_view == 'people':
+            self._render_people_page(reset_scroll=False)
+        else:
+            self.refresh_view(reset_scroll=False)
+        self._sync_undo_toast(show=bool(self._people_undo_stack))
+        self.statusBar().showMessage(f'Undid: {entry["label"]}', 4000)
 
     def load_from_db(self, preserve_people_lock=False):
         if not preserve_people_lock:
@@ -7246,7 +7586,8 @@ class PhotoShelfWindow(QMainWindow):
                 if sel_sug:
                     btns.append((f'Confirm Selected ({len(sel_sug)})', lambda: self._confirm_selected_faces(sel_sug), 'successBtn'))
                 btns.append((f'✕ Remove ({len(sel_items)})', lambda: self._reject_selected_faces(sel_items), 'dangerBtn'))
-                btns.append(('⇄ Reassign', lambda: self._reassign_single_face(sel_items[0]), 'tonalBtn'))
+                r_lbl = f'⇄ Reassign ({len(sel_items)})' if len(sel_items) > 1 else '⇄ Reassign'
+                btns.append((r_lbl, lambda: self._reassign_faces(sel_items), 'tonalBtn'))
                 btns.append(('Clear', self.people_faces_view.clear_selection, ''))
             else:
                 if sug_cnt:
@@ -7281,24 +7622,35 @@ class PhotoShelfWindow(QMainWindow):
         fids = [it['faceId'] for it in items if it['faceId'] in self.faces_by_id]
         if not fids:
             return
+        lock_before = self._clone_people_face_lock()
+        faces_before = [self._snapshot_face(self.faces_by_id[fid]) for fid in fids]
         with get_db() as conn:
             conn.executemany('UPDATE faces SET confirmed = 1 WHERE faceId = ?', [(f,) for f in fids])
         for fid in fids:
             self.faces_by_id[fid]['confirmed'] = True
+        lbl = f'Confirmed {fmt_num(len(fids))} face(s)'
+        self._push_people_undo(lbl, faces_before=faces_before, lock_before=lock_before)
         self.people_faces_view.clear_selection()
         self._render_people_page(reset_scroll=False)
-        self.statusBar().showMessage(f'Confirmed {fmt_num(len(fids))} face(s).', 3000)
+        self.statusBar().showMessage(f'{lbl}.', 3000)
 
     def _reject_selected_faces(self, items):
-        lst = list(items)
+        lst = [it for it in items if it['faceId'] in self.faces_by_id]
         if not lst:
             return
+        lock_before = self._clone_people_face_lock()
+        faces_before = [self._snapshot_face(self.faces_by_id[it['faceId']]) for it in lst]
+        created_pids = []
         for it in lst:
-            self._on_people_face_reject(it, refresh=False)
+            new_pid = self._on_people_face_reject(it, refresh=False, record_undo=False)
+            if new_pid:
+                created_pids.append(new_pid)
+        lbl = f'Removed {fmt_num(len(lst))} face(s)'
+        self._push_people_undo(lbl, faces_before=faces_before, created_pids=created_pids, lock_before=lock_before)
         self.people_faces_view.clear_selection()
         self._refresh_nav_badges()
         self._render_people_page(reset_scroll=False)
-        self.statusBar().showMessage(f'Removed {fmt_num(len(lst))} face(s).', 3500)
+        self.statusBar().showMessage(f'{lbl}.', 3500)
 
     def _render_people_right_panel(self, pid, reset_scroll=True):
         self._clear_people_right_actions()
@@ -7364,26 +7716,32 @@ class PhotoShelfWindow(QMainWindow):
             self.open_inline_viewer(ordered_files, start_idx, back_label=f'People ({p_nm})')
 
     def _on_people_face_confirm(self, item):
-        '''Picasa Tick (✓): confirm a suggested face in-place (<5ms, zero reload).'''
+        '''Confirm a suggested face in-place (<5ms, zero reload).'''
         fid = item['faceId']
         pid = item['personId']
         fc = self.faces_by_id.get(fid)
         if not fc:
             return
+        lock_before = self._clone_people_face_lock()
+        faces_before = [self._snapshot_face(fc)]
         fc['confirmed'] = True
         with get_db() as conn:
             conn.execute('UPDATE faces SET confirmed = 1 WHERE faceId = ?', (fid,))
-        self._render_people_page(reset_scroll=False)
         p_nm = self.people_by_id.get(pid, {}).get('name', 'Person')
+        self._push_people_undo(f'Confirmed face for "{p_nm}"', faces_before=faces_before, lock_before=lock_before)
+        self._render_people_page(reset_scroll=False)
         self.statusBar().showMessage(f'Confirmed face for "{p_nm}".', 2500)
 
-    def _on_people_face_reject(self, item, refresh=True):
+    def _on_people_face_reject(self, item, refresh=True, record_undo=True):
         '''Picasa Untick (✕): reject/remove a face from this person and record rejection so it is never re-suggested.'''
         fid = item['faceId']
         pid = item['personId']
         fc = self.faces_by_id.get(fid)
         if not fc:
-            return
+            return None
+        lock_before = self._clone_people_face_lock() if record_undo else None
+        faces_before = [self._snapshot_face(fc)] if record_undo else None
+
         rej = set(fc.get('rejectedPids') or [])
         rej.add(pid)
         fc['rejectedPids'] = sorted(rej)
@@ -7418,11 +7776,19 @@ class PhotoShelfWindow(QMainWindow):
         }
         self.faces_by_person[new_pid] = [fid]
 
+        old_nm = self.people_by_id.get(pid, {}).get('name', 'Person')
+        if record_undo:
+            self._push_people_undo(
+                f'Removed face from "{old_nm}"',
+                faces_before=faces_before,
+                created_pids=[new_pid],
+                lock_before=lock_before
+            )
         if refresh:
-            old_nm = self.people_by_id.get(pid, {}).get('name', 'Person')
             self._refresh_nav_badges()
             self._render_people_page(reset_scroll=False)
             self.statusBar().showMessage(f'Removed face from "{old_nm}" (moved to "{new_name}").', 3500)
+        return new_pid
 
     def _confirm_all_for_person(self, pid):
         fids = [
@@ -7431,12 +7797,15 @@ class PhotoShelfWindow(QMainWindow):
         ]
         if not fids:
             return
+        lock_before = self._clone_people_face_lock()
+        faces_before = [self._snapshot_face(self.faces_by_id[fid]) for fid in fids]
         with get_db() as conn:
             conn.executemany('UPDATE faces SET confirmed = 1 WHERE faceId = ?', [(f,) for f in fids])
         for fid in fids:
             self.faces_by_id[fid]['confirmed'] = True
-        self._render_people_page(reset_scroll=False)
         p_nm = self.people_by_id.get(pid, {}).get('name', 'Person')
+        self._push_people_undo(f'Confirmed {fmt_num(len(fids))} face(s) for "{p_nm}"', faces_before=faces_before, lock_before=lock_before)
+        self._render_people_page(reset_scroll=False)
         self.statusBar().showMessage(f'Confirmed {fmt_num(len(fids))} face(s) for "{p_nm}".', 4000)
 
     def _reject_all_for_person(self, pid):
@@ -7455,6 +7824,8 @@ class PhotoShelfWindow(QMainWindow):
         )
         if ans != QMessageBox.StandardButton.Yes:
             return
+        lock_before = self._clone_people_face_lock()
+        faces_before = [self._snapshot_face(self.faces_by_id[fid]) for fid in fids]
         max_num = 0
         for p in self.people_by_id.values():
             nm = p['name'] or ''
@@ -7463,6 +7834,7 @@ class PhotoShelfWindow(QMainWindow):
         now_ms = int(time.time() * 1000)
         new_people_rows = []
         upd_face_rows = []
+        created_pids = []
         old_list = self.faces_by_person.get(pid, [])
         for fid in fids:
             fc = self.faces_by_id[fid]
@@ -7471,6 +7843,7 @@ class PhotoShelfWindow(QMainWindow):
             max_num += 1
             new_pid = 'person_' + hashlib.md5(f'{fid}_{now_ms}_{max_num}'.encode('utf-8')).hexdigest()[:10]
             new_name = f'Person {max_num}'
+            created_pids.append(new_pid)
             new_people_rows.append((new_pid, new_name, fid, now_ms))
             upd_face_rows.append((new_pid, json.dumps(rej), fid))
             if fid in old_list:
@@ -7490,81 +7863,164 @@ class PhotoShelfWindow(QMainWindow):
             )
             conn.executemany('UPDATE faces SET personId = ?, confirmed = 1, rejectedPids = ? WHERE faceId = ?', upd_face_rows)
 
+        self._push_people_undo(
+            f'Rejected {fmt_num(len(fids))} suggestion(s) from "{p_nm}"',
+            faces_before=faces_before,
+            created_pids=created_pids,
+            lock_before=lock_before
+        )
         self._refresh_nav_badges()
         self._render_people_page(reset_scroll=False)
         self.statusBar().showMessage(f'Rejected {fmt_num(len(fids))} suggestion(s) from "{p_nm}".', 4000)
 
+    def _on_people_face_dropdown_requested(self, global_pos, item):
+        '''Open compact inline people dropdown (sorted by most photos on top); selecting reassigns immediately.'''
+        pid = item['personId']
+        entries = self._active_people_entries(with_centroids=False)
+        if self._quick_assign_popup is not None:
+            try:
+                self._quick_assign_popup.close()
+            except Exception:
+                pass
+        popup = PeopleQuickAssignPopup(entries, exclude_pid=pid, parent=self)
+        popup.person_selected.connect(lambda target_pid, it=item: self._reassign_faces_to_target([it], target_pid))
+        self._quick_assign_popup = popup
+        popup.show_at(global_pos)
+
     def _on_people_face_context_menu(self, global_pos, item):
         pid = item['personId']
         is_ign = pid in self.ignored_people_by_id
+        sel_items = self.people_faces_view.selected_items()
+        multi = len(sel_items) > 1 and any(it['faceId'] == item['faceId'] for it in sel_items)
+        target_items = sel_items if multi else [item]
+        suf = f' ({len(target_items)} selected)' if multi else ''
+
         menu = QMenu(self)
         menu.addAction('Open Full Photo', lambda: self._on_people_face_open(item))
         menu.addAction('Show in Explorer', lambda: open_in_explorer(self.full_path_for(item['file'])))
         if not is_ign:
             menu.addSeparator()
-            if not item.get('confirmed', True):
-                menu.addAction('Confirm Face', lambda: self._on_people_face_confirm(item))
-            menu.addAction('✕ Untick / Remove from Person', lambda: self._on_people_face_reject(item))
-            menu.addAction('⇄ Reassign to Another Person...', lambda: self._reassign_single_face(item))
-            menu.addAction('Ignore This Face', lambda: self._ignore_single_face(item))
+            sug_targets = [it for it in target_items if not it.get('confirmed', True)]
+            if sug_targets:
+                menu.addAction(f'Confirm Face{suf}', lambda: self._confirm_selected_faces(sug_targets))
+            menu.addAction(
+                f'✕ Untick / Remove{suf} from Person',
+                lambda: (self._reject_selected_faces(target_items) if multi else self._on_people_face_reject(item))
+            )
+            menu.addAction(f'⇄ Reassign{suf} to Another Person...', lambda: self._reassign_faces(target_items))
+            menu.addAction(f'Ignore Face{suf}', lambda: self._ignore_faces(target_items))
         menu.exec(global_pos)
 
     def _reassign_single_face(self, item):
-        fid = item['faceId']
-        old_pid = item['personId']
-        entries = self._active_people_entries(with_centroids=True)
-        src_vec = None
-        if np is not None:
-            try:
-                with get_db() as conn:
-                    erow = conn.execute('SELECT embedding FROM faces WHERE faceId = ? AND embedding IS NOT NULL', (fid,)).fetchone()
-                if erow and erow['embedding']:
-                    src_vec = np.array(json.loads(erow['embedding']), dtype=np.float32)
-            except Exception:
-                src_vec = None
+        self._reassign_faces([item])
+
+    def _reassign_faces(self, items):
+        '''Reassign one or ALL multi-selected faces to another person (picker sorted by most photos on top).'''
+        valid_items = [it for it in (items or []) if it['faceId'] in self.faces_by_id]
+        if not valid_items:
+            return
+        excl_pids = list({it['personId'] for it in valid_items if it.get('personId')})
+        entries = self._active_people_entries(with_centroids=False)
+        n = len(valid_items)
+        title = f'Reassign {fmt_num(n)} Selected Face(s) To...' if n > 1 else 'Reassign Face To...'
+        sub = (
+            f'Choose the correct person for all {fmt_num(n)} selected faces. Sorted by most photos on top.'
+            if n > 1 else
+            'Choose the correct person for this face. Sorted by most photos on top.'
+        )
         pdlg = PersonPickerDialog(
-            'Reassign Face To...', 'Choose the correct person for this face.',
-            entries, exclude_ids=[old_pid], source_vec=src_vec,
-            confirm_label='Assign To Selected', parent=self
+            title, sub, entries,
+            exclude_ids=excl_pids,
+            source_vec=None,
+            confirm_label=f'Assign {fmt_num(n)} Face(s) To Selected' if n > 1 else 'Assign To Selected',
+            sort_by='count',
+            parent=self
         )
         if pdlg.exec() != QDialog.DialogCode.Accepted or not pdlg.selected_pid:
             return
-        new_pid = pdlg.selected_pid
-        fc = self.faces_by_id.get(fid)
-        if not fc:
+        self._reassign_faces_to_target(valid_items, pdlg.selected_pid)
+
+    def _reassign_faces_to_target(self, items, new_pid):
+        if new_pid not in self.people_by_id:
             return
-        rej = sorted(set(fc.get('rejectedPids') or []) | {old_pid})
-        fc['rejectedPids'] = rej
+        seen = set()
+        targets = []
+        for it in (items or []):
+            fid = it['faceId']
+            if fid in seen:
+                continue
+            fc = self.faces_by_id.get(fid)
+            if not fc or fc.get('personId') == new_pid:
+                continue
+            seen.add(fid)
+            targets.append((fid, fc))
+        if not targets:
+            return
+
+        lock_before = self._clone_people_face_lock()
+        faces_before = [self._snapshot_face(fc) for _, fc in targets]
+        db_rows = []
+        for fid, fc in targets:
+            old_pid = fc.get('personId')
+            rej = sorted(set(fc.get('rejectedPids') or []) | ({old_pid} if old_pid else set()))
+            fc['rejectedPids'] = rej
+            db_rows.append((new_pid, json.dumps(rej), fid))
+            old_list = self.faces_by_person.get(old_pid)
+            if old_list and fid in old_list:
+                old_list.remove(fid)
+            fc['personId'] = new_pid
+            fc['confirmed'] = True
+            self.faces_by_person.setdefault(new_pid, []).append(fid)
+
         with get_db() as conn:
-            conn.execute('UPDATE faces SET personId = ?, confirmed = 1, rejectedPids = ? WHERE faceId = ?', (new_pid, json.dumps(rej), fid))
-        old_list = self.faces_by_person.get(old_pid)
-        if old_list and fid in old_list:
-            old_list.remove(fid)
-        fc['personId'] = new_pid
-        fc['confirmed'] = True
-        self.faces_by_person.setdefault(new_pid, []).append(fid)
+            conn.executemany(
+                'UPDATE faces SET personId = ?, confirmed = 1, rejectedPids = ? WHERE faceId = ?',
+                db_rows
+            )
+
+        target_name = self.people_by_id[new_pid]['name']
+        lbl = f'Reassigned {fmt_num(len(targets))} face(s) to "{target_name}"'
+        self._push_people_undo(lbl, faces_before=faces_before, lock_before=lock_before)
+        self.people_faces_view.clear_selection()
         self._refresh_nav_badges()
         self._render_people_page(reset_scroll=False)
-        self.statusBar().showMessage(f'Reassigned face to "{self.people_by_id[new_pid]["name"]}".', 4000)
+        self.statusBar().showMessage(f'{lbl}.', 4000)
 
     def _ignore_single_face(self, item):
-        fid = item['faceId']
-        old_pid = item['personId']
+        self._ignore_faces([item])
+
+    def _ignore_faces(self, items):
+        targets = []
+        seen = set()
+        for it in (items or []):
+            fid = it['faceId']
+            if fid in seen or fid not in self.faces_by_id:
+                continue
+            seen.add(fid)
+            targets.append((fid, self.faces_by_id[fid]))
+        if not targets:
+            return
+        lock_before = self._clone_people_face_lock()
+        faces_before = [self._snapshot_face(fc) for _, fc in targets]
         with get_db() as conn:
-            conn.execute('UPDATE faces SET ignored = 1, personId = NULL WHERE faceId = ?', (fid,))
-        fc = self.faces_by_id.pop(fid, None)
-        if fc:
-            fl = self.faces_by_file.get(fc['fileId'])
-            if fl and fid in fl:
-                fl.remove(fid)
-                if not fl:
-                    self.faces_by_file.pop(fc['fileId'], None)
-        old_list = self.faces_by_person.get(old_pid)
-        if old_list and fid in old_list:
-            old_list.remove(fid)
+            conn.executemany('UPDATE faces SET ignored = 1, personId = NULL WHERE faceId = ?', [(fid,) for fid, _ in targets])
+        for fid, _ in targets:
+            fc = self.faces_by_id.pop(fid, None)
+            if fc:
+                fl = self.faces_by_file.get(fc['fileId'])
+                if fl and fid in fl:
+                    fl.remove(fid)
+                    if not fl:
+                        self.faces_by_file.pop(fc['fileId'], None)
+                old_list = self.faces_by_person.get(fc.get('personId'))
+                if old_list and fid in old_list:
+                    old_list.remove(fid)
+        lbl = f'Ignored {fmt_num(len(targets))} face(s)'
+        self._push_people_undo(lbl, faces_before=faces_before, lock_before=lock_before)
+        self.people_faces_view.clear_selection()
         self._refresh_nav_badges()
         self._render_people_page(reset_scroll=False)
-        self.statusBar().showMessage('Ignored face.', 3000)
+        self.statusBar().showMessage(f'{lbl}.', 3000)
 
     def _set_people_filter(self, k):
         self.people_filter = k
@@ -7579,10 +8035,14 @@ class PhotoShelfWindow(QMainWindow):
         nm, ok = QInputDialog.getText(self, 'Rename Person', 'Person name:', text=p['name'])
         if not ok or not nm.strip():
             return
+        old_nm = p['name']
+        people_before = [self._snapshot_person(p)]
+        lock_before = self._clone_people_face_lock()
         p['name'] = nm.strip()
         is_now_named = not (p['name'].startswith('Person ') and p['name'][7:].isdigit())
         with get_db() as conn:
             conn.execute('UPDATE people SET name = ? WHERE personId = ?', (p['name'], pid))
+        self._push_people_undo(f'Renamed "{old_nm}" → "{p["name"]}"', people_before=people_before, lock_before=lock_before)
         self.selected_people_pid = pid
         if self.current_view == 'people':
             self._render_people_page(reset_scroll=False)
@@ -7621,11 +8081,12 @@ class PhotoShelfWindow(QMainWindow):
             title = f'Merge {len(source_ids)} Selected People Into...'
         dlg = PersonPickerDialog(
             title,
-            'Sorted by face similarity. Unnamed clusters are hidden by default (click "All" to show them).',
+            'Sorted by most photos on top. Unnamed clusters are hidden by default (click "All" to show them).',
             entries,
             exclude_ids=source_ids,
             source_vec=src_vec,
             confirm_label='Merge Into Selected',
+            sort_by='count',
             parent=self
         )
         if dlg.exec() == QDialog.DialogCode.Accepted and dlg.selected_pid:
@@ -7638,6 +8099,13 @@ class PhotoShelfWindow(QMainWindow):
         if not others:
             return
         target = self.people_by_id[target_id]
+        lock_before = self._clone_people_face_lock()
+        people_before = [self._snapshot_person(target)] + [self._snapshot_person(self.people_by_id[oid]) for oid in others]
+        faces_before = [
+            self._snapshot_face(self.faces_by_id[fid])
+            for oid in others for fid in self.faces_by_person.get(oid, ())
+            if fid in self.faces_by_id
+        ]
         merged_cats = set(target.get('categories', []))
         for oid in others:
             merged_cats.update(self.people_by_id[oid].get('categories', []))
@@ -7666,6 +8134,12 @@ class PhotoShelfWindow(QMainWindow):
                 if fid not in t_list:
                     t_list.append(fid)
 
+        self._push_people_undo(
+            f'Merged into "{final_name}"',
+            faces_before=faces_before,
+            people_before=people_before,
+            lock_before=lock_before
+        )
         self._people_face_lock = None
         self.selected_people_pid = target_id
         if self.current_view == 'personDetail' and self.active_person_id in others:
@@ -7691,6 +8165,13 @@ class PhotoShelfWindow(QMainWindow):
         if ans != QMessageBox.StandardButton.Yes:
             return
 
+        lock_before = self._clone_people_face_lock()
+        people_before = [self._snapshot_person(self.people_by_id[pid]) for pid in pids]
+        faces_before = [
+            self._snapshot_face(self.faces_by_id[fid])
+            for pid in pids for fid in self.faces_by_person.get(pid, ())
+            if fid in self.faces_by_id
+        ]
         params = [(pid,) for pid in pids]
         with get_db() as conn:
             conn.executemany('UPDATE people SET ignored = 1 WHERE personId = ?', params)
@@ -7723,6 +8204,7 @@ class PhotoShelfWindow(QMainWindow):
         self._refresh_nav_badges()
         self.refresh_view(reset_scroll=False)
         lbl = self.ignored_people_by_id[pids[0]]['name'] if len(pids) == 1 else f'{len(pids)} people'
+        self._push_people_undo(f'Ignored "{lbl}"', faces_before=faces_before, people_before=people_before, lock_before=lock_before)
         self.statusBar().showMessage(f'Ignored "{lbl}" — view or restore anytime under Ignored.', 4500)
 
     def _restore_people(self, pids):
@@ -7730,6 +8212,13 @@ class PhotoShelfWindow(QMainWindow):
         if not pids:
             return
 
+        lock_before = self._clone_people_face_lock()
+        people_before = [self._snapshot_person(self.ignored_people_by_id[pid]) for pid in pids]
+        faces_before = [
+            self._snapshot_face(self.ignored_faces_by_id[fid])
+            for pid in pids for fid in self.ignored_faces_by_person.get(pid, ())
+            if fid in self.ignored_faces_by_id
+        ]
         params = [(pid,) for pid in pids]
         with get_db() as conn:
             conn.executemany('UPDATE people SET ignored = 0 WHERE personId = ?', params)
@@ -7758,6 +8247,7 @@ class PhotoShelfWindow(QMainWindow):
         self._refresh_nav_badges()
         self.refresh_view(reset_scroll=False)
         lbl = self.people_by_id[pids[0]]['name'] if len(pids) == 1 else f'{len(pids)} people'
+        self._push_people_undo(f'Restored "{lbl}"', faces_before=faces_before, people_before=people_before, lock_before=lock_before)
         self.statusBar().showMessage(f'Restored "{lbl}" back to People.', 4500)
 
     def _render_places_page(self):
@@ -8577,6 +9067,8 @@ class PhotoShelfWindow(QMainWindow):
         self.selected_people_ids.clear()
         self.selected_people_pid = None
         self._people_face_lock = None
+        self._people_undo_stack.clear()
+        self._sync_undo_toast(show=False)
         self.load_from_db()
         self.statusBar().showMessage('People data reset.', 4000)
 
@@ -8663,6 +9155,8 @@ class PhotoShelfWindow(QMainWindow):
         _AVATAR_CACHE.clear()
         self.selected_people_pid = None
         self._people_face_lock = None
+        self._people_undo_stack.clear()
+        self._sync_undo_toast(show=False)
 
         apply_data_dir(new_dir, create_dirs=True)
         save_configured_data_dir(DATA_DIR)
@@ -9805,6 +10299,8 @@ class PhotoShelfWindow(QMainWindow):
         dlg = TagAlbumDialog(f'People Categories ({len(people)} selected)', all_items, applied, len(people), 'Search or create category (Family, Friends...)...', self)
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return
+        lock_before = self._clone_people_face_lock()
+        people_before = [self._snapshot_person(p) for p in people]
         updates = []
         for p in people:
             s = set(p.get('categories', []))
@@ -9820,6 +10316,7 @@ class PhotoShelfWindow(QMainWindow):
             updates.append((json.dumps(p['categories']), p['personId']))
         with get_db() as conn:
             conn.executemany('UPDATE people SET categories = ? WHERE personId = ?', updates)
+        self._push_people_undo(f'Updated categories for {len(people)} person(s)', people_before=people_before, lock_before=lock_before)
         self.selected_people_ids.clear()
         self._refresh_nav_badges()
         self.refresh_view()
@@ -9898,11 +10395,12 @@ class PhotoShelfWindow(QMainWindow):
                     src_vec = None
             pdlg = PersonPickerDialog(
                 'Reassign Face(s) To...',
-                'Choose the correct person for the removed face(s).',
+                'Choose the correct person for the removed face(s). Sorted by most photos on top.',
                 entries,
                 exclude_ids=[person_id],
                 source_vec=src_vec,
                 confirm_label='Assign To Selected',
+                sort_by='count',
                 parent=self
             )
             if pdlg.exec() != QDialog.DialogCode.Accepted or not pdlg.selected_pid:
