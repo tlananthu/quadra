@@ -40,9 +40,40 @@ except ImportError:
     np = None
     HAS_CV2 = False
 
-APP_VERSION = 'v9 Qt'
+try:
+    from rapidocr_onnxruntime import RapidOCR
+    HAS_RAPIDOCR = True
+except ImportError:
+    RapidOCR = None
+    HAS_RAPIDOCR = False
+
+try:
+    import pytesseract
+    HAS_TESSERACT = True
+except ImportError:
+    pytesseract = None
+    HAS_TESSERACT = False
+
+HAS_OCR = HAS_RAPIDOCR or HAS_TESSERACT
+
+try:
+    from pypdf import PdfReader
+    HAS_PYPDF = True
+except ImportError:
+    PdfReader = None
+    HAS_PYPDF = False
+
+try:
+    import pypdfium2 as pdfium
+    HAS_PDFIUM = True
+except ImportError:
+    pdfium = None
+    HAS_PDFIUM = False
+
+APP_VERSION = 'v10 Qt'
 IMAGE_EXTS = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif', 'tif', 'tiff'}
 VIDEO_EXTS = {'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', '3gp', 'mts', 'm2ts'}
+PDF_EXTS = {'pdf'}
 IGNORED_DIRS = {'_trash', '$recycle.bin', 'system volume information', '.thumbnails', '.trashes', '@eadir'}
 
 DATA_DIR = os.path.join(os.path.expanduser('~'), 'Documents', 'PhotoShelf_Data')
@@ -50,7 +81,7 @@ THUMB_DIR = os.path.join(DATA_DIR, 'thumbs')
 FACE_DIR = os.path.join(DATA_DIR, 'faces')
 MODEL_DIR = os.path.join(DATA_DIR, 'models')
 GEO_DIR = os.path.join(DATA_DIR, 'geo')
-MAP_TILE_DIR = os.path.join(DATA_DIR, 'map_tiles_v3')
+MAP_TILE_DIR = os.path.join(DATA_DIR, 'map_tiles_v4')
 DB_PATH = os.path.join(DATA_DIR, 'photoshelf.db')
 
 for _d in (THUMB_DIR, FACE_DIR, MODEL_DIR, GEO_DIR, MAP_TILE_DIR):
@@ -101,7 +132,7 @@ THING_TAG_MAP = {
     'pottedplant': ('flowers', 'flower:plant'),
 }
 AUTO_TAG_SET = {
-    'vehicles', 'animals', 'flowers', 'screenshot', 'document',
+    'vehicles', 'animals', 'flowers', 'screenshot', 'document', 'pdf',
     'id_document', 'id:aadhaar', 'id:pan', 'id:license', 'id:passport', 'id:voter_id', 'id:card'
 } | {
     v[1] for v in THING_TAG_MAP.values()
@@ -470,6 +501,62 @@ def make_video_thumb(full_path, thumb_path):
     return None
 
 
+
+def extract_pdf_text(full_path, max_pages=6, max_chars=4000):
+    if not HAS_PYPDF or not full_path or not os.path.isfile(full_path):
+        return ''
+    try:
+        reader = PdfReader(full_path)
+        parts = []
+        total = 0
+        for page in reader.pages[:max_pages]:
+            txt = (page.extract_text() or '').strip()
+            if txt:
+                parts.append(txt)
+                total += len(txt)
+                if total >= max_chars:
+                    break
+        return '\n'.join(parts)[:max_chars]
+    except Exception:
+        return ''
+
+
+def make_pdf_thumb(full_path, thumb_path):
+    if HAS_PDFIUM and full_path and os.path.isfile(full_path):
+        try:
+            doc = pdfium.PdfDocument(full_path)
+            if len(doc) > 0:
+                page = doc[0]
+                bitmap = page.render(scale=0.6)
+                pil_img = bitmap.to_pil()
+                doc.close()
+                return _save_pil_thumb(pil_img, thumb_path)
+            doc.close()
+        except Exception:
+            pass
+    return None
+
+
+def tags_from_text(text):
+    if not text:
+        return set()
+    t = text.lower()
+    out = set()
+    if any(k in t for k in ('aadhaar', 'aadhar', 'uidai', 'unique identification authority')):
+        out.update(('id_document', 'document', 'id:aadhaar'))
+    if any(k in t for k in ('permanent account number', 'income tax department', 'pan card')):
+        out.update(('id_document', 'document', 'id:pan'))
+    if any(k in t for k in ('driving licence', 'driving license', 'motor vehicles', 'transport department')):
+        out.update(('id_document', 'document', 'id:license'))
+    if any(k in t for k in ('republic of india', 'passport no', 'date of expiry')):
+        out.update(('id_document', 'document', 'id:passport'))
+    if any(k in t for k in ('election commission', 'elector photo identity')):
+        out.update(('id_document', 'document', 'id:voter_id'))
+    if any(k in t for k in ('invoice', 'receipt', 'statement', 'account number', 'total amount', 'gstin', 'bill date', 'balance')):
+        out.add('document')
+    return out
+
+
 def ensure_thumb_file(file_id, full_path):
     tpath = thumb_path_for(file_id)
     if os.path.exists(tpath):
@@ -482,6 +569,11 @@ def ensure_thumb_file(file_id, full_path):
             if os.path.exists(tpath):
                 return tpath
             return make_video_thumb(full_path, tpath)
+    if ext in PDF_EXTS:
+        with THUMB_SEM:
+            if os.path.exists(tpath):
+                return tpath
+            return make_pdf_thumb(full_path, tpath)
     if ext not in IMAGE_EXTS:
         return None
     try:
@@ -637,7 +729,9 @@ def init_db():
                 placeCountry TEXT DEFAULT '',
                 faceScanned INTEGER DEFAULT 0,
                 thingsScanned INTEGER DEFAULT 0,
-                docScanned INTEGER DEFAULT 0
+                docScanned INTEGER DEFAULT 0,
+                ocrText TEXT DEFAULT '',
+                ocrScanned INTEGER DEFAULT 0
             );
             CREATE TABLE IF NOT EXISTS albums (
                 albumId TEXT PRIMARY KEY,
@@ -689,6 +783,8 @@ def init_db():
             ('faceScanned', 'INTEGER DEFAULT 0'),
             ('thingsScanned', 'INTEGER DEFAULT 0'),
             ('docScanned', 'INTEGER DEFAULT 0'),
+            ('ocrText', "TEXT DEFAULT ''"),
+            ('ocrScanned', 'INTEGER DEFAULT 0'),
         ]
         for col, col_def in migrations:
             if col not in cols:
@@ -817,7 +913,7 @@ class ScanWorker(QThread):
                                 walk(entry.path, sub)
                             elif entry.is_file(follow_symlinks=False):
                                 ext = os.path.splitext(entry.name)[1].lstrip('.').lower()
-                                if ext not in IMAGE_EXTS and ext not in VIDEO_EXTS:
+                                if ext not in IMAGE_EXTS and ext not in VIDEO_EXTS and ext not in PDF_EXTS:
                                     continue
                                 rel_path = f'{rel_prefix}/{entry.name}' if rel_prefix else entry.name
                                 found.append((entry.path, rel_path, entry.name, rel_prefix or '/', ext))
@@ -841,8 +937,8 @@ class ScanWorker(QThread):
                     conn.executemany('''
                         INSERT INTO files
                         (id, rootId, relPath, name, folder, ext, type, size, lastModified, dateTaken,
-                         camera, width, height, trashed, dateSource, lat, lon, placeCity, placeState, placeCountry, tags)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)
+                         camera, width, height, trashed, dateSource, lat, lon, placeCity, placeState, placeCountry, tags, ocrText, ocrScanned)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         ON CONFLICT(id) DO UPDATE SET
                             size=excluded.size,
                             lastModified=excluded.lastModified,
@@ -892,7 +988,7 @@ class ScanWorker(QThread):
                 if prev and prev[0] == st.st_size and prev[1] == mtime_ms:
                     skipped += 1
                 else:
-                    ftype = 'video' if ext in VIDEO_EXTS else 'image'
+                    ftype = 'pdf' if ext in PDF_EXTS else ('video' if ext in VIDEO_EXTS else 'image')
                     exif = (
                         parse_exif_info(full_path, ext)
                         if ftype == 'image'
@@ -900,7 +996,15 @@ class ScanWorker(QThread):
                     )
                     dt_ms = exif['dateTaken'] or mtime_ms
                     place = GEO_INDEX.resolve(exif['lat'], exif['lon']) if (exif['lat'] is not None and GEO_INDEX.is_loaded()) else None
-                    r_tags = rule_auto_tags(name, folder, ext, exif['camera'], exif['width'], exif['height'])
+                    r_tags = set(rule_auto_tags(name, folder, ext, exif['camera'], exif['width'], exif['height']))
+                    ocr_txt = ''
+                    ocr_done = 0
+                    if ftype == 'pdf':
+                        r_tags.update(('pdf', 'document'))
+                        ocr_txt = extract_pdf_text(full_path)
+                        if ocr_txt:
+                            r_tags.update(tags_from_text(ocr_txt))
+                            ocr_done = 1
                     batch.append((
                         fid, root_id, rel_path, name, folder, ext, ftype,
                         st.st_size, mtime_ms, dt_ms, exif['camera'],
@@ -909,7 +1013,8 @@ class ScanWorker(QThread):
                         place['city'] if place else '',
                         place['state'] if place else '',
                         place['country'] if place else '',
-                        json.dumps(r_tags)
+                        json.dumps(sorted(r_tags)),
+                        ocr_txt, ocr_done
                     ))
                     added += 1
 
@@ -961,7 +1066,7 @@ class ThumbPregenWorker(QThread):
                 SELECT f.id, f.name, f.type, r.path AS rootPath, f.relPath
                 FROM files f
                 JOIN roots r ON r.rootId = f.rootId
-                WHERE f.trashed = 0 AND f.type IN ('image', 'video')
+                WHERE f.trashed = 0 AND f.type IN ('image', 'video', 'pdf')
                 ORDER BY f.dateTaken DESC
             ''').fetchall()
 
@@ -1490,6 +1595,117 @@ class DocScanWorker(QThread):
         )
 
 
+
+
+class OcrScanWorker(QThread):
+    progress = Signal(str, str, int, int, str)
+    finished_ocr = Signal(str)
+
+    def __init__(self, rescan=False, gentle_delay=0.0):
+        super().__init__()
+        self.rescan = rescan
+        self.gentle_delay = gentle_delay
+        self._cancel = False
+
+    def cancel(self):
+        self._cancel = True
+
+    def run(self):
+        if not HAS_OCR and not HAS_PYPDF:
+            self.finished_ocr.emit('Install rapidocr-onnxruntime (and pypdf for PDFs): pip install rapidocr-onnxruntime pypdf pypdfium2')
+            return
+
+        ocr_engine = None
+        if HAS_RAPIDOCR:
+            try:
+                self.progress.emit('Loading OCR Engine', 'Initializing RapidOCR (offline ONNX)...', 0, 0, '')
+                ocr_engine = RapidOCR()
+            except Exception:
+                ocr_engine = None
+
+        with get_db() as conn:
+            if self.rescan:
+                conn.execute('UPDATE files SET ocrScanned = 0')
+            rows = conn.execute('''
+                SELECT f.id, f.name, f.type, f.tags, r.path AS rootPath, f.relPath
+                FROM files f
+                JOIN roots r ON r.rootId = f.rootId
+                WHERE f.trashed = 0 AND f.type IN ('image', 'pdf') AND COALESCE(f.ocrScanned, 0) = 0
+                ORDER BY f.dateTaken DESC
+            ''').fetchall()
+
+        if not rows:
+            self.finished_ocr.emit('All photos & PDFs are already OCR-indexed.')
+            return
+
+        total = len(rows)
+        found_text_cnt = 0
+        batch = []
+        last_emit = 0.0
+
+        for idx, r in enumerate(rows, 1):
+            if self._cancel:
+                break
+            fp = os.path.normpath(os.path.join(r['rootPath'], r['relPath']))
+            cur_tags = set(parse_json_list(r['tags']))
+            extracted = ''
+
+            if os.path.isfile(fp):
+                if r['type'] == 'pdf':
+                    extracted = extract_pdf_text(fp)
+                elif ocr_engine is not None:
+                    try:
+                        with Image.open(fp) as im:
+                            im = ImageOps.exif_transpose(im)
+                            if im.mode != 'RGB':
+                                im = im.convert('RGB')
+                            im.thumbnail((1280, 1280))
+                            arr = np.array(im) if np is not None else im
+                        res, _ = ocr_engine(arr)
+                        if res:
+                            extracted = ' '.join(str(item[1]) for item in res if len(item) >= 2 and item[1])[:4000]
+                    except Exception:
+                        extracted = ''
+                elif HAS_TESSERACT:
+                    try:
+                        with Image.open(fp) as im:
+                            im = ImageOps.exif_transpose(im)
+                            im.thumbnail((1280, 1280))
+                            extracted = (pytesseract.image_to_string(im) or '').strip()[:4000]
+                    except Exception:
+                        extracted = ''
+
+            if extracted:
+                found_text_cnt += 1
+                cur_tags.update(tags_from_text(extracted))
+
+            batch.append((extracted, json.dumps(sorted(cur_tags)), r['id']))
+            if len(batch) >= 25:
+                with get_db() as conn:
+                    conn.executemany('UPDATE files SET ocrText = ?, tags = ?, ocrScanned = 1 WHERE id = ?', batch)
+                batch.clear()
+            if self.gentle_delay > 0:
+                time.sleep(self.gentle_delay)
+
+            now = time.monotonic()
+            if idx == 1 or idx == total or (now - last_emit) >= 0.2:
+                last_emit = now
+                tp = thumb_path_for(r['id'])
+                self.progress.emit(
+                    'Indexing Photo & PDF Text (OCR)',
+                    f'{fmt_num(idx)} / {fmt_num(total)} · {fmt_num(found_text_cnt)} with text · {r["name"]}',
+                    idx, total, tp if os.path.exists(tp) else ''
+                )
+
+        if batch:
+            with get_db() as conn:
+                conn.executemany('UPDATE files SET ocrText = ?, tags = ?, ocrScanned = 1 WHERE id = ?', batch)
+
+        self.finished_ocr.emit(
+            f'OCR scan {"stopped" if self._cancel else "complete"}: indexed text in {fmt_num(found_text_cnt)} file(s).'
+        )
+
+
 class DuplicateWorker(QThread):
     progress = Signal(str, str, int, int, str)
     finished_dups = Signal(list)
@@ -1799,6 +2015,18 @@ class GroupedPhotoView(QAbstractScrollArea):
                     p.setFont(vf)
                     p.drawText(br, Qt.AlignmentFlag.AlignCenter, f'▶ {rec["ext"].upper()[:3]}')
                     bx -= 46
+                elif rec['type'] == 'pdf':
+                    br = QRect(bx - 36, by, 36, 19)
+                    p.setBrush(QColor(220, 38, 38, 220))
+                    p.setPen(Qt.PenStyle.NoPen)
+                    p.drawRoundedRect(br, 4, 4)
+                    p.setPen(QColor('#ffffff'))
+                    vf = p.font()
+                    vf.setPointSize(8)
+                    vf.setBold(True)
+                    p.setFont(vf)
+                    p.drawText(br, Qt.AlignmentFlag.AlignCenter, 'PDF')
+                    bx -= 40
                 if rec.get('fav'):
                     br = QRect(bx - 21, by, 21, 19)
                     p.setBrush(QColor(0, 0, 0, 175))
@@ -2156,18 +2384,16 @@ class MapTileTask(QRunnable):
         os.makedirs(tile_dir, exist_ok=True)
         tile_path = os.path.join(tile_dir, f'{self.y}.png')
         if not os.path.exists(tile_path) or os.path.getsize(tile_path) < 200:
-            # Esri ArcGIS Online raster tiles (no API key required; uses {z}/{y}/{x} order)
-            if self.dark_tiles:
-                url = f'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{self.z}/{self.y}/{self.x}'
-            else:
-                url = f'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{self.z}/{self.y}/{self.x}'
+            # Google Maps tiles with gl=IN (official India political boundaries + fast CDN)
+            sub = (self.x + self.y) % 4
+            url = f'https://mt{sub}.google.com/vt/lyrs=m&x={self.x}&y={self.y}&z={self.z}&gl=IN&hl=en'
             tmp = tile_path + f'.{threading.get_ident()}.tmp'
             try:
                 req = urllib.request.Request(
                     url,
-                    headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) PhotoShelf/4.0'}
+                    headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'}
                 )
-                with urllib.request.urlopen(req, timeout=15) as resp, open(tmp, 'wb') as out:
+                with urllib.request.urlopen(req, timeout=8) as resp, open(tmp, 'wb') as out:
                     shutil.copyfileobj(resp, out)
                 os.replace(tmp, tile_path)
             except Exception:
@@ -2179,6 +2405,9 @@ class MapTileTask(QRunnable):
                 return
         img = QImage(tile_path)
         if not img.isNull():
+            if self.dark_tiles:
+                img = img.convertToFormat(QImage.Format.Format_ARGB32)
+                img.invertPixels(QImage.InvertMode.InvertRgb)
             self.signals.loaded.emit(self.z, self.x, self.y, img)
 
 
@@ -2200,7 +2429,7 @@ class PlacesMapWidget(QWidget):
         self._tile_cache = OrderedDict()
         self._pending_tiles = set()
         self._tile_pool = QThreadPool()
-        self._tile_pool.setMaxThreadCount(4)
+        self._tile_pool.setMaxThreadCount(12)
         self._tile_signals = MapTileSignals()
         self._tile_signals.loaded.connect(self._on_tile_loaded)
         self._pin_avatars = {}
@@ -2391,7 +2620,7 @@ class PlacesMapWidget(QWidget):
             self._pin_rects.append((pin_r.adjusted(-4, -8, 12, 4), cl))
 
         # OSM attribution (required by OSM Tile Usage Policy)
-        attr = '© Esri, HERE, Garmin, © OpenStreetMap contributors'
+        attr = 'Map data © Google (IN)'
         af = p.font()
         af.setPointSize(8)
         af.setBold(False)
@@ -2828,6 +3057,11 @@ class LightboxDialog(QDialog):
         self.lbl_albums_info = QLabel()
         self.lbl_albums_info.setWordWrap(True)
         info_lay.addWidget(self.lbl_albums_info)
+        self.lbl_ocr_info = QLabel()
+        self.lbl_ocr_info.setWordWrap(True)
+        self.lbl_ocr_info.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.lbl_ocr_info.setStyleSheet('color: #98a2b3; font-size: 11.5px;')
+        info_lay.addWidget(self.lbl_ocr_info)
 
         info_lay.addStretch(1)
         body.addWidget(self.info_panel)
@@ -2911,6 +3145,14 @@ class LightboxDialog(QDialog):
             else:
                 self.lbl_img.setPixmap(QPixmap())
                 self.lbl_img.setText(f'🎬 Video File: {rec["name"]}\n\nClick "Open in Default App" to play.')
+        elif rec['type'] == 'pdf':
+            tpath = thumb_path_for(rec['id'])
+            if os.path.exists(tpath):
+                self.orig_pm = QPixmap(tpath)
+                self._render_pixmap()
+            else:
+                self.lbl_img.setPixmap(QPixmap())
+                self.lbl_img.setText(f'📄 PDF Document: {rec["name"]}\n\nClick "Open in Default App" to view.')
         else:
             tpath = thumb_path_for(rec['id'])
             if os.path.exists(tpath):
@@ -2945,6 +3187,13 @@ class LightboxDialog(QDialog):
         self.lbl_tags_info.setText('<b>Tags:</b> ' + (', '.join(f'#{t}' for t in tags) if tags else 'None'))
         albs = [self.main_win.albums_by_id[a]['name'] for a in (rec.get('albums') or []) if a in self.main_win.albums_by_id]
         self.lbl_albums_info.setText('<b>Albums:</b> ' + (', '.join(albs) if albs else 'None'))
+        ocr = (rec.get('ocrText') or '').strip()
+        if ocr:
+            snip = ocr[:260] + ('…' if len(ocr) > 260 else '')
+            self.lbl_ocr_info.setText(f'<b>Detected Text (OCR):</b><br>{snip}')
+            self.lbl_ocr_info.setVisible(True)
+        else:
+            self.lbl_ocr_info.setVisible(False)
 
     def _fix_face_in_lightbox(self):
         rec = self._current()
@@ -3180,6 +3429,7 @@ class PhotoShelfWindow(QMainWindow):
         self.active_category = None
         self.cat_match_mode = 'any'
         self.people_filter = 'all'
+        self.doc_filter = 'all'
         self.selected_people_ids = set()
         self.face_threshold = 0.38
         self.auto_bg_ai = True
@@ -3194,6 +3444,7 @@ class PhotoShelfWindow(QMainWindow):
         self.face_worker = None
         self.things_worker = None
         self.doc_worker = None
+        self.ocr_worker = None
         self.place_worker = None
         self.dup_worker = None
 
@@ -3247,14 +3498,14 @@ class PhotoShelfWindow(QMainWindow):
 
         self.search_inp = QLineEdit()
         self.search_inp.setObjectName('searchInput')
-        self.search_inp.setPlaceholderText('Search name, tag, album, person, city, camera...')
+        self.search_inp.setPlaceholderText('Search name, photo text (OCR), PDF text, tag, person, city...')
         self.search_inp.setClearButtonEnabled(True)
         self.search_inp.setMaximumWidth(440)
         self.search_inp.textChanged.connect(lambda: self._search_timer.start())
         tb.addWidget(self.search_inp, 1)
 
         self.cmb_type = QComboBox()
-        self.cmb_type.addItems(['All media', 'Photos', 'Videos'])
+        self.cmb_type.addItems(['All media', 'Photos', 'Videos', 'PDFs'])
         self.cmb_type.currentIndexChanged.connect(self._on_filter_changed)
         tb.addWidget(self.cmb_type)
 
@@ -3314,6 +3565,7 @@ class PhotoShelfWindow(QMainWindow):
             ('albums', '◫', 'Albums'),
             ('tags', '🏷', 'Tags & Things'),
             ('people', '👥', 'People'),
+            ('documents', '📄', 'Docs & PDFs'),
             ('places', '📍', 'Places'),
         ]
         bot_nav = [
@@ -3698,6 +3950,7 @@ class PhotoShelfWindow(QMainWindow):
             'albums': fmt_num(len(self.albums_by_id)),
             'tags': fmt_num(len(tag_set)),
             'people': fmt_num(people_cnt),
+            'documents': fmt_num(sum(1 for f in active if f['type'] == 'pdf' or any(t in ('document', 'id_document', 'screenshot', 'pdf') for t in f['tags']))),
             'places': fmt_num(len(place_set)),
             'folders': fmt_num(len(self.roots_by_id)),
             'duplicates': fmt_num(len(self.dup_groups)) if self.dup_groups is not None else '–',
@@ -3779,7 +4032,7 @@ class PhotoShelfWindow(QMainWindow):
     def _apply_filters(self, items):
         q = self.search_inp.text().strip().lower()
         t_idx = self.cmb_type.currentIndex()
-        tf = 'image' if t_idx == 1 else ('video' if t_idx == 2 else 'all')
+        tf = 'image' if t_idx == 1 else ('video' if t_idx == 2 else ('pdf' if t_idx == 3 else 'all'))
         sf, pf, cf = self.source_filter, self.place_filter, self.camera_filter
         self.btn_clear_filters.setVisible(self._has_active_filters())
 
@@ -3796,7 +4049,7 @@ class PhotoShelfWindow(QMainWindow):
             if q:
                 alb_names = ' '.join(self.albums_by_id[a]['name'] for a in f['albums'] if a in self.albums_by_id)
                 p_names = ' '.join(self.people_names_for_file(f['id']))
-                hay = f"{f['name']} {f['folder']} {f.get('camera') or ''} {f.get('placeCity') or ''} {f.get('placeState') or ''} {f.get('notes') or ''} {' '.join(f['tags'])} {alb_names} {p_names}".lower()
+                hay = f"{f['name']} {f['folder']} {f.get('camera') or ''} {f.get('placeCity') or ''} {f.get('placeState') or ''} {f.get('notes') or ''} {f.get('ocrText') or ''} {' '.join(f['tags'])} {alb_names} {p_names}".lower()
                 if q not in hay:
                     continue
             out.append(f)
@@ -3839,7 +4092,7 @@ class PhotoShelfWindow(QMainWindow):
     def refresh_view(self, reset_scroll=False):
         self._clear_header_actions()
         v = self.current_view
-        is_grid = v in ('timeline', 'favourites', 'albumDetail', 'catDetail', 'tagDetail', 'personDetail', 'placeDetail')
+        is_grid = v in ('timeline', 'favourites', 'documents', 'albumDetail', 'catDetail', 'tagDetail', 'personDetail', 'placeDetail')
         self.zoom_wrap.setVisible(is_grid)
 
         if is_grid:
@@ -3864,6 +4117,34 @@ class PhotoShelfWindow(QMainWindow):
             elif v == 'favourites':
                 base = [f for f in base if f['fav']]
                 self.lbl_view_title.setText('Favourites')
+            elif v == 'documents':
+                self.lbl_view_title.setText('Docs & PDFs')
+                if self.doc_filter == 'pdf':
+                    base = [f for f in base if f['type'] == 'pdf']
+                elif self.doc_filter == 'id':
+                    base = [f for f in base if 'id_document' in f['tags']]
+                elif self.doc_filter == 'screenshot':
+                    base = [f for f in base if 'screenshot' in f['tags']]
+                elif self.doc_filter == 'ocr':
+                    base = [f for f in base if (f.get('ocrText') or '').strip()]
+                elif self.doc_filter == 'doc':
+                    base = [f for f in base if 'document' in f['tags'] and f['type'] != 'pdf']
+                else:
+                    base = [f for f in base if f['type'] == 'pdf' or any(t in ('document', 'id_document', 'screenshot', 'pdf') for t in f['tags']) or (f.get('ocrText') or '').strip()]
+                for dk, dlbl in [('all', 'All'), ('pdf', 'PDFs'), ('doc', 'Docs'), ('id', 'ID Docs'), ('screenshot', 'Screenshots'), ('ocr', 'Has Text')]:
+                    bd = QPushButton(dlbl)
+                    bd.setObjectName('chipBtn')
+                    bd.setProperty('active', 'true' if self.doc_filter == dk else 'false')
+                    bd.clicked.connect(lambda _=False, k=dk: self._set_doc_filter(k))
+                    self.hdr_actions.addWidget(bd)
+                b_ocr = QPushButton('Scan Text (OCR)')
+                b_ocr.setObjectName('primaryBtn')
+                b_ocr.clicked.connect(lambda: self.start_ocr_scan(rescan=False))
+                self.hdr_actions.addWidget(b_ocr)
+                b_ds = QPushButton('Scan Docs & IDs')
+                b_ds.setObjectName('tonalBtn')
+                b_ds.clicked.connect(lambda: self.start_doc_scan(rescan=True))
+                self.hdr_actions.addWidget(b_ds)
             elif v == 'albumDetail':
                 alb = self.albums_by_id.get(self.active_album_id)
                 if not alb:
@@ -4762,6 +5043,7 @@ class PhotoShelfWindow(QMainWindow):
             ('Rescan All Faces', lambda: self.start_face_scan(rescan=True), 'tonalBtn'),
             ('Scan Things (AI)', self.start_things_scan, 'tonalBtn'),
             ('Scan Docs & IDs', lambda: self.start_doc_scan(rescan=True), 'tonalBtn'),
+            ('Scan Text (OCR)', lambda: self.start_ocr_scan(rescan=False), 'tonalBtn'),
             ('Reset People Data', self._reset_people_data, 'dangerBtn'),
         ]:
             b = QPushButton(lbl)
@@ -4952,7 +5234,7 @@ class PhotoShelfWindow(QMainWindow):
 
 
     def _on_filter_changed(self):
-        if self.current_view in ('timeline', 'favourites', 'albumDetail', 'tagDetail', 'personDetail', 'placeDetail'):
+        if self.current_view in ('timeline', 'favourites', 'documents', 'albumDetail', 'tagDetail', 'personDetail', 'placeDetail'):
             self.refresh_view()
 
     def _on_source_combo_changed(self):
@@ -5121,7 +5403,7 @@ class PhotoShelfWindow(QMainWindow):
         self.lbl_banner_thumb.setVisible(False)
 
     def cancel_active_tasks(self):
-        for w in (self.scan_worker, self.pregen_worker, self.face_worker, self.things_worker, self.doc_worker, self.place_worker, self.dup_worker):
+        for w in (self.scan_worker, self.pregen_worker, self.face_worker, self.things_worker, self.doc_worker, self.ocr_worker, self.place_worker, self.dup_worker):
             if w and w.isRunning():
                 w.cancel()
 
@@ -5234,6 +5516,22 @@ class PhotoShelfWindow(QMainWindow):
         self.doc_worker.finished_docs.connect(self._on_ai_finished)
         self.doc_worker.start()
 
+    def _set_doc_filter(self, k):
+        self.doc_filter = k
+        self.refresh_view(reset_scroll=True)
+
+    def start_ocr_scan(self, rescan=False, background=False):
+        if self.ocr_worker and self.ocr_worker.isRunning():
+            return
+        if self.pregen_worker and self.pregen_worker.isRunning():
+            self.pregen_worker.cancel()
+        lbl = 'Auto-Indexing Text (OCR BG)' if background else 'Indexing Photo & PDF Text (OCR)'
+        self._update_task_dock(lbl, 'Starting offline OCR engine...', 0, 0, '')
+        self.ocr_worker = OcrScanWorker(rescan=rescan, gentle_delay=0.02 if background else 0.0)
+        self.ocr_worker.progress.connect(self._update_task_dock)
+        self.ocr_worker.finished_ocr.connect(self._on_ai_finished)
+        self.ocr_worker.start()
+
     def start_place_scan(self, download_geo=False):
         if self.place_worker and self.place_worker.isRunning():
             return
@@ -5265,6 +5563,11 @@ class PhotoShelfWindow(QMainWindow):
         unscanned_docs = sum(1 for f in active if f['type'] == 'image' and not f.get('docScanned'))
         if unscanned_docs > 0:
             self.start_doc_scan(rescan=False, background=True)
+            return
+        if HAS_OCR or HAS_PYPDF:
+            unscanned_ocr = sum(1 for f in active if f['type'] in ('image', 'pdf') and not f.get('ocrScanned'))
+            if unscanned_ocr > 0:
+                self.start_ocr_scan(rescan=False, background=True)
 
     def start_duplicate_scan(self):
         if self.dup_worker and self.dup_worker.isRunning():
@@ -5694,7 +5997,7 @@ class PhotoShelfWindow(QMainWindow):
 
     def closeEvent(self, event):
         self.cancel_active_tasks()
-        for w in (self.scan_worker, self.pregen_worker, self.face_worker, self.things_worker, self.doc_worker, self.place_worker, self.dup_worker):
+        for w in (self.scan_worker, self.pregen_worker, self.face_worker, self.things_worker, self.doc_worker, self.ocr_worker, self.place_worker, self.dup_worker):
             if w and w.isRunning():
                 w.wait(1500)
         self.thumb_cache.clear_pending()
