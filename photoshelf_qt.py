@@ -175,7 +175,7 @@ except ImportError:
     pdfium = None
     HAS_PDFIUM = False
 
-APP_VERSION = 'v24 Qt'
+APP_VERSION = 'v25 Qt'
 IMAGE_EXTS = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif', 'tif', 'tiff'}
 VIDEO_EXTS = {'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', '3gp', 'mts', 'm2ts'}
 PDF_EXTS = {'pdf'}
@@ -3746,6 +3746,7 @@ class PeopleFacesView(QAbstractScrollArea):
         self.roots_map = roots_map
         self.person_name = ''
         self.is_ignored_person = False
+        self.suggestions_only_mode = False
         self.items = []
         self.selected_face_ids = set()
         self.last_sel_idx = -1
@@ -3790,11 +3791,12 @@ class PeopleFacesView(QAbstractScrollArea):
         self._drag_active = False
         self._drag_base_sel = set()
 
-    def set_data(self, person_name, all_items, is_ignored=False, reset_scroll=True):
+    def set_data(self, person_name, all_items, is_ignored=False, reset_scroll=True, suggestions_only=False):
         prev = self.verticalScrollBar().value()
         self._reset_drag_state()
         self.person_name = person_name or ''
         self.is_ignored_person = bool(is_ignored)
+        self.suggestions_only_mode = bool(suggestions_only) and (not self.is_ignored_person)
         self.items = list(all_items or [])
         valid = {it['faceId'] for it in self.items}
         self.selected_face_ids.intersection_update(valid)
@@ -3836,13 +3838,17 @@ class PeopleFacesView(QAbstractScrollArea):
         y = self._pad
         if self.items:
             sug_cnt = sum(1 for it in self.items if not it.get('confirmed', True))
+            hdr_amber = False
             if self.is_ignored_person:
                 hdr_lbl = f'Faces ({fmt_num(len(self.items))}) · Highest match first'
+            elif self.suggestions_only_mode:
+                hdr_lbl = f'Suggestions Only — ? ({fmt_num(len(self.items))}) · Review before Confirm All / Reject All · Highest match → lowest'
+                hdr_amber = True
             elif sug_cnt:
                 hdr_lbl = f'All Faces ({fmt_num(len(self.items))}) · {fmt_num(sug_cnt)} to review (?) · Sorted highest match → lowest'
             else:
                 hdr_lbl = f'All Faces ({fmt_num(len(self.items))}) · Sorted highest match → lowest'
-            rows.append({'type': 'header', 'y': y, 'h': 32, 'label': hdr_lbl})
+            rows.append({'type': 'header', 'y': y, 'h': 32, 'label': hdr_lbl, 'amber': hdr_amber})
             y += 36
             for i in range(0, len(self.items), self._cols):
                 rows.append({'type': 'tiles', 'y': y, 'h': tile_h, 'start': i, 'items': self.items[i:i + self._cols]})
@@ -3956,7 +3962,7 @@ class PeopleFacesView(QAbstractScrollArea):
                 hf.setPointSize(10)
                 hf.setBold(True)
                 p.setFont(hf)
-                p.setPen(sub_col)
+                p.setPen(amber if row.get('amber') else sub_col)
                 p.drawText(QRect(self._pad, sy, vp_w - self._pad * 2, row['h']), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, row['label'])
                 continue
 
@@ -5953,6 +5959,8 @@ class PhotoShelfWindow(QMainWindow):
         self.active_category = None
         self.cat_match_mode = 'any'
         self.people_filter = 'all'
+        self.people_right_filter = 'all'
+        self._people_right_all_items = []
         self.doc_filter = 'all'
         self.selected_people_ids = set()
         self.selected_people_pid = None
@@ -6418,6 +6426,25 @@ class PhotoShelfWindow(QMainWindow):
         prh_meta.addWidget(self.lbl_pr_name)
         prh_meta.addWidget(self.lbl_pr_sub)
         prh_top.addLayout(prh_meta, 1)
+
+        self.people_sug_toggle_wrap = QWidget()
+        self.people_sug_toggle_wrap.setStyleSheet('background: transparent;')
+        pst_lay = QHBoxLayout(self.people_sug_toggle_wrap)
+        pst_lay.setContentsMargins(0, 0, 0, 0)
+        pst_lay.setSpacing(6)
+        self.btn_pr_all_faces = QPushButton('All Faces')
+        self.btn_pr_all_faces.setObjectName('chipBtn')
+        self.btn_pr_all_faces.setToolTip('Show all confirmed and suggested faces for this person')
+        self.btn_pr_all_faces.clicked.connect(lambda: self._set_people_right_filter('all'))
+        self.btn_pr_sug_only = QPushButton('? Suggestions Only')
+        self.btn_pr_sug_only.setObjectName('chipBtn')
+        self.btn_pr_sug_only.setProperty('kind', 'ignored')
+        self.btn_pr_sug_only.setToolTip('Show only suggested (?) faces to review before Confirm All / Reject All')
+        self.btn_pr_sug_only.clicked.connect(lambda: self._set_people_right_filter('suggested'))
+        pst_lay.addWidget(self.btn_pr_all_faces)
+        pst_lay.addWidget(self.btn_pr_sug_only)
+        self.people_sug_toggle_wrap.setVisible(False)
+        prh_top.addWidget(self.people_sug_toggle_wrap, 0, Qt.AlignmentFlag.AlignVCenter)
         prh.addLayout(prh_top)
 
         self.people_right_actions = QHBoxLayout()
@@ -6543,6 +6570,7 @@ class PhotoShelfWindow(QMainWindow):
             'created_pids': list(created_pids or []),
             'selected_pid': self.selected_people_pid,
             'people_filter': self.people_filter,
+            'people_right_filter': self.people_right_filter,
             'lock_before': lock_before,
         })
         if len(self._people_undo_stack) > 40:
@@ -6637,6 +6665,7 @@ class PhotoShelfWindow(QMainWindow):
 
         self._reload_people_from_db()
         self.people_filter = entry['people_filter']
+        self.people_right_filter = entry.get('people_right_filter', 'all')
         self.selected_people_pid = entry['selected_pid']
         self._people_face_lock = entry['lock_before']
         self.people_faces_view.clear_selection()
@@ -7595,6 +7624,7 @@ class PhotoShelfWindow(QMainWindow):
         if self.selected_people_pid not in self.people_list_model.id_to_row:
             self.selected_people_pid = vis[0]['person']['personId']
             self._people_face_lock = None
+            self.people_right_filter = 'suggested' if self.people_filter == 'suggested' else 'all'
             reset_right_scroll = True
 
         row = self.people_list_model.id_to_row[self.selected_people_pid]
@@ -7612,6 +7642,7 @@ class PhotoShelfWindow(QMainWindow):
         changed = (pid != self.selected_people_pid)
         if changed:
             self._people_face_lock = None
+            self.people_right_filter = 'suggested' if self.people_filter == 'suggested' else 'all'
         self.selected_people_pid = pid
         self._render_people_right_panel(pid, reset_scroll=changed)
 
@@ -7626,6 +7657,7 @@ class PhotoShelfWindow(QMainWindow):
         changed = (pid != self.selected_people_pid)
         if changed:
             self._people_face_lock = None
+            self.people_right_filter = 'suggested' if self.people_filter == 'suggested' else 'all'
         self.selected_people_pid = pid
         self.people_list_view.setCurrentIndex(index)
         self._render_people_right_panel(pid, reset_scroll=changed)
@@ -7767,7 +7799,7 @@ class PhotoShelfWindow(QMainWindow):
         if not pid:
             return
         is_ign = pid in self.ignored_people_by_id
-        self._rebuild_people_right_header_buttons(pid, is_ign, self.people_faces_view.items)
+        self._rebuild_people_right_header_buttons(pid, is_ign, self._people_right_all_items or self.people_faces_view.items)
 
     def _confirm_selected_faces(self, items):
         fids = [it['faceId'] for it in items if it['faceId'] in self.faces_by_id]
@@ -7803,24 +7835,56 @@ class PhotoShelfWindow(QMainWindow):
         self._render_people_page(reset_scroll=False)
         self.statusBar().showMessage(f'{lbl}.', 3500)
 
+    def _set_people_right_filter(self, mode):
+        mode = 'suggested' if mode == 'suggested' else 'all'
+        if self.people_right_filter == mode:
+            return
+        self.people_right_filter = mode
+        self.people_faces_view.clear_selection()
+        if self.selected_people_pid:
+            self._render_people_right_panel(self.selected_people_pid, reset_scroll=True)
+
     def _render_people_right_panel(self, pid, reset_scroll=True):
         self._clear_people_right_actions()
         if not pid:
+            self._people_right_all_items = []
+            self.people_sug_toggle_wrap.setVisible(False)
             self.lbl_pr_avatar.setPixmap(QPixmap())
             self.lbl_pr_name.setText('No people to display')
             self.lbl_pr_sub.setText('Click "Scan Faces" to detect people or adjust your filter on the left.')
-            self.people_faces_view.set_data('', [], is_ignored=False, reset_scroll=True)
+            self.people_faces_view.set_data('', [], is_ignored=False, reset_scroll=True, suggestions_only=False)
             return
 
         is_ign = pid in self.ignored_people_by_id
         p = self.ignored_people_by_id.get(pid) if is_ign else self.people_by_id.get(pid)
         if not p:
-            self.people_faces_view.set_data('', [], is_ignored=False, reset_scroll=True)
+            self._people_right_all_items = []
+            self.people_sug_toggle_wrap.setVisible(False)
+            self.people_faces_view.set_data('', [], is_ignored=False, reset_scroll=True, suggestions_only=False)
             return
 
         all_items = self._build_right_face_items(pid, is_ignored=is_ign)
-        conf_cnt = sum(1 for it in all_items if it.get('confirmed', True))
-        sug_cnt = len(all_items) - conf_cnt
+        self._people_right_all_items = all_items
+        sug_items = [it for it in all_items if not it.get('confirmed', True)]
+        sug_cnt = len(sug_items)
+        conf_cnt = len(all_items) - sug_cnt
+
+        if is_ign or sug_cnt == 0:
+            self.people_right_filter = 'all'
+            self.people_sug_toggle_wrap.setVisible(False)
+        else:
+            self.people_sug_toggle_wrap.setVisible(True)
+            self.btn_pr_all_faces.setText(f'All Faces ({fmt_num(len(all_items))})')
+            self.btn_pr_sug_only.setText(f'? Suggestions Only ({fmt_num(sug_cnt)})')
+            is_sug_mode = (self.people_right_filter == 'suggested')
+            self.btn_pr_all_faces.setProperty('active', 'false' if is_sug_mode else 'true')
+            self.btn_pr_sug_only.setProperty('active', 'true' if is_sug_mode else 'false')
+            for b in (self.btn_pr_all_faces, self.btn_pr_sug_only):
+                b.style().unpolish(b)
+                b.style().polish(b)
+
+        show_sug_only = (not is_ign) and (self.people_right_filter == 'suggested') and (sug_cnt > 0)
+        display_items = sug_items if show_sug_only else all_items
 
         cov_path = ''
         cov_id = p.get('coverFaceId')
@@ -7842,7 +7906,9 @@ class PhotoShelfWindow(QMainWindow):
         self.lbl_pr_sub.setText(' · '.join(parts))
 
         self.people_faces_view.set_zoom_to_faces(self.people_zoom_to_faces)
-        self.people_faces_view.set_data(p['name'], all_items, is_ignored=is_ign, reset_scroll=reset_scroll)
+        self.people_faces_view.set_data(
+            p['name'], display_items, is_ignored=is_ign, reset_scroll=reset_scroll, suggestions_only=show_sug_only
+        )
         self._rebuild_people_right_header_buttons(pid, is_ign, all_items)
 
     def _toggle_people_zoom_mode(self):
@@ -8175,6 +8241,7 @@ class PhotoShelfWindow(QMainWindow):
 
     def _set_people_filter(self, k):
         self.people_filter = k
+        self.people_right_filter = 'suggested' if k == 'suggested' else 'all'
         self.refresh_view(reset_scroll=True)
 
     def _rename_person(self, pid):
