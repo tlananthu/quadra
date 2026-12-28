@@ -1,18 +1,121 @@
 import os
 os.environ.setdefault('OPENCV_LOG_LEVEL', 'SILENT')
 os.environ.setdefault('OPENCV_FFMPEG_LOGLEVEL', '-8')
+os.environ.setdefault('OPENCV_FFMPEG_CAPTURE_OPTIONS', 'threads;1')
 import sys
 import json
 import math
 import time
+import queue
+import atexit
 import shutil
 import sqlite3
 import hashlib
+import faulthandler
 import urllib.request
 import subprocess
 import threading
 from datetime import datetime
 from collections import OrderedDict
+
+
+def _run_isolated_video_thumb_worker():
+    '''Single-threaded headless child process for OpenCV video decoding so FFmpeg crashes can never kill PhotoShelf.'''
+    from PIL import Image
+    try:
+        import cv2
+    except Exception as e:
+        sys.stdout.write('PSVT:' + json.dumps({'ok': False, 'err': f'cv2 import failed: {e}'}) + '\n')
+        sys.stdout.flush()
+        return 1
+
+    fragile_exts = {'3gp', 'mts', 'm2ts', 'avi', 'wmv', 'mpg', 'mpeg', 'flv'}
+    for raw_line in sys.stdin:
+        line = raw_line.strip()
+        if not line:
+            continue
+        if line == '__EXIT__':
+            break
+        ok_out = False
+        err_msg = ''
+        cap = None
+        tmp_path = ''
+        try:
+            req = json.loads(line)
+            src = req.get('src') or ''
+            dst = req.get('dst') or ''
+            allow_seek = bool(req.get('seek', True))
+            if not src or not dst or not os.path.isfile(src) or os.path.getsize(src) <= 0:
+                err_msg = 'missing or empty video'
+            else:
+                ext = os.path.splitext(src)[1].lstrip('.').lower()
+                cap = cv2.VideoCapture(src, cv2.CAP_FFMPEG)
+                if not cap.isOpened():
+                    cap.release()
+                    cap = cv2.VideoCapture(src)
+                if cap.isOpened():
+                    frame = None
+                    if allow_seek and ext not in fragile_exts:
+                        frames = cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0
+                        fps = cap.get(cv2.CAP_PROP_FPS) or 0.0
+                        if 5 < frames < 10_000_000 and 1.0 <= fps <= 240.0:
+                            target = min(int(frames * 0.12), int(fps * 1.2))
+                            if target > 0:
+                                cap.set(cv2.CAP_PROP_POS_FRAMES, target)
+                        ok_r, fr = cap.read()
+                        if ok_r and fr is not None and fr.size > 0:
+                            frame = fr
+                    if frame is None:
+                        if allow_seek:
+                            cap.release()
+                            cap = cv2.VideoCapture(src, cv2.CAP_FFMPEG)
+                            if not cap.isOpened():
+                                cap.release()
+                                cap = cv2.VideoCapture(src)
+                        if cap.isOpened():
+                            # Read up to 4 initial frames sequentially (safe, no seeking)
+                            for _ in range(4):
+                                ok_r, fr = cap.read()
+                                if not ok_r or fr is None or fr.size == 0:
+                                    break
+                                frame = fr
+                                if int(fr.mean()) > 12:
+                                    break
+                    if frame is not None and frame.size > 0:
+                        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+                        pil_img = Image.fromarray(rgb)
+                        pil_img.thumbnail((320, 320))
+                        if pil_img.mode not in ('RGB', 'L'):
+                            pil_img = pil_img.convert('RGB')
+                        tmp_path = f'{dst}.{os.getpid()}.tmp'
+                        pil_img.save(tmp_path, 'JPEG', quality=80, optimize=True)
+                        os.replace(tmp_path, dst)
+                        tmp_path = ''
+                        ok_out = True
+                    else:
+                        err_msg = 'no decodable frame'
+                else:
+                    err_msg = 'could not open video'
+        except Exception as e:
+            err_msg = str(e)
+        finally:
+            if cap is not None:
+                try:
+                    cap.release()
+                except Exception:
+                    pass
+            if tmp_path and os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
+        sys.stdout.write('PSVT:' + json.dumps({'ok': ok_out, 'err': err_msg}) + '\n')
+        sys.stdout.flush()
+    return 0
+
+
+if __name__ == '__main__' and '--video-thumb-worker' in sys.argv:
+    sys.exit(_run_isolated_video_thumb_worker())
 
 from PIL import Image, ImageOps
 from PySide6.QtCore import (
@@ -72,7 +175,7 @@ except ImportError:
     pdfium = None
     HAS_PDFIUM = False
 
-APP_VERSION = 'v18 Qt'
+APP_VERSION = 'v19 Qt'
 IMAGE_EXTS = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif', 'tif', 'tiff'}
 VIDEO_EXTS = {'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', '3gp', 'mts', 'm2ts'}
 PDF_EXTS = {'pdf'}
@@ -195,6 +298,7 @@ apply_data_dir(get_configured_data_dir()[0], create_dirs=False)
 
 THUMB_SEM = threading.Semaphore(4)
 HDD_SEM = threading.Semaphore(1)
+VIDEO_THUMB_LOCK = threading.Lock()
 HDD_MODE = False
 
 
@@ -653,6 +757,139 @@ def thumb_path_for(file_id):
     return os.path.join(THUMB_DIR, f'{h}.jpg')
 
 
+def thumb_fail_path_for(file_id):
+    h = hashlib.md5(file_id.encode('utf-8')).hexdigest()
+    return os.path.join(THUMB_DIR, f'{h}.fail')
+
+
+def _log_video_thumb_error(full_path, reason):
+    try:
+        log_path = os.path.join(DATA_DIR, 'video_thumb_errors.log')
+        ts = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+        with open(log_path, 'a', encoding='utf-8') as lf:
+            lf.write(f'[{ts}] {reason} | {full_path}\n')
+    except Exception:
+        pass
+
+
+class _VideoThumbWorkerClient:
+    '''Manages a persistent, isolated single-threaded child process for OpenCV video thumbnailing.'''
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._proc = None
+        self._q = None
+        self._reader = None
+
+    def _spawn_cmd(self):
+        if getattr(sys, 'frozen', False):
+            return [sys.executable, '--video-thumb-worker']
+        return [sys.executable, os.path.abspath(__file__), '--video-thumb-worker']
+
+    def _ensure_started(self):
+        if self._proc is not None and self._proc.poll() is None:
+            return True
+        self._kill_locked()
+        kwargs = {
+            'stdin': subprocess.PIPE,
+            'stdout': subprocess.PIPE,
+            'stderr': subprocess.DEVNULL,
+            'text': True,
+            'encoding': 'utf-8',
+            'errors': 'replace',
+            'bufsize': 1,
+        }
+        if os.name == 'nt':
+            kwargs['creationflags'] = getattr(subprocess, 'CREATE_NO_WINDOW', 0x08000000)
+        try:
+            proc = subprocess.Popen(self._spawn_cmd(), **kwargs)
+        except Exception:
+            return False
+        q = queue.Queue()
+
+        def _read_loop(p, out_q):
+            try:
+                for line in p.stdout:
+                    if line.startswith('PSVT:'):
+                        out_q.put(line[5:].strip())
+            except Exception:
+                pass
+            finally:
+                out_q.put(None)
+
+        t = threading.Thread(target=_read_loop, args=(proc, q), daemon=True)
+        t.start()
+        self._proc = proc
+        self._q = q
+        self._reader = t
+        return True
+
+    def _kill_locked(self):
+        p = self._proc
+        self._proc = None
+        self._q = None
+        self._reader = None
+        if p is not None:
+            try:
+                if p.poll() is None:
+                    p.kill()
+                    p.wait(timeout=1.5)
+            except Exception:
+                pass
+            for stream in (p.stdin, p.stdout):
+                if stream is not None:
+                    try:
+                        stream.close()
+                    except Exception:
+                        pass
+
+    def shutdown(self):
+        with self._lock:
+            p = self._proc
+            if p is not None and p.poll() is None and p.stdin is not None:
+                try:
+                    p.stdin.write('__EXIT__\n')
+                    p.stdin.flush()
+                    p.wait(timeout=1.0)
+                except Exception:
+                    pass
+            self._kill_locked()
+
+    def extract(self, full_path, thumb_path, seek=True, timeout=12.0):
+        with self._lock:
+            if not self._ensure_started():
+                return False, 'worker_spawn_failed'
+            try:
+                payload = json.dumps({'src': full_path, 'dst': thumb_path, 'seek': bool(seek)}) + '\n'
+                self._proc.stdin.write(payload)
+                self._proc.stdin.flush()
+            except Exception:
+                self._kill_locked()
+                return False, 'worker_pipe_broken'
+
+            try:
+                resp_str = self._q.get(timeout=timeout)
+            except queue.Empty:
+                self._kill_locked()
+                return False, 'timeout'
+
+            if resp_str is None:
+                rc = self._proc.poll() if self._proc is not None else None
+                self._kill_locked()
+                return False, f'worker_crashed(exit={rc})'
+
+            try:
+                data = json.loads(resp_str)
+                if data.get('ok') and os.path.exists(thumb_path) and os.path.getsize(thumb_path) > 0:
+                    return True, ''
+                return False, str(data.get('err') or 'decode_failed')
+            except Exception:
+                return False, 'bad_worker_response'
+
+
+_VIDEO_WORKER_CLIENT = _VideoThumbWorkerClient()
+atexit.register(_VIDEO_WORKER_CLIENT.shutdown)
+
+
 def _save_pil_thumb(img, thumb_path):
     tmp_path = f'{thumb_path}.{threading.get_ident()}.tmp'
     try:
@@ -672,49 +909,46 @@ def _save_pil_thumb(img, thumb_path):
 
 
 def make_video_thumb(full_path, thumb_path):
-    if HAS_CV2:
-        cap = None
-        try:
-            cap = cv2.VideoCapture(full_path)
-            if cap.isOpened():
-                frames = cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0
-                fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
-                if frames > 5:
-                    target = min(int(frames * 0.15), int(fps * 1.5))
-                    cap.set(cv2.CAP_PROP_POS_FRAMES, max(0, target))
-                ok, frame = cap.read()
-                if not ok or frame is None:
-                    cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
-                    ok, frame = cap.read()
-                if ok and frame is not None:
-                    rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-                    pil_img = Image.fromarray(rgb)
-                    return _save_pil_thumb(pil_img, thumb_path)
-        except Exception:
-            pass
-        finally:
-            if cap is not None:
-                cap.release()
-
-    if shutil.which('ffmpeg'):
+    # 1. Prefer ffmpeg CLI if available (isolated native process, broadest codec support)
+    ffmpeg_bin = shutil.which('ffmpeg')
+    if ffmpeg_bin:
         tmp_path = f'{thumb_path}.{threading.get_ident()}.tmp.jpg'
-        try:
-            subprocess.run(
-                ['ffmpeg', '-y', '-ss', '00:00:01', '-i', full_path, '-vframes', '1',
-                 '-vf', 'scale=320:320:force_original_aspect_ratio=decrease', tmp_path],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8
-            )
-            if os.path.exists(tmp_path) and os.path.getsize(tmp_path) > 0:
-                os.replace(tmp_path, thumb_path)
+        run_kwargs = {'stdout': subprocess.DEVNULL, 'stderr': subprocess.DEVNULL, 'timeout': 10}
+        if os.name == 'nt':
+            run_kwargs['creationflags'] = getattr(subprocess, 'CREATE_NO_WINDOW', 0x08000000)
+        for seek_ts in ('00:00:01', '00:00:00'):
+            try:
+                subprocess.run(
+                    [ffmpeg_bin, '-y', '-ss', seek_ts, '-i', full_path, '-vframes', '1',
+                     '-vf', 'scale=320:320:force_original_aspect_ratio=decrease', tmp_path],
+                    **run_kwargs
+                )
+                if os.path.exists(tmp_path) and os.path.getsize(tmp_path) > 0:
+                    os.replace(tmp_path, thumb_path)
+                    return thumb_path
+            except Exception:
+                pass
+            finally:
+                if os.path.exists(tmp_path):
+                    try:
+                        os.remove(tmp_path)
+                    except OSError:
+                        pass
+
+    # 2. Isolated single-threaded OpenCV child process (crash/segfault safe)
+    if HAS_CV2:
+        ok, err = _VIDEO_WORKER_CLIENT.extract(full_path, thumb_path, seek=True, timeout=12.0)
+        if ok:
+            return thumb_path
+        # If seeking crashed or timed out the worker, retry once in safe frame-0 mode
+        if err.startswith('worker_crashed') or err in ('timeout', 'worker_pipe_broken'):
+            ok2, err2 = _VIDEO_WORKER_CLIENT.extract(full_path, thumb_path, seek=False, timeout=12.0)
+            if ok2:
                 return thumb_path
-        except Exception:
-            pass
-        finally:
-            if os.path.exists(tmp_path):
-                try:
-                    os.remove(tmp_path)
-                except OSError:
-                    pass
+            _log_video_thumb_error(full_path, f'{err}; safe_retry={err2}')
+        elif err:
+            _log_video_thumb_error(full_path, err)
+
     return None
 
 
@@ -783,20 +1017,42 @@ def ensure_thumb_file(file_id, full_path):
     tpath = thumb_path_for(file_id)
     if os.path.exists(tpath):
         return tpath
+    fpath = thumb_fail_path_for(file_id)
+    if os.path.exists(fpath):
+        return None
     if not full_path or not os.path.isfile(full_path):
         return None
     ext = os.path.splitext(full_path)[1].lstrip('.').lower()
     sem = HDD_SEM if HDD_MODE else THUMB_SEM
     if ext in VIDEO_EXTS:
-        with sem:
+        with VIDEO_THUMB_LOCK:
             if os.path.exists(tpath):
                 return tpath
-            return make_video_thumb(full_path, tpath)
+            if os.path.exists(fpath):
+                return None
+            with sem:
+                res = make_video_thumb(full_path, tpath)
+            if not res:
+                try:
+                    with open(fpath, 'w', encoding='utf-8') as ff:
+                        ff.write(full_path)
+                except OSError:
+                    pass
+            return res
     if ext in PDF_EXTS:
         with sem:
             if os.path.exists(tpath):
                 return tpath
-            return make_pdf_thumb(full_path, tpath)
+            if os.path.exists(fpath):
+                return None
+            res = make_pdf_thumb(full_path, tpath)
+            if not res:
+                try:
+                    with open(fpath, 'w', encoding='utf-8') as ff:
+                        ff.write(full_path)
+                except OSError:
+                    pass
+            return res
     if ext not in IMAGE_EXTS:
         return None
     try:
@@ -1388,28 +1644,41 @@ class ThumbPregenWorker(QThread):
                 ORDER BY f.dateTaken DESC
             ''').fetchall()
 
-        missing = [r for r in rows if not os.path.exists(thumb_path_for(r['id']))]
+        missing = [
+            r for r in rows
+            if not os.path.exists(thumb_path_for(r['id'])) and not os.path.exists(thumb_fail_path_for(r['id']))
+        ]
         total = len(missing)
         if total == 0:
             self.finished_pregen.emit(0)
             return
 
         generated = 0
+        skipped = 0
         last_emit = 0.0
         for idx, r in enumerate(missing, 1):
             if self._cancel:
                 break
             full_path = os.path.normpath(os.path.join(r['rootPath'], r['relPath']))
-            tpath = ensure_thumb_file(r['id'], full_path)
-            if tpath:
-                generated += 1
-            now = time.monotonic()
-            if idx == 1 or idx == total or (now - last_emit) >= 0.18:
-                last_emit = now
-                kind = 'Video' if r['type'] == 'video' else 'Photo'
+            kind = 'PDF' if r['type'] == 'pdf' else ('Video' if r['type'] == 'video' else 'Photo')
+            if r['type'] == 'video':
                 self.progress.emit(
                     'Caching Thumbnails',
                     f'{fmt_num(idx)} / {fmt_num(total)} · {kind}: {r["name"]}',
+                    idx, total, ''
+                )
+            tpath = ensure_thumb_file(r['id'], full_path)
+            if tpath:
+                generated += 1
+            else:
+                skipped += 1
+            now = time.monotonic()
+            if idx == 1 or idx == total or (now - last_emit) >= 0.18:
+                last_emit = now
+                extra = f' · {fmt_num(skipped)} skipped' if skipped else ''
+                self.progress.emit(
+                    'Caching Thumbnails',
+                    f'{fmt_num(idx)} / {fmt_num(total)} · {kind}: {r["name"]}{extra}',
                     idx, total, tpath or ''
                 )
             time.sleep(0.025 if HDD_MODE else 0.003)
@@ -8249,6 +8518,7 @@ class PhotoShelfWindow(QMainWindow):
             if w and w.isRunning():
                 w.wait(1500)
         self.thumb_cache.clear_pending()
+        _VIDEO_WORKER_CLIENT.shutdown()
         super().closeEvent(event)
 
 
@@ -8284,11 +8554,28 @@ def _ensure_startup_data_dir():
     return True
 
 
+_CRASH_LOG_FH = None
+
+
+def _enable_crash_logging():
+    global _CRASH_LOG_FH
+    try:
+        log_path = os.path.join(DATA_DIR, 'crash.log')
+        _CRASH_LOG_FH = open(log_path, 'a', encoding='utf-8')
+        faulthandler.enable(file=_CRASH_LOG_FH, all_threads=True)
+    except Exception:
+        try:
+            faulthandler.enable(all_threads=True)
+        except Exception:
+            pass
+
+
 def main():
     app = QApplication(sys.argv)
     app.setApplicationName('PhotoShelf')
     if not _ensure_startup_data_dir():
         sys.exit(0)
+    _enable_crash_logging()
     init_db()
     win = PhotoShelfWindow()
     win.show()
