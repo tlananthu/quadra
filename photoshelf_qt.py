@@ -175,7 +175,7 @@ except ImportError:
     pdfium = None
     HAS_PDFIUM = False
 
-APP_VERSION = 'v21 Qt'
+APP_VERSION = 'v22 Qt'
 IMAGE_EXTS = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif', 'tif', 'tiff'}
 VIDEO_EXTS = {'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', '3gp', 'mts', 'm2ts'}
 PDF_EXTS = {'pdf'}
@@ -5654,6 +5654,7 @@ class PhotoShelfWindow(QMainWindow):
         self.doc_filter = 'all'
         self.selected_people_ids = set()
         self.selected_people_pid = None
+        self._people_face_lock = None
         self.people_zoom_to_faces = True
         self.face_threshold = 0.38
         self.auto_bg_ai = False
@@ -6156,7 +6157,9 @@ class PhotoShelfWindow(QMainWindow):
         self.people_list_view.viewport().update()
         self.people_faces_view.viewport().update()
 
-    def load_from_db(self):
+    def load_from_db(self, preserve_people_lock=False):
+        if not preserve_people_lock:
+            self._people_face_lock = None
         with get_db() as conn:
             roots = conn.execute('SELECT * FROM roots ORDER BY addedAt ASC').fetchall()
             files = conn.execute('SELECT * FROM files ORDER BY dateTaken DESC').fetchall()
@@ -6259,7 +6262,8 @@ class PhotoShelfWindow(QMainWindow):
             except Exception:
                 pass
         self._refresh_combos_and_sidebar()
-        self.refresh_view()
+        if self.stack.currentIndex() != 3:
+            self.refresh_view()
 
     def full_path_for(self, rec):
         r = self.roots_by_id.get(rec['rootId'])
@@ -6549,6 +6553,8 @@ class PhotoShelfWindow(QMainWindow):
         if self.stack.currentIndex() == 3:
             self.inline_viewer.clear_pending()
             self.view_header.setVisible(True)
+        if view_name != 'people':
+            self._people_face_lock = None
         self.current_view = view_name
         self.active_album_id = kwargs.get('album_id')
         self.active_date_album_id = kwargs.get('date_album_id')
@@ -7083,21 +7089,28 @@ class PhotoShelfWindow(QMainWindow):
                     continue
             vis.append(e)
 
+        left_sb = self.people_list_view.verticalScrollBar()
+        prev_left_scroll = left_sb.value()
+
         self.people_list_model.set_entries(vis)
         self._people_order = [e['person']['personId'] for e in vis]
 
         if not vis:
             self.selected_people_pid = None
+            self._people_face_lock = None
             self._render_people_right_panel(None, reset_scroll=True)
             return
 
         if self.selected_people_pid not in self.people_list_model.id_to_row:
             self.selected_people_pid = vis[0]['person']['personId']
+            self._people_face_lock = None
             reset_right_scroll = True
 
         row = self.people_list_model.id_to_row[self.selected_people_pid]
         idx = self.people_list_model.index(row, 0)
         self.people_list_view.setCurrentIndex(idx)
+        if not reset_right_scroll:
+            left_sb.setValue(min(prev_left_scroll, left_sb.maximum()))
         self._render_people_right_panel(self.selected_people_pid, reset_scroll=reset_right_scroll)
 
     def _on_people_list_clicked(self, index):
@@ -7105,8 +7118,11 @@ class PhotoShelfWindow(QMainWindow):
         if not e:
             return
         pid = e['person']['personId']
+        changed = (pid != self.selected_people_pid)
+        if changed:
+            self._people_face_lock = None
         self.selected_people_pid = pid
-        self._render_people_right_panel(pid, reset_scroll=True)
+        self._render_people_right_panel(pid, reset_scroll=changed)
 
     def _on_people_list_context_menu(self, pos):
         index = self.people_list_view.indexAt(pos)
@@ -7116,17 +7132,22 @@ class PhotoShelfWindow(QMainWindow):
         if not e:
             return
         pid = e['person']['personId']
+        changed = (pid != self.selected_people_pid)
+        if changed:
+            self._people_face_lock = None
         self.selected_people_pid = pid
         self.people_list_view.setCurrentIndex(index)
-        self._render_people_right_panel(pid, reset_scroll=True)
+        self._render_people_right_panel(pid, reset_scroll=changed)
         self._on_person_card_menu(self.people_list_view.viewport().mapToGlobal(pos), pid)
 
-    def _build_right_face_items(self, pid, is_ignored=False):
+    def _build_right_face_items(self, pid, is_ignored=False, preserve_order=True):
         '''Build ALL face items for pid (both confirmed & suggested — never hiding confirmed),
-        scored by cosine match similarity and sorted highest match first -> lowest at bottom.'''
+        scored by cosine match similarity and sorted highest match first -> lowest at bottom.
+        While staying on the same person, preserves the locked deterministic order and scores so
+        unticking/removing a face never reorganizes the remaining stack.'''
         fby_p = self.ignored_faces_by_person if is_ignored else self.faces_by_person
         fmap = self.ignored_faces_by_id if is_ignored else self.faces_by_id
-        raw_items = []
+        by_fid = {}
         for fid in fby_p.get(pid, ()):
             fc = fmap.get(fid)
             if not fc:
@@ -7134,7 +7155,7 @@ class PhotoShelfWindow(QMainWindow):
             rec = self.files_by_id.get(fc['fileId'])
             if not rec or rec['trashed']:
                 continue
-            raw_items.append({
+            by_fid[fid] = {
                 'faceId': fid,
                 'personId': pid,
                 'face': fc,
@@ -7142,8 +7163,28 @@ class PhotoShelfWindow(QMainWindow):
                 'faceThumb': face_thumb_path_for(fid, fc.get('thumbPath') or ''),
                 'confirmed': bool(fc.get('confirmed', True)),
                 'matchScore': float(fc.get('score') or 0.5),
-            })
+            }
 
+        lock = self._people_face_lock
+        if preserve_order and lock and lock['pid'] == pid and lock['is_ignored'] == is_ignored:
+            ordered = []
+            seen = set()
+            for fid in lock['order']:
+                it = by_fid.get(fid)
+                if it is not None:
+                    it['matchScore'] = lock['scores'].get(fid, it['matchScore'])
+                    ordered.append(it)
+                    seen.add(fid)
+            extras = [it for fid, it in by_fid.items() if fid not in seen]
+            if extras:
+                extras.sort(key=lambda x: (-round(x['matchScore'], 6), -(x['file'].get('dateTaken') or 0), x['faceId']))
+                ordered.extend(extras)
+                for it in extras:
+                    lock['scores'][it['faceId']] = it['matchScore']
+            lock['order'] = [it['faceId'] for it in ordered]
+            return ordered
+
+        raw_items = list(by_fid.values())
         if raw_items and np is not None:
             vecs = {}
             try:
@@ -7176,8 +7217,14 @@ class PhotoShelfWindow(QMainWindow):
                         sim = float(np.dot(v, cent))
                         it['matchScore'] = max(0.0, min(1.0, sim))
 
-        # Sort strictly highest match first -> lowest match at bottom (tie-break: newest date)
-        raw_items.sort(key=lambda x: (x['matchScore'], x['file'].get('dateTaken') or 0), reverse=True)
+        # Fully deterministic sort: highest match -> lowest match, tie-broken by newest date then faceId
+        raw_items.sort(key=lambda x: (-round(x['matchScore'], 6), -(x['file'].get('dateTaken') or 0), x['faceId']))
+        self._people_face_lock = {
+            'pid': pid,
+            'is_ignored': is_ignored,
+            'order': [it['faceId'] for it in raw_items],
+            'scores': {it['faceId']: it['matchScore'] for it in raw_items},
+        }
         return raw_items
 
     def _rebuild_people_right_header_buttons(self, pid, is_ign, all_items):
@@ -7243,8 +7290,15 @@ class PhotoShelfWindow(QMainWindow):
         self.statusBar().showMessage(f'Confirmed {fmt_num(len(fids))} face(s).', 3000)
 
     def _reject_selected_faces(self, items):
-        for it in list(items):
-            self._on_people_face_reject(it)
+        lst = list(items)
+        if not lst:
+            return
+        for it in lst:
+            self._on_people_face_reject(it, refresh=False)
+        self.people_faces_view.clear_selection()
+        self._refresh_nav_badges()
+        self._render_people_page(reset_scroll=False)
+        self.statusBar().showMessage(f'Removed {fmt_num(len(lst))} face(s).', 3500)
 
     def _render_people_right_panel(self, pid, reset_scroll=True):
         self._clear_people_right_actions()
@@ -7323,7 +7377,7 @@ class PhotoShelfWindow(QMainWindow):
         p_nm = self.people_by_id.get(pid, {}).get('name', 'Person')
         self.statusBar().showMessage(f'Confirmed face for "{p_nm}".', 2500)
 
-    def _on_people_face_reject(self, item):
+    def _on_people_face_reject(self, item, refresh=True):
         '''Picasa Untick (✕): reject/remove a face from this person and record rejection so it is never re-suggested.'''
         fid = item['faceId']
         pid = item['personId']
@@ -7364,10 +7418,11 @@ class PhotoShelfWindow(QMainWindow):
         }
         self.faces_by_person[new_pid] = [fid]
 
-        old_nm = self.people_by_id.get(pid, {}).get('name', 'Person')
-        self._refresh_nav_badges()
-        self._render_people_page(reset_scroll=False)
-        self.statusBar().showMessage(f'Removed face from "{old_nm}" (moved to "{new_name}").', 3500)
+        if refresh:
+            old_nm = self.people_by_id.get(pid, {}).get('name', 'Person')
+            self._refresh_nav_badges()
+            self._render_people_page(reset_scroll=False)
+            self.statusBar().showMessage(f'Removed face from "{old_nm}" (moved to "{new_name}").', 3500)
 
     def _confirm_all_for_person(self, pid):
         fids = [
@@ -7611,6 +7666,7 @@ class PhotoShelfWindow(QMainWindow):
                 if fid not in t_list:
                     t_list.append(fid)
 
+        self._people_face_lock = None
         self.selected_people_pid = target_id
         if self.current_view == 'personDetail' and self.active_person_id in others:
             self.active_person_id = target_id
@@ -8520,6 +8576,7 @@ class PhotoShelfWindow(QMainWindow):
         _AVATAR_CACHE.clear()
         self.selected_people_ids.clear()
         self.selected_people_pid = None
+        self._people_face_lock = None
         self.load_from_db()
         self.statusBar().showMessage('People data reset.', 4000)
 
@@ -8605,6 +8662,7 @@ class PhotoShelfWindow(QMainWindow):
         self.collage_cache.clear()
         _AVATAR_CACHE.clear()
         self.selected_people_pid = None
+        self._people_face_lock = None
 
         apply_data_dir(new_dir, create_dirs=True)
         save_configured_data_dir(DATA_DIR)
@@ -9870,7 +9928,8 @@ class PhotoShelfWindow(QMainWindow):
             msg = f'Moved {fmt_num(len(face_ids))} face(s) to new cluster "{new_name}".'
 
         self.grid_view.clear_selection()
-        self.load_from_db()
+        keep_lock = (self.current_view == 'people' and person_id == self.selected_people_pid)
+        self.load_from_db(preserve_people_lock=keep_lock)
         self.statusBar().showMessage(msg, 5000)
 
     def _bulk_albums(self): self.open_albums_dialog(self._selected_records())
