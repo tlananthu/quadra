@@ -30,7 +30,7 @@ from PySide6.QtWidgets import (
     QFileDialog, QMessageBox, QInputDialog, QDialog, QDialogButtonBox,
     QFrame, QProgressBar, QStackedWidget, QScrollArea,
     QTextEdit, QTableWidget, QTableWidgetItem, QHeaderView,
-    QAbstractItemView, QAbstractScrollArea, QMenu
+    QAbstractItemView, QAbstractScrollArea, QMenu, QCheckBox
 )
 
 try:
@@ -72,7 +72,7 @@ except ImportError:
     pdfium = None
     HAS_PDFIUM = False
 
-APP_VERSION = 'v12 Qt'
+APP_VERSION = 'v13 Qt'
 IMAGE_EXTS = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif', 'tif', 'tiff'}
 VIDEO_EXTS = {'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', '3gp', 'mts', 'm2ts'}
 PDF_EXTS = {'pdf'}
@@ -3176,13 +3176,12 @@ class LightboxDialog(QDialog):
         self.btn_open_ext.clicked.connect(self._open_default_app)
         info_lay.addWidget(self.btn_open_ext)
 
-        self.lbl_people_info = QLabel()
-        self.lbl_people_info.setWordWrap(True)
-        info_lay.addWidget(self.lbl_people_info)
-        self.btn_fix_face = QPushButton('Not This Person / Fix Face...')
-        self.btn_fix_face.setVisible(False)
-        self.btn_fix_face.clicked.connect(self._fix_face_in_lightbox)
-        info_lay.addWidget(self.btn_fix_face)
+        info_lay.addWidget(QLabel('<b>People:</b>'))
+        self.people_box = QWidget()
+        self.people_box_lay = QVBoxLayout(self.people_box)
+        self.people_box_lay.setContentsMargins(0, 0, 0, 0)
+        self.people_box_lay.setSpacing(5)
+        info_lay.addWidget(self.people_box)
 
         info_lay.addWidget(QLabel('Notes / Description:'))
         self.notes_edit = QTextEdit()
@@ -3321,9 +3320,43 @@ class LightboxDialog(QDialog):
             f'<b>Dimensions:</b> {dims}<br>'
             f'<b>Camera:</b> {cam}'
         )
-        p_names = self.main_win.people_names_for_file(rec['id'])
-        self.lbl_people_info.setText('<b>People:</b> ' + (', '.join(p_names) if p_names else 'None'))
-        self.btn_fix_face.setVisible(len(p_names) > 0)
+        while self.people_box_lay.count():
+            it = self.people_box_lay.takeAt(0)
+            if it.widget():
+                it.widget().deleteLater()
+        pids = []
+        seen_p = set()
+        for fid in self.main_win.faces_by_file.get(rec['id'], []):
+            fc = self.main_win.faces_by_id.get(fid)
+            if fc and fc.get('personId') in self.main_win.people_by_id and fc['personId'] not in seen_p:
+                seen_p.add(fc['personId'])
+                pids.append(fc['personId'])
+        if not pids:
+            lbl_none = QLabel('<span style="color:#98a2b3;">None</span>')
+            self.people_box_lay.addWidget(lbl_none)
+        else:
+            for pid in pids:
+                p_nm = self.main_win.people_by_id[pid]['name']
+                row_w = QWidget()
+                rl = QHBoxLayout(row_w)
+                rl.setContentsMargins(0, 0, 0, 0)
+                rl.setSpacing(6)
+                lbl_nm = QLabel(p_nm)
+                lbl_nm.setStyleSheet('font-weight: 500;')
+                rl.addWidget(lbl_nm, 1)
+                b_fix = QPushButton('⇄')
+                b_fix.setObjectName('iconBtn')
+                b_fix.setFixedSize(26, 24)
+                b_fix.setToolTip(f'Fix / Reassign "{p_nm}"...')
+                b_fix.clicked.connect(lambda _=False, p=pid: self._fix_specific_person(p))
+                b_not = QPushButton('✕')
+                b_not.setObjectName('iconDangerBtn')
+                b_not.setFixedSize(26, 24)
+                b_not.setToolTip(f'Not "{p_nm}" (Remove / Ignore)')
+                b_not.clicked.connect(lambda _=False, p=pid: self._not_specific_person(p))
+                rl.addWidget(b_fix)
+                rl.addWidget(b_not)
+                self.people_box_lay.addWidget(row_w)
         self.notes_edit.setPlainText(rec.get('notes') or '')
         tags = rec.get('tags') or []
         self.lbl_tags_info.setText('<b>Tags:</b> ' + (', '.join(f'#{t}' for t in tags) if tags else 'None'))
@@ -3337,29 +3370,17 @@ class LightboxDialog(QDialog):
         else:
             self.lbl_ocr_info.setVisible(False)
 
-    def _fix_face_in_lightbox(self):
+    def _fix_specific_person(self, pid):
         rec = self._current()
-        if not rec:
-            return
-        pids = []
-        seen = set()
-        for fid in self.main_win.faces_by_file.get(rec['id'], []):
-            fc = self.main_win.faces_by_id.get(fid)
-            if fc and fc.get('personId') in self.main_win.people_by_id and fc['personId'] not in seen:
-                seen.add(fc['personId'])
-                pids.append(fc['personId'])
-        if not pids:
-            return
-        if len(pids) == 1:
-            pid = pids[0]
-        else:
-            names = [self.main_win.people_by_id[p]['name'] for p in pids]
-            chosen, ok = QInputDialog.getItem(self, 'Select Wrong Person', 'Which identified person is incorrect?', names, 0, False)
-            if not ok:
-                return
-            pid = pids[names.index(chosen)]
-        self.main_win.remove_person_from_files(pid, [rec])
-        self._refresh_info(rec)
+        if rec:
+            self.main_win.remove_person_from_files(pid, [rec], direct_action='reassign')
+            self._refresh_info(rec)
+
+    def _not_specific_person(self, pid):
+        rec = self._current()
+        if rec:
+            self.main_win.remove_person_from_files(pid, [rec])
+            self._refresh_info(rec)
 
     def _toggle_hide(self):
         rec = self._current()
@@ -3447,6 +3468,10 @@ QPushButton#tonalBtn { background: rgba(99,145,255,0.16); color: #6391ff; border
 QPushButton#tonalBtn:hover { background: rgba(99,145,255,0.24); }
 QPushButton#dangerBtn { background: rgba(240,101,101,0.14); color: #f06565; border: 1px solid #f06565; }
 QPushButton#dangerBtn:hover { background: rgba(240,101,101,0.25); }
+QPushButton#iconBtn { background: #1f242e; border: 1px solid #2a313f; border-radius: 6px; padding: 0px; font-size: 13px; color: #eef1f6; }
+QPushButton#iconBtn:hover { background: #2a3242; border-color: #6391ff; color: #6391ff; }
+QPushButton#iconDangerBtn { background: rgba(240,101,101,0.12); border: 1px solid rgba(240,101,101,0.45); border-radius: 6px; padding: 0px; font-size: 13px; color: #f06565; }
+QPushButton#iconDangerBtn:hover { background: rgba(240,101,101,0.25); border-color: #f06565; }
 QPushButton#chipBtn { background: #171a21; border: 1px solid #2a313f; border-radius: 14px; padding: 4px 12px; font-size: 12px; color: #98a2b3; }
 QPushButton#chipBtn[active="true"] { background: rgba(99,145,255,0.16); border-color: #6391ff; color: #6391ff; font-weight: 600; }
 QFrame#navRow { border-radius: 9px; background: transparent; }
@@ -3486,6 +3511,10 @@ QPushButton#primaryBtn { background: #2563eb; color: #ffffff; border: none; font
 QPushButton#primaryBtn:hover { background: #1d4ed8; }
 QPushButton#tonalBtn { background: rgba(37,99,235,0.12); color: #2563eb; border: none; font-weight: 600; }
 QPushButton#dangerBtn { background: rgba(220,38,38,0.10); color: #dc2626; border: 1px solid #dc2626; }
+QPushButton#iconBtn { background: #eef0f4; border: 1px solid #dce0e8; border-radius: 6px; padding: 0px; font-size: 13px; color: #161920; }
+QPushButton#iconBtn:hover { background: #e2e6ef; border-color: #2563eb; color: #2563eb; }
+QPushButton#iconDangerBtn { background: rgba(220,38,38,0.08); border: 1px solid rgba(220,38,38,0.4); border-radius: 6px; padding: 0px; font-size: 13px; color: #dc2626; }
+QPushButton#iconDangerBtn:hover { background: rgba(220,38,38,0.18); border-color: #dc2626; }
 QPushButton#chipBtn { background: #ffffff; border: 1px solid #dce0e8; border-radius: 14px; padding: 4px 12px; font-size: 12px; color: #586173; }
 QPushButton#chipBtn[active="true"] { background: rgba(37,99,235,0.12); border-color: #2563eb; color: #2563eb; font-weight: 600; }
 QFrame#navRow { border-radius: 9px; background: transparent; }
@@ -4683,22 +4712,31 @@ class PhotoShelfWindow(QMainWindow):
             vl.addWidget(sub)
 
             btn_row = QHBoxLayout()
-            btn_row.setSpacing(4)
-            b_sel = QPushButton('✓' if is_sel else 'Select')
-            b_sel.setFixedHeight(24)
-            b_sel.setStyleSheet('font-size: 11px; padding: 0 6px;')
-            b_sel.clicked.connect(lambda _=False, p=pid: self._toggle_select_person(p))
-            b_mrg1 = QPushButton('⇢')
-            b_mrg1.setFixedSize(26, 24)
+            btn_row.setSpacing(5)
+            cb_sel = QCheckBox()
+            cb_sel.setChecked(is_sel)
+            cb_sel.setToolTip('Select person')
+            cb_sel.clicked.connect(lambda _=False, p=pid: self._toggle_select_person(p))
+            b_mrg1 = QPushButton('⇄')
+            b_mrg1.setObjectName('iconBtn')
+            b_mrg1.setFixedSize(28, 26)
             b_mrg1.setToolTip('Merge Into another person...')
             b_mrg1.clicked.connect(lambda _=False, p=pid: self._open_merge_into_dialog([p]))
             b_ren = QPushButton('✎')
-            b_ren.setFixedSize(26, 24)
-            b_ren.setToolTip('Rename')
+            b_ren.setObjectName('iconBtn')
+            b_ren.setFixedSize(28, 26)
+            b_ren.setToolTip('Rename person')
             b_ren.clicked.connect(lambda _=False, p=pid: self._rename_person(p))
-            btn_row.addWidget(b_sel, 1)
+            b_ign1 = QPushButton('✕')
+            b_ign1.setObjectName('iconDangerBtn')
+            b_ign1.setFixedSize(28, 26)
+            b_ign1.setToolTip('Ignore person cluster')
+            b_ign1.clicked.connect(lambda _=False, p=pid: self._ignore_people([p]))
+            btn_row.addWidget(cb_sel)
+            btn_row.addStretch(1)
             btn_row.addWidget(b_mrg1)
             btn_row.addWidget(b_ren)
+            btn_row.addWidget(b_ign1)
             vl.addLayout(btn_row)
 
             card.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -5011,37 +5049,37 @@ class PhotoShelfWindow(QMainWindow):
             card = QFrame()
             card.setObjectName('card')
             hl = QHBoxLayout(card)
-            hl.setContentsMargins(14, 12, 14, 12)
-            hl.setSpacing(14)
+            hl.setContentsMargins(18, 16, 18, 16)
+            hl.setSpacing(18)
 
             thumb = QLabel()
-            thumb.setFixedSize(84, 84)
+            thumb.setFixedSize(136, 136)
             thumb.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            thumb.setStyleSheet('border-radius: 8px; background: #1f242e; color: #98a2b3; font-size: 11px;')
+            thumb.setStyleSheet('border-radius: 10px; background: #1f242e; color: #98a2b3; font-size: 18px;')
             hl.addWidget(thumb)
 
             mid = QVBoxLayout()
-            mid.setSpacing(5)
+            mid.setSpacing(8)
             top_r = QHBoxLayout()
             lbl_t = QLabel()
-            lbl_t.setStyleSheet('font-weight: 700; font-size: 14px;')
+            lbl_t.setStyleSheet('font-weight: 700; font-size: 16.5px;')
             lbl_badge = QLabel()
-            lbl_badge.setStyleSheet('font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 9px;')
+            lbl_badge.setStyleSheet('font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 10px;')
             top_r.addWidget(lbl_t)
             top_r.addWidget(lbl_badge)
             top_r.addStretch(1)
             lbl_eta = QLabel()
-            lbl_eta.setStyleSheet('color: #98a2b3; font-size: 11.5px;')
+            lbl_eta.setStyleSheet('color: #98a2b3; font-size: 13px; font-weight: 500;')
             top_r.addWidget(lbl_eta)
             mid.addLayout(top_r)
 
             prog = QProgressBar()
-            prog.setFixedHeight(8)
+            prog.setFixedHeight(11)
             prog.setTextVisible(False)
             mid.addWidget(prog)
 
             lbl_det = QLabel()
-            lbl_det.setStyleSheet('color: #98a2b3; font-size: 12px;')
+            lbl_det.setStyleSheet('color: #c5ccd8; font-size: 13.5px;')
             lbl_det.setWordWrap(True)
             mid.addWidget(lbl_det)
             hl.addLayout(mid, 1)
@@ -5111,7 +5149,7 @@ class PhotoShelfWindow(QMainWindow):
         if tp and os.path.exists(tp):
             pm = QPixmap(tp)
             if not pm.isNull():
-                w['thumb'].setPixmap(pm.scaled(84, 84, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation))
+                w['thumb'].setPixmap(pm.scaled(136, 136, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation))
         elif w['thumb'].pixmap() is None or w['thumb'].pixmap().isNull():
             w['thumb'].setText('⏳' if status == 'running' else ('✓' if status == 'done' else '■'))
 
@@ -6410,7 +6448,7 @@ class PhotoShelfWindow(QMainWindow):
         if self.current_view == 'personDetail' and self.active_person_id:
             self.remove_person_from_files(self.active_person_id, self._selected_records())
 
-    def remove_person_from_files(self, person_id, recs):
+    def remove_person_from_files(self, person_id, recs, direct_action=None):
         if not recs or person_id not in self.people_by_id:
             return
         p_name = self.people_by_id[person_id]['name']
@@ -6422,37 +6460,40 @@ class PhotoShelfWindow(QMainWindow):
         if not target_faces:
             return
 
-        dlg = QDialog(self)
-        dlg.setWindowTitle(f'Not "{p_name}"')
-        dlg.resize(410, 175)
-        vl = QVBoxLayout(dlg)
-        vl.setSpacing(10)
-        lbl = QLabel(f'Remove <b>{fmt_num(len(target_faces))}</b> face(s) in <b>{fmt_num(len(file_ids))}</b> photo(s) from <b>{p_name}</b>?')
-        lbl.setWordWrap(True)
-        vl.addWidget(lbl)
-        vl.addWidget(QLabel('<span style="color:#98a2b3;">Choose what to do with the removed face(s):</span>'))
+        if direct_action:
+            act = direct_action
+        else:
+            dlg = QDialog(self)
+            dlg.setWindowTitle(f'Not "{p_name}"')
+            dlg.resize(410, 175)
+            vl = QVBoxLayout(dlg)
+            vl.setSpacing(10)
+            lbl = QLabel(f'Remove <b>{fmt_num(len(target_faces))}</b> face(s) in <b>{fmt_num(len(file_ids))}</b> photo(s) from <b>{p_name}</b>?')
+            lbl.setWordWrap(True)
+            vl.addWidget(lbl)
+            vl.addWidget(QLabel('<span style="color:#98a2b3;">Choose what to do with the removed face(s):</span>'))
 
-        choice = {'action': None}
-        row = QHBoxLayout()
-        b_re = QPushButton('Reassign Person...')
-        b_re.setObjectName('primaryBtn')
-        b_re.clicked.connect(lambda: (choice.update(action='reassign'), dlg.accept()))
-        b_new = QPushButton('Move to New Person')
-        b_new.setObjectName('tonalBtn')
-        b_new.clicked.connect(lambda: (choice.update(action='new'), dlg.accept()))
-        b_ign = QPushButton('Ignore Face')
-        b_ign.setObjectName('dangerBtn')
-        b_ign.clicked.connect(lambda: (choice.update(action='ignore'), dlg.accept()))
-        b_can = QPushButton('Cancel')
-        b_can.clicked.connect(dlg.reject)
-        for b in (b_re, b_new, b_ign, b_can):
-            row.addWidget(b)
-        vl.addLayout(row)
+            choice = {'action': None}
+            row = QHBoxLayout()
+            b_re = QPushButton('Reassign Person...')
+            b_re.setObjectName('primaryBtn')
+            b_re.clicked.connect(lambda: (choice.update(action='reassign'), dlg.accept()))
+            b_new = QPushButton('Move to New Person')
+            b_new.setObjectName('tonalBtn')
+            b_new.clicked.connect(lambda: (choice.update(action='new'), dlg.accept()))
+            b_ign = QPushButton('Ignore Face')
+            b_ign.setObjectName('dangerBtn')
+            b_ign.clicked.connect(lambda: (choice.update(action='ignore'), dlg.accept()))
+            b_can = QPushButton('Cancel')
+            b_can.clicked.connect(dlg.reject)
+            for b in (b_re, b_new, b_ign, b_can):
+                row.addWidget(b)
+            vl.addLayout(row)
 
-        if dlg.exec() != QDialog.DialogCode.Accepted or not choice['action']:
-            return
+            if dlg.exec() != QDialog.DialogCode.Accepted or not choice['action']:
+                return
 
-        act = choice['action']
+            act = choice['action']
         face_ids = [fc['faceId'] for fc in target_faces]
 
         if act == 'ignore':
