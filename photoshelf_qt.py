@@ -15,7 +15,7 @@ import faulthandler
 import urllib.request
 import subprocess
 import threading
-from datetime import datetime
+from datetime import datetime, timedelta
 from collections import OrderedDict
 
 
@@ -119,7 +119,7 @@ if __name__ == '__main__' and '--video-thumb-worker' in sys.argv:
 
 from PIL import Image, ImageOps
 from PySide6.QtCore import (
-    Qt, QSize, QRect, QPoint, QEvent, QTimer, QObject, Signal, Slot,
+    Qt, QSize, QRect, QPoint, QDate, QEvent, QTimer, QObject, Signal, Slot,
     QAbstractListModel, QModelIndex, QRunnable, QThreadPool, QThread
 )
 from PySide6.QtGui import (
@@ -133,7 +133,7 @@ from PySide6.QtWidgets import (
     QFileDialog, QMessageBox, QInputDialog, QDialog, QDialogButtonBox,
     QFrame, QProgressBar, QStackedWidget, QScrollArea,
     QTextEdit, QTableWidget, QTableWidgetItem, QHeaderView,
-    QAbstractItemView, QAbstractScrollArea, QMenu, QCheckBox, QSplitter
+    QAbstractItemView, QAbstractScrollArea, QMenu, QCheckBox, QSplitter, QCalendarWidget
 )
 
 try:
@@ -175,7 +175,7 @@ except ImportError:
     pdfium = None
     HAS_PDFIUM = False
 
-APP_VERSION = 'v25 Qt'
+APP_VERSION = 'v26 Qt'
 IMAGE_EXTS = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif', 'tif', 'tiff'}
 VIDEO_EXTS = {'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', '3gp', 'mts', 'm2ts'}
 PDF_EXTS = {'pdf'}
@@ -540,6 +540,88 @@ def fmt_datetime(ts_ms):
         return datetime.fromtimestamp(ts_ms / 1000.0).strftime('%d %b %Y, %I:%M %p')
     except Exception:
         return 'Unknown'
+
+
+def parse_dob_input(text):
+    '''Parse optional DOB input into (iso_yyyy_mm_dd, display_str) or (None, error_msg).
+    Empty string returns ('', ''). Supports YYYY-MM-DD, DD-MM-YYYY, DD/MM/YYYY, DD Mon YYYY, YYYY-MM, YYYY.'''
+    s = (text or '').strip()
+    if not s:
+        return '', ''
+    if len(s) == 4 and s.isdigit():
+        yr = int(s)
+        if 1900 <= yr <= 2100:
+            iso = f'{yr:04d}-01-01'
+            return iso, f'01 Jan {yr:04d}'
+        return None, 'Enter a year between 1900 and 2100.'
+    for sep in ('-', '/'):
+        parts = s.split(sep)
+        if len(parts) == 2 and len(parts[0]) == 4 and parts[0].isdigit() and parts[1].isdigit():
+            yr, mo = int(parts[0]), int(parts[1])
+            if 1900 <= yr <= 2100 and 1 <= mo <= 12:
+                dt = datetime(yr, mo, 1)
+                return dt.strftime('%Y-%m-%d'), dt.strftime('%d %b %Y')
+    for fmt in (
+        '%Y-%m-%d', '%d-%m-%Y', '%d/%m/%Y', '%Y/%m/%d',
+        '%d.%m.%Y', '%d %b %Y', '%d %B %Y', '%b %d, %Y', '%B %d, %Y',
+    ):
+        try:
+            dt = datetime.strptime(s, fmt)
+            if 1900 <= dt.year <= 2100:
+                return dt.strftime('%Y-%m-%d'), dt.strftime('%d %b %Y')
+        except ValueError:
+            continue
+    return None, 'Use YYYY-MM-DD, DD/MM/YYYY, DD Mon YYYY, or YYYY (or leave blank).'
+
+
+def dob_to_ymd(dob_str):
+    '''Return (year, month, day) tuple from ISO YYYY-MM-DD string, or None.'''
+    s = (dob_str or '').strip()
+    if len(s) >= 10 and s[4] == '-' and s[7] == '-':
+        try:
+            y, m, d = int(s[0:4]), int(s[5:7]), int(s[8:10])
+            if 1900 <= y <= 2100 and 1 <= m <= 12 and 1 <= d <= 31:
+                return (y, m, d)
+        except ValueError:
+            pass
+    return None
+
+
+def fmt_dob(dob_str):
+    ymd = dob_to_ymd(dob_str)
+    if not ymd:
+        return ''
+    try:
+        return datetime(ymd[0], ymd[1], ymd[2]).strftime('%d %b %Y')
+    except ValueError:
+        return dob_str or ''
+
+
+def ts_ms_to_ymd(ts_ms):
+    '''Safe epoch-ms -> (year, month, day) conversion that also handles pre-1970 timestamps on Windows.'''
+    if ts_ms is None:
+        return None
+    try:
+        ms = int(ts_ms)
+        if ms == 0:
+            return None
+        try:
+            dt = datetime.fromtimestamp(ms / 1000.0)
+        except (OSError, OverflowError, ValueError):
+            dt = datetime(1970, 1, 1) + timedelta(milliseconds=ms)
+        return (dt.year, dt.month, dt.day)
+    except Exception:
+        return None
+
+
+def is_photo_before_dob(date_taken_ms, dob_str):
+    dob_ymd = dob_to_ymd(dob_str)
+    if dob_ymd is None:
+        return False
+    photo_ymd = ts_ms_to_ymd(date_taken_ms)
+    if photo_ymd is None:
+        return False
+    return photo_ymd < dob_ymd
 
 
 def parse_json_list(val):
@@ -1239,6 +1321,7 @@ def init_db():
                 name TEXT NOT NULL,
                 coverFaceId TEXT,
                 categories TEXT DEFAULT '[]',
+                dob TEXT DEFAULT '',
                 ignored INTEGER DEFAULT 0,
                 createdAt INTEGER
             );
@@ -1290,6 +1373,8 @@ def init_db():
         pcols = {r['name'] for r in conn.execute('PRAGMA table_info(people)').fetchall()}
         if 'categories' not in pcols:
             conn.execute("ALTER TABLE people ADD COLUMN categories TEXT DEFAULT '[]'")
+        if 'dob' not in pcols:
+            conn.execute("ALTER TABLE people ADD COLUMN dob TEXT DEFAULT ''")
         rcols = {r['name'] for r in conn.execute('PRAGMA table_info(roots)').fetchall()}
         if 'selectedSubfolders' not in rcols:
             conn.execute("ALTER TABLE roots ADD COLUMN selectedSubfolders TEXT DEFAULT NULL")
@@ -2007,13 +2092,13 @@ class FaceScanWorker(QThread):
             params.extend(s_pr)
             lim_sql = f' LIMIT {self.max_files}' if self.max_files > 0 else ''
             rows = conn.execute(f'''
-                SELECT f.id, f.name, f.size, r.path AS rootPath, f.relPath
+                SELECT f.id, f.name, f.size, f.dateTaken, r.path AS rootPath, f.relPath
                 FROM files f
                 JOIN roots r ON r.rootId = f.rootId
                 WHERE {' AND '.join(where_parts)}
                 ORDER BY f.dateTaken DESC{lim_sql}
             ''', params).fetchall()
-            existing_people = conn.execute('SELECT personId, name FROM people WHERE ignored = 0').fetchall()
+            existing_people = conn.execute('SELECT personId, name, COALESCE(dob, "") AS dob FROM people WHERE ignored = 0').fetchall()
             existing_faces = conn.execute(
                 'SELECT personId, embedding, COALESCE(confirmed, 1) AS confirmed FROM faces WHERE ignored = 0 AND personId IS NOT NULL'
             ).fetchall()
@@ -2034,7 +2119,7 @@ class FaceScanWorker(QThread):
             except Exception:
                 pass
 
-        # Each profile entry: [pid, centroid_vec, count, exemplars_list, is_named]
+        # Each profile entry: [pid, centroid_vec, count, exemplars_list, is_named, dob_ymd]
         centroids = []
         max_num = 0
         for p in existing_people:
@@ -2042,6 +2127,7 @@ class FaceScanWorker(QThread):
             is_named = not (nm.startswith('Person ') and nm[7:].isdigit())
             if not is_named:
                 max_num = max(max_num, int(nm[7:]))
+            dob_ymd = dob_to_ymd(p['dob'])
             vecs = by_pid.get(p['personId'], [])
             if vecs:
                 c = np.mean(vecs, axis=0)
@@ -2055,7 +2141,7 @@ class FaceScanWorker(QThread):
                         break
                     if max(float(np.dot(v, ex)) for ex in exemplars) < 0.82:
                         exemplars.append(v)
-                centroids.append([p['personId'], c, len(vecs), exemplars, is_named])
+                centroids.append([p['personId'], c, len(vecs), exemplars, is_named, dob_ymd])
 
         confirm_thr = max(self.threshold + 0.07, 0.45)
         suggest_thr = max(self.threshold - 0.04, 0.31)
@@ -2117,6 +2203,7 @@ class FaceScanWorker(QThread):
             now_ms = int(time.time() * 1000)
 
             if dets is not None and len(dets) > 0:
+                photo_ymd = ts_ms_to_ymd(r['dateTaken'])
                 for det in dets:
                     bx, by, bw, bh = int(det[0]), int(det[1]), int(det[2]), int(det[3])
                     score = float(det[-1])
@@ -2135,6 +2222,8 @@ class FaceScanWorker(QThread):
                     best_entry = None
                     best_sim = 0.0
                     for entry in centroids:
+                        if photo_ymd is not None and entry[5] is not None and photo_ymd < entry[5]:
+                            continue
                         sim_c = float(np.dot(feat, entry[1]))
                         ex_list = entry[3]
                         sim_ex = max((float(np.dot(feat, ex)) for ex in ex_list), default=0.0) if ex_list else 0.0
@@ -2160,7 +2249,7 @@ class FaceScanWorker(QThread):
                         max_num += 1
                         pid = 'person_' + hashlib.md5(face_id.encode('utf-8')).hexdigest()[:10]
                         new_people_buf.append((pid, f'Person {max_num}', face_id, now_ms))
-                        centroids.append([pid, feat.copy(), 1, [feat.copy()], False])
+                        centroids.append([pid, feat.copy(), 1, [feat.copy()], False, None])
                         is_confirmed = 1
                     else:
                         pid = best_entry[0]
@@ -2223,19 +2312,23 @@ class FaceSuggestWorker(QThread):
 
         suggest_thr = max(self.threshold - 0.04, 0.31)
         with get_db() as conn:
-            people = conn.execute('SELECT personId, name FROM people WHERE ignored = 0').fetchall()
+            people = conn.execute('SELECT personId, name, COALESCE(dob, "") AS dob FROM people WHERE ignored = 0').fetchall()
             faces = conn.execute(
-                'SELECT faceId, fileId, personId, embedding, COALESCE(confirmed, 1) AS confirmed, COALESCE(rejectedPids, "[]") AS rejectedPids '
-                'FROM faces WHERE ignored = 0 AND embedding IS NOT NULL'
+                'SELECT fc.faceId, fc.fileId, fc.personId, fc.embedding, '
+                'COALESCE(fc.confirmed, 1) AS confirmed, COALESCE(fc.rejectedPids, "[]") AS rejectedPids, fl.dateTaken '
+                'FROM faces fc LEFT JOIN files fl ON fl.id = fc.fileId '
+                'WHERE fc.ignored = 0 AND fc.embedding IS NOT NULL'
             ).fetchall()
 
         named_pids = set()
         unnamed_pids = set()
         pname_map = {}
+        dob_map = {}
         for p in people:
             pid = p['personId']
             nm = p['name'] or ''
             pname_map[pid] = nm
+            dob_map[pid] = dob_to_ymd(p['dob'])
             if nm.startswith('Person ') and nm[7:].isdigit():
                 unnamed_pids.add(pid)
             else:
@@ -2263,7 +2356,7 @@ class FaceSuggestWorker(QThread):
                 vecs_by_pid.setdefault(pid, []).append(v)
             elif pid in unnamed_pids or pid is None:
                 rej = set(parse_json_list(fc['rejectedPids']))
-                candidates.append((fc['faceId'], pid, v, rej))
+                candidates.append((fc['faceId'], pid, v, rej, ts_ms_to_ymd(fc['dateTaken'])))
 
         profiles = []
         for pid in target_set:
@@ -2280,7 +2373,7 @@ class FaceSuggestWorker(QThread):
                     break
                 if max(float(np.dot(v, ex)) for ex in exemplars) < 0.82:
                     exemplars.append(v)
-            profiles.append((pid, c, np.stack(exemplars, axis=0)))
+            profiles.append((pid, c, np.stack(exemplars, axis=0), dob_map.get(pid)))
 
         if not profiles or not candidates:
             self.finished_suggest.emit('No new face suggestions found.')
@@ -2289,13 +2382,15 @@ class FaceSuggestWorker(QThread):
         total = len(candidates)
         updates = []
         last_emit = 0.0
-        for idx, (fid, old_pid, vec, rej) in enumerate(candidates, 1):
+        for idx, (fid, old_pid, vec, rej, photo_ymd) in enumerate(candidates, 1):
             if self._cancel:
                 break
             best_pid = None
             best_sim = 0.0
-            for pid, cent, ex_mat in profiles:
+            for pid, cent, ex_mat, dob_ymd in profiles:
                 if pid == old_pid or pid in rej:
+                    continue
+                if photo_ymd is not None and dob_ymd is not None and photo_ymd < dob_ymd:
                     continue
                 sim_c = float(np.dot(vec, cent))
                 sim_ex = float(np.max(ex_mat @ vec))
@@ -5171,6 +5266,194 @@ class PeopleQuickAssignPopup(QFrame):
         self.search_inp.setFocus()
 
 
+class RenamePersonDialog(QDialog):
+    '''Rename Person popup with Categories checklist right below and optional Date of Birth (used to skip pre-DOB photos when tagging).'''
+    def __init__(self, current_name, all_categories, category_counts, current_categories, current_dob='', parent=None):
+        super().__init__(parent)
+        self.setWindowTitle('Rename Person')
+        self.resize(440, 495)
+        self._building = False
+        self._cats = list(dict.fromkeys(list(all_categories or []) + list(current_categories or [])))
+        self._cat_counts = dict(category_counts or {})
+        self._checked = set(current_categories or [])
+        self._dob_iso = (current_dob or '').strip()
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 14, 16, 14)
+        lay.setSpacing(10)
+
+        # 1. Name field
+        lbl_nm = QLabel('<b>Person Name:</b>')
+        lay.addWidget(lbl_nm)
+        self.name_inp = QLineEdit(current_name or '')
+        self.name_inp.setPlaceholderText('Enter person name...')
+        self.name_inp.selectAll()
+        self.name_inp.textChanged.connect(self._validate)
+        self.name_inp.returnPressed.connect(self._try_accept)
+        lay.addWidget(self.name_inp)
+
+        # 2. Categories listed directly below
+        cat_hdr = QHBoxLayout()
+        cat_hdr.setSpacing(8)
+        cat_hdr.addWidget(QLabel('<b>Categories:</b>'))
+        cat_hdr.addStretch(1)
+        self.lbl_cat_sel = QLabel('')
+        self.lbl_cat_sel.setStyleSheet('color: #98a2b3; font-size: 11.5px;')
+        cat_hdr.addWidget(self.lbl_cat_sel)
+        lay.addLayout(cat_hdr)
+
+        add_cat_row = QHBoxLayout()
+        add_cat_row.setSpacing(6)
+        self.new_cat_inp = QLineEdit()
+        self.new_cat_inp.setPlaceholderText('Add new category (e.g. Relatives, School)...')
+        self.new_cat_inp.returnPressed.connect(self._add_new_category)
+        b_add_cat = QPushButton('+ Add')
+        b_add_cat.setObjectName('tonalBtn')
+        b_add_cat.clicked.connect(self._add_new_category)
+        add_cat_row.addWidget(self.new_cat_inp, 1)
+        add_cat_row.addWidget(b_add_cat)
+        lay.addLayout(add_cat_row)
+
+        self.cat_list = CheckListWidget()
+        self.cat_list.setSpacing(2)
+        self.cat_list.setMinimumHeight(155)
+        self.cat_list.itemChanged.connect(self._on_cat_changed)
+        lay.addWidget(self.cat_list, 1)
+
+        # 3. Optional Date of Birth
+        lbl_dob = QLabel('<b>Date of Birth (optional):</b>')
+        lay.addWidget(lbl_dob)
+        dob_row = QHBoxLayout()
+        dob_row.setSpacing(6)
+        self.dob_inp = QLineEdit(self._dob_iso)
+        self.dob_inp.setPlaceholderText('YYYY-MM-DD, DD/MM/YYYY, or YYYY (leave blank if unknown)')
+        self.dob_inp.setClearButtonEnabled(True)
+        self.dob_inp.textChanged.connect(self._validate)
+        self.dob_inp.returnPressed.connect(self._try_accept)
+        self.btn_pick_dob = QPushButton('📅 Pick')
+        self.btn_pick_dob.setToolTip('Pick Date of Birth from calendar')
+        self.btn_pick_dob.clicked.connect(self._open_calendar_picker)
+        dob_row.addWidget(self.dob_inp, 1)
+        dob_row.addWidget(self.btn_pick_dob)
+        lay.addLayout(dob_row)
+
+        self.lbl_dob_hint = QLabel('')
+        self.lbl_dob_hint.setWordWrap(True)
+        self.lbl_dob_hint.setStyleSheet('color: #98a2b3; font-size: 11.5px;')
+        lay.addWidget(self.lbl_dob_hint)
+
+        # 4. Action buttons
+        btn_row = QHBoxLayout()
+        btn_row.addStretch(1)
+        b_cancel = QPushButton('Cancel')
+        b_cancel.clicked.connect(self.reject)
+        self.b_ok = QPushButton('Save')
+        self.b_ok.setObjectName('primaryBtn')
+        self.b_ok.setDefault(True)
+        self.b_ok.clicked.connect(self._try_accept)
+        btn_row.addWidget(b_cancel)
+        btn_row.addWidget(self.b_ok)
+        lay.addLayout(btn_row)
+
+        self._rebuild_cat_list()
+        self._validate()
+        QTimer.singleShot(0, lambda: (self.name_inp.setFocus(), self.name_inp.selectAll()))
+
+    def _rebuild_cat_list(self):
+        self._building = True
+        self.cat_list.clear()
+        ordered = sorted(self._cats, key=lambda c: (0 if c in self._checked else 1, c.lower()))
+        for cat in ordered:
+            cnt = self._cat_counts.get(cat, 0)
+            txt = f'{cat}  ({fmt_num(cnt)})' if cnt else cat
+            it = QListWidgetItem(txt)
+            it.setData(Qt.ItemDataRole.UserRole, cat)
+            it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            it.setSizeHint(QSize(0, 32))
+            it.setCheckState(Qt.CheckState.Checked if cat in self._checked else Qt.CheckState.Unchecked)
+            self.cat_list.addItem(it)
+        self._building = False
+        self._sync_cat_label()
+
+    def _sync_cat_label(self):
+        n = len(self._checked)
+        self.lbl_cat_sel.setText(f'{n} selected' if n else 'None selected')
+
+    def _on_cat_changed(self, item):
+        if self._building:
+            return
+        cat = item.data(Qt.ItemDataRole.UserRole)
+        if item.checkState() == Qt.CheckState.Checked:
+            self._checked.add(cat)
+        else:
+            self._checked.discard(cat)
+        self._sync_cat_label()
+
+    def _add_new_category(self):
+        val = self.new_cat_inp.text().strip()
+        if not val:
+            return
+        match = next((c for c in self._cats if c.lower() == val.lower()), None)
+        if match:
+            self._checked.add(match)
+        else:
+            self._cats.append(val)
+            self._checked.add(val)
+        self.new_cat_inp.clear()
+        self._rebuild_cat_list()
+
+    def _open_calendar_picker(self):
+        cal_dlg = QDialog(self)
+        cal_dlg.setWindowTitle('Select Date of Birth')
+        vl = QVBoxLayout(cal_dlg)
+        vl.setSpacing(8)
+        cal = QCalendarWidget()
+        cal.setGridVisible(True)
+        cal.setMinimumDate(QDate(1900, 1, 1))
+        cal.setMaximumDate(QDate.currentDate())
+        iso, _ = parse_dob_input(self.dob_inp.text())
+        ymd = dob_to_ymd(iso) if iso else None
+        if ymd:
+            cal.setSelectedDate(QDate(ymd[0], ymd[1], ymd[2]))
+        else:
+            cal.setSelectedDate(QDate(2000, 1, 1))
+        cal.activated.connect(lambda _d: cal_dlg.accept())
+        vl.addWidget(cal)
+        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        bb.accepted.connect(cal_dlg.accept)
+        bb.rejected.connect(cal_dlg.reject)
+        vl.addWidget(bb)
+        if cal_dlg.exec() == QDialog.DialogCode.Accepted:
+            qd = cal.selectedDate()
+            self.dob_inp.setText(f'{qd.year():04d}-{qd.month():02d}-{qd.day():02d}')
+
+    def _validate(self):
+        name_ok = bool(self.name_inp.text().strip())
+        iso, msg = parse_dob_input(self.dob_inp.text())
+        if iso is None:
+            self._dob_iso = None
+            self.lbl_dob_hint.setStyleSheet('color: #f06565; font-size: 11.5px;')
+            self.lbl_dob_hint.setText(msg)
+            self.b_ok.setEnabled(False)
+            return False
+        self._dob_iso = iso
+        if iso:
+            self.lbl_dob_hint.setStyleSheet('color: #3ecf8e; font-size: 11.5px;')
+            self.lbl_dob_hint.setText(f'✓ Born {msg} — photos taken before this date will be ignored during face tagging & suggestions.')
+        else:
+            self.lbl_dob_hint.setStyleSheet('color: #98a2b3; font-size: 11.5px;')
+            self.lbl_dob_hint.setText('Optional — if set, photos taken before this date will be ignored when tagging or suggesting this person.')
+        self.b_ok.setEnabled(name_ok)
+        return name_ok
+
+    def _try_accept(self):
+        if self._validate():
+            self.accept()
+
+    def result_values(self):
+        return self.name_inp.text().strip(), sorted(self._checked), (self._dob_iso or '')
+
+
 MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
 
@@ -6558,6 +6841,7 @@ class PhotoShelfWindow(QMainWindow):
             'name': p['name'],
             'coverFaceId': p.get('coverFaceId'),
             'categories': list(p.get('categories') or []),
+            'dob': (p.get('dob') or '').strip(),
             'ignored': 1 if p.get('ignored', False) else 0,
             'createdAt': p.get('createdAt') or int(time.time() * 1000),
         }
@@ -6606,6 +6890,7 @@ class PhotoShelfWindow(QMainWindow):
         for p in people:
             dp = dict(p)
             dp['categories'] = parse_json_list(dp.get('categories'))
+            dp['dob'] = (dp.get('dob') or '').strip()
             dp['ignored'] = bool(dp.get('ignored'))
             if dp['ignored']:
                 self.ignored_people_by_id[dp['personId']] = dp
@@ -6640,15 +6925,16 @@ class PhotoShelfWindow(QMainWindow):
         with get_db() as conn:
             if entry['people_before']:
                 conn.executemany(
-                    '''INSERT INTO people (personId, name, coverFaceId, categories, ignored, createdAt)
-                       VALUES (?, ?, ?, ?, ?, ?)
+                    '''INSERT INTO people (personId, name, coverFaceId, categories, dob, ignored, createdAt)
+                       VALUES (?, ?, ?, ?, ?, ?, ?)
                        ON CONFLICT(personId) DO UPDATE SET
                            name=excluded.name,
                            coverFaceId=excluded.coverFaceId,
                            categories=excluded.categories,
+                           dob=excluded.dob,
                            ignored=excluded.ignored''',
                     [
-                        (p['personId'], p['name'], p.get('coverFaceId'), json.dumps(p.get('categories') or []), p['ignored'], p['createdAt'])
+                        (p['personId'], p['name'], p.get('coverFaceId'), json.dumps(p.get('categories') or []), p.get('dob') or '', p['ignored'], p['createdAt'])
                         for p in entry['people_before']
                     ]
                 )
@@ -6715,6 +7001,7 @@ class PhotoShelfWindow(QMainWindow):
         for p in people:
             dp = dict(p)
             dp['categories'] = parse_json_list(dp.get('categories'))
+            dp['dob'] = (dp.get('dob') or '').strip()
             dp['ignored'] = bool(dp.get('ignored'))
             if dp['ignored']:
                 self.ignored_people_by_id[dp['personId']] = dp
@@ -7903,6 +8190,8 @@ class PhotoShelfWindow(QMainWindow):
             parts.append(f'{fmt_num(sug_cnt)} to review (?)')
         if cats:
             parts.append(cats)
+        if p.get('dob'):
+            parts.append(f'🎂 {fmt_dob(p["dob"])}')
         self.lbl_pr_sub.setText(' · '.join(parts))
 
         self.people_faces_view.set_zoom_to_faces(self.people_zoom_to_faces)
@@ -8250,24 +8539,125 @@ class PhotoShelfWindow(QMainWindow):
         if not p:
             return
         was_unnamed = p['name'].startswith('Person ') and p['name'][7:].isdigit()
-        nm, ok = QInputDialog.getText(self, 'Rename Person', 'Person name:', text=p['name'])
-        if not ok or not nm.strip():
+        all_cats = self._all_people_categories()
+        cat_counts = {
+            c: sum(1 for pr in self.people_by_id.values() if c in pr.get('categories', []))
+            for c in all_cats
+        }
+        dlg = RenamePersonDialog(
+            p['name'], all_cats, cat_counts, p.get('categories', []), p.get('dob', ''), parent=self
+        )
+        if dlg.exec() != QDialog.DialogCode.Accepted:
             return
+        new_nm, new_cats, new_dob = dlg.result_values()
+        if not new_nm:
+            return
+
         old_nm = p['name']
+        old_cats = list(p.get('categories') or [])
+        old_dob = (p.get('dob') or '').strip()
+        if new_nm == old_nm and new_cats == old_cats and new_dob == old_dob:
+            return
+
         people_before = [self._snapshot_person(p)]
         lock_before = self._clone_people_face_lock()
-        p['name'] = nm.strip()
+        p['name'] = new_nm
+        p['categories'] = new_cats
+        p['dob'] = new_dob
         is_now_named = not (p['name'].startswith('Person ') and p['name'][7:].isdigit())
+
         with get_db() as conn:
-            conn.execute('UPDATE people SET name = ? WHERE personId = ?', (p['name'], pid))
-        self._push_people_undo(f'Renamed "{old_nm}" → "{p["name"]}"', people_before=people_before, lock_before=lock_before)
+            conn.execute(
+                'UPDATE people SET name = ?, categories = ?, dob = ? WHERE personId = ?',
+                (p['name'], json.dumps(new_cats), new_dob, pid)
+            )
+
+        # If a DOB was set/changed on an active person, offer to remove any existing faces taken before that DOB
+        faces_before = []
+        created_pids = []
+        removed_pre_dob = 0
+        if new_dob and not is_ign and new_dob != old_dob:
+            pre_fids = []
+            for fid in list(self.faces_by_person.get(pid, ())):
+                fc = self.faces_by_id.get(fid)
+                if not fc:
+                    continue
+                rec = self.files_by_id.get(fc['fileId'])
+                if rec and not rec['trashed'] and is_photo_before_dob(rec.get('dateTaken'), new_dob):
+                    pre_fids.append(fid)
+            if pre_fids:
+                conf_pre = sum(1 for f in pre_fids if self.faces_by_id[f].get('confirmed', True))
+                sug_pre = len(pre_fids) - conf_pre
+                ans = QMessageBox.question(
+                    self, 'Remove Pre-DOB Faces?',
+                    f'Found {fmt_num(len(pre_fids))} existing face(s) for "{p["name"]}" in photos taken before {fmt_dob(new_dob)} '
+                    f'({fmt_num(conf_pre)} confirmed, {fmt_num(sug_pre)} suggested).\n\n'
+                    f'Remove those pre-DOB face(s) from "{p["name"]}" now? (You can Undo anytime.)',
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.Yes
+                )
+                if ans == QMessageBox.StandardButton.Yes:
+                    faces_before = [self._snapshot_face(self.faces_by_id[fid]) for fid in pre_fids]
+                    max_num = 0
+                    for pr in self.people_by_id.values():
+                        nm_i = pr['name'] or ''
+                        if nm_i.startswith('Person ') and nm_i[7:].isdigit():
+                            max_num = max(max_num, int(nm_i[7:]))
+                    now_ms = int(time.time() * 1000)
+                    new_people_rows = []
+                    upd_face_rows = []
+                    old_list = self.faces_by_person.get(pid, [])
+                    for fid in pre_fids:
+                        fc = self.faces_by_id[fid]
+                        rej = sorted(set(fc.get('rejectedPids') or []) | {pid})
+                        fc['rejectedPids'] = rej
+                        max_num += 1
+                        new_pid = 'person_' + hashlib.md5(f'{fid}_{now_ms}_{max_num}'.encode('utf-8')).hexdigest()[:10]
+                        un_name = f'Person {max_num}'
+                        created_pids.append(new_pid)
+                        new_people_rows.append((new_pid, un_name, fid, now_ms))
+                        upd_face_rows.append((new_pid, json.dumps(rej), fid))
+                        if fid in old_list:
+                            old_list.remove(fid)
+                        fc['personId'] = new_pid
+                        fc['confirmed'] = True
+                        self.people_by_id[new_pid] = {
+                            'personId': new_pid, 'name': un_name, 'coverFaceId': fid,
+                            'categories': [], 'dob': '', 'ignored': False, 'createdAt': now_ms
+                        }
+                        self.faces_by_person[new_pid] = [fid]
+                    with get_db() as conn:
+                        conn.executemany(
+                            'INSERT INTO people (personId, name, coverFaceId, categories, ignored, createdAt) VALUES (?, ?, ?, "[]", 0, ?)',
+                            new_people_rows
+                        )
+                        conn.executemany(
+                            'UPDATE faces SET personId = ?, confirmed = 1, rejectedPids = ? WHERE faceId = ?',
+                            upd_face_rows
+                        )
+                    removed_pre_dob = len(pre_fids)
+
+        undo_lbl = f'Renamed "{old_nm}" → "{p["name"]}"' if new_nm != old_nm else f'Updated "{p["name"]}"'
+        if removed_pre_dob:
+            undo_lbl += f' & removed {fmt_num(removed_pre_dob)} pre-DOB face(s)'
+        self._push_people_undo(
+            undo_lbl,
+            faces_before=faces_before,
+            people_before=people_before,
+            created_pids=created_pids,
+            lock_before=lock_before
+        )
         self.selected_people_pid = pid
+        self._refresh_nav_badges()
         if self.current_view == 'people':
             self._render_people_page(reset_scroll=False)
         else:
             self.refresh_view()
         if was_unnamed and is_now_named and not is_ign:
-            self.statusBar().showMessage(f'Named "{p["name"]}". Click "? Suggest More" in the right header to find matching unnamed faces!', 6000)
+            extra = f' · Removed {fmt_num(removed_pre_dob)} pre-DOB face(s).' if removed_pre_dob else ''
+            self.statusBar().showMessage(f'Named "{p["name"]}".{extra} Click "? Suggest More" in the right header to find matching unnamed faces!', 6000)
+        else:
+            self.statusBar().showMessage(f'{undo_lbl}.', 4500)
 
     def _on_person_card_menu(self, global_pos, pid):
         is_ign = pid in self.ignored_people_by_id
@@ -8325,14 +8715,17 @@ class PhotoShelfWindow(QMainWindow):
             if fid in self.faces_by_id
         ]
         merged_cats = set(target.get('categories', []))
+        final_dob = (target.get('dob') or '').strip()
         for oid in others:
             merged_cats.update(self.people_by_id[oid].get('categories', []))
+            if not final_dob and (self.people_by_id[oid].get('dob') or '').strip():
+                final_dob = (self.people_by_id[oid].get('dob') or '').strip()
         final_name = (new_name or '').strip() or target['name']
 
         with get_db() as conn:
             conn.execute(
-                'UPDATE people SET name = ?, categories = ? WHERE personId = ?',
-                (final_name, json.dumps(sorted(merged_cats)), target_id)
+                'UPDATE people SET name = ?, categories = ?, dob = ? WHERE personId = ?',
+                (final_name, json.dumps(sorted(merged_cats)), final_dob, target_id)
             )
             for oid in others:
                 conn.execute('UPDATE faces SET personId = ?, confirmed = 1 WHERE personId = ?', (target_id, oid))
@@ -8340,6 +8733,7 @@ class PhotoShelfWindow(QMainWindow):
 
         target['name'] = final_name
         target['categories'] = sorted(merged_cats)
+        target['dob'] = final_dob
         t_list = self.faces_by_person.setdefault(target_id, [])
         for oid in others:
             self.people_by_id.pop(oid, None)
@@ -9428,6 +9822,11 @@ class PhotoShelfWindow(QMainWindow):
             'version': APP_VERSION,
             'exportedAt': int(time.time() * 1000),
             'albums': list(self.albums_by_id.values()),
+            'people': {
+                pid: {'name': pr['name'], 'categories': pr.get('categories', []), 'dob': pr.get('dob', '')}
+                for pid, pr in self.people_by_id.items()
+                if not (pr['name'].startswith('Person ') and pr['name'][7:].isdigit()) or pr.get('categories') or pr.get('dob')
+            },
             'files': {
                 fid: {
                     'fav': f['fav'], 'tags': f['tags'], 'albums': f['albums'],
@@ -9477,6 +9876,17 @@ class PhotoShelfWindow(QMainWindow):
                     'UPDATE files SET fav=?, tags=?, albums=?, notes=?, placeCity=?, placeState=?, placeCountry=? WHERE id=?',
                     updates
                 )
+            p_updates = []
+            for pid, pmeta in (data.get('people') or {}).items():
+                if pid in self.people_by_id and isinstance(pmeta, dict):
+                    p_updates.append((
+                        (pmeta.get('name') or self.people_by_id[pid]['name']).strip(),
+                        json.dumps(pmeta.get('categories') or []),
+                        (pmeta.get('dob') or '').strip(),
+                        pid
+                    ))
+            if p_updates:
+                conn.executemany('UPDATE people SET name=?, categories=?, dob=? WHERE personId=?', p_updates)
         self.load_from_db()
         self.statusBar().showMessage(f'Imported metadata for {fmt_num(len(updates))} file(s).', 6000)
 
