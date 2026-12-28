@@ -40,7 +40,7 @@ except ImportError:
     np = None
     HAS_CV2 = False
 
-APP_VERSION = 'v6 Qt'
+APP_VERSION = 'v7 Qt'
 IMAGE_EXTS = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif', 'tif', 'tiff'}
 VIDEO_EXTS = {'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', '3gp', 'mts', 'm2ts'}
 IGNORED_DIRS = {'_trash', '$recycle.bin', 'system volume information', '.thumbnails', '.trashes', '@eadir'}
@@ -50,7 +50,7 @@ THUMB_DIR = os.path.join(DATA_DIR, 'thumbs')
 FACE_DIR = os.path.join(DATA_DIR, 'faces')
 MODEL_DIR = os.path.join(DATA_DIR, 'models')
 GEO_DIR = os.path.join(DATA_DIR, 'geo')
-MAP_TILE_DIR = os.path.join(DATA_DIR, 'map_tiles_v2')
+MAP_TILE_DIR = os.path.join(DATA_DIR, 'map_tiles_v3')
 DB_PATH = os.path.join(DATA_DIR, 'photoshelf.db')
 
 for _d in (THUMB_DIR, FACE_DIR, MODEL_DIR, GEO_DIR, MAP_TILE_DIR):
@@ -1957,11 +1957,11 @@ class MapTileTask(QRunnable):
         os.makedirs(tile_dir, exist_ok=True)
         tile_path = os.path.join(tile_dir, f'{self.y}.png')
         if not os.path.exists(tile_path) or os.path.getsize(tile_path) < 200:
-            sub = ('a', 'b', 'c', 'd')[(self.x + self.y) % 4]
+            # Esri ArcGIS Online raster tiles (no API key required; uses {z}/{y}/{x} order)
             if self.dark_tiles:
-                url = f'https://{sub}.basemaps.cartocdn.com/dark_all/{self.z}/{self.x}/{self.y}.png'
+                url = f'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{self.z}/{self.y}/{self.x}'
             else:
-                url = f'https://{sub}.basemaps.cartocdn.com/rastertiles/voyager/{self.z}/{self.x}/{self.y}.png'
+                url = f'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{self.z}/{self.y}/{self.x}'
             tmp = tile_path + f'.{threading.get_ident()}.tmp'
             try:
                 req = urllib.request.Request(
@@ -2192,7 +2192,7 @@ class PlacesMapWidget(QWidget):
             self._pin_rects.append((pin_r.adjusted(-4, -8, 12, 4), cl))
 
         # OSM attribution (required by OSM Tile Usage Policy)
-        attr = '© OpenStreetMap · © CARTO'
+        attr = '© Esri, HERE, Garmin, © OpenStreetMap contributors'
         af = p.font()
         af.setPointSize(8)
         af.setBold(False)
