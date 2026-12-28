@@ -70,7 +70,7 @@ except ImportError:
     pdfium = None
     HAS_PDFIUM = False
 
-APP_VERSION = 'v10 Qt'
+APP_VERSION = 'v11 Qt'
 IMAGE_EXTS = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif', 'tif', 'tiff'}
 VIDEO_EXTS = {'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', '3gp', 'mts', 'm2ts'}
 PDF_EXTS = {'pdf'}
@@ -205,6 +205,20 @@ def fmt_bytes(b):
         if b < 1024 or unit == 'TB':
             return f'{b:.0f} {unit}' if (unit == 'B' or b >= 10) else f'{b:.1f} {unit}'
         b /= 1024
+
+
+
+def fmt_eta(seconds):
+    if seconds is None or seconds < 0 or not math.isfinite(seconds):
+        return ''
+    s = int(round(seconds))
+    if s < 60:
+        return f'{s}s'
+    m, s = divmod(s, 60)
+    if m < 60:
+        return f'{m}m {s:02d}s'
+    h, m = divmod(m, 60)
+    return f'{h}h {m:02d}m'
 
 
 def fmt_date(ts_ms):
@@ -3434,6 +3448,8 @@ class PhotoShelfWindow(QMainWindow):
         self.face_threshold = 0.38
         self.auto_bg_ai = True
         self._task_started_at = 0.0
+        self.tasks_state = OrderedDict()
+        self._progress_widgets = {}
 
         self.source_filter = 'all'
         self.place_filter = 'all'
@@ -3569,6 +3585,7 @@ class PhotoShelfWindow(QMainWindow):
             ('places', '📍', 'Places'),
         ]
         bot_nav = [
+            ('progress', '⏳', 'In Progress'),
             ('folders', '📁', 'Folders'),
             ('duplicates', '⧉', 'Duplicates'),
             ('trash', '🗑', 'Trash'),
@@ -3624,36 +3641,53 @@ class PhotoShelfWindow(QMainWindow):
         td.setContentsMargins(10, 10, 10, 10)
         td.setSpacing(6)
 
+        td_hdr = QHBoxLayout()
+        self.lbl_overall_title = QLabel('Overall Progress')
+        self.lbl_overall_title.setStyleSheet('font-weight: 700; font-size: 11.5px; color: #6391ff;')
+        self.lbl_overall_eta = QLabel('')
+        self.lbl_overall_eta.setStyleSheet('font-size: 11px; color: #98a2b3;')
+        td_hdr.addWidget(self.lbl_overall_title, 1)
+        td_hdr.addWidget(self.lbl_overall_eta)
+        td.addLayout(td_hdr)
+
+        self.task_prog = QProgressBar()
+        self.task_prog.setTextVisible(False)
+        td.addWidget(self.task_prog)
+
         td_top = QHBoxLayout()
         self.lbl_task_thumb = QLabel()
-        self.lbl_task_thumb.setFixedSize(38, 38)
+        self.lbl_task_thumb.setFixedSize(36, 36)
         self.lbl_task_thumb.setScaledContents(True)
         self.lbl_task_thumb.setStyleSheet('border-radius: 6px; background: #0f1115;')
         self.lbl_task_thumb.setVisible(False)
         td_top.addWidget(self.lbl_task_thumb)
 
         td_info = QVBoxLayout()
-        td_info.setSpacing(2)
-        td_title_row = QHBoxLayout()
+        td_info.setSpacing(1)
         self.lbl_task_title = QLabel('Working...')
-        self.lbl_task_title.setStyleSheet('font-weight: 600; font-size: 12px;')
-        self.btn_stop_task = QPushButton('Stop')
-        self.btn_stop_task.setFixedHeight(22)
-        self.btn_stop_task.setStyleSheet('font-size: 11px; padding: 0 8px;')
-        self.btn_stop_task.clicked.connect(self.cancel_active_tasks)
-        td_title_row.addWidget(self.lbl_task_title, 1)
-        td_title_row.addWidget(self.btn_stop_task)
+        self.lbl_task_title.setStyleSheet('font-weight: 600; font-size: 11.5px;')
         self.lbl_task_detail = QLabel('')
-        self.lbl_task_detail.setStyleSheet('font-size: 11px; color: #98a2b3;')
+        self.lbl_task_detail.setStyleSheet('font-size: 10.5px; color: #98a2b3;')
         self.lbl_task_detail.setWordWrap(True)
-        td_info.addLayout(td_title_row)
+        td_info.addWidget(self.lbl_task_title)
         td_info.addWidget(self.lbl_task_detail)
         td_top.addLayout(td_info, 1)
         td.addLayout(td_top)
 
-        self.task_prog = QProgressBar()
-        self.task_prog.setTextVisible(False)
-        td.addWidget(self.task_prog)
+        td_btns = QHBoxLayout()
+        td_btns.setSpacing(6)
+        b_open_prog = QPushButton('Details')
+        b_open_prog.setObjectName('tonalBtn')
+        b_open_prog.setFixedHeight(22)
+        b_open_prog.setStyleSheet('font-size: 11px; padding: 0 8px;')
+        b_open_prog.clicked.connect(lambda: self.set_view('progress'))
+        self.btn_stop_task = QPushButton('Stop')
+        self.btn_stop_task.setFixedHeight(22)
+        self.btn_stop_task.setStyleSheet('font-size: 11px; padding: 0 8px;')
+        self.btn_stop_task.clicked.connect(self.cancel_active_tasks)
+        td_btns.addWidget(b_open_prog, 1)
+        td_btns.addWidget(self.btn_stop_task)
+        td.addLayout(td_btns)
         sb.addWidget(self.task_dock)
 
         body.addWidget(sidebar)
@@ -3698,52 +3732,7 @@ class PhotoShelfWindow(QMainWindow):
 
         ml.addWidget(vh)
 
-        # Prominent Live Progress Banner (always visible across all views during any background task)
-        self.live_banner = QFrame()
-        self.live_banner.setObjectName('card')
-        self.live_banner.setVisible(False)
-        self.live_banner.setStyleSheet('QFrame#card { border: 1px solid #6391ff; border-radius: 0px; border-left: none; border-right: none; }')
-        lbl_lay = QHBoxLayout(self.live_banner)
-        lbl_lay.setContentsMargins(20, 8, 20, 8)
-        lbl_lay.setSpacing(12)
 
-        self.lbl_banner_thumb = QLabel()
-        self.lbl_banner_thumb.setFixedSize(42, 42)
-        self.lbl_banner_thumb.setScaledContents(True)
-        self.lbl_banner_thumb.setStyleSheet('border-radius: 6px; background: #0f1115;')
-        self.lbl_banner_thumb.setVisible(False)
-        lbl_lay.addWidget(self.lbl_banner_thumb)
-
-        b_mid = QVBoxLayout()
-        b_mid.setSpacing(4)
-        b_top = QHBoxLayout()
-        self.lbl_banner_title = QLabel('Processing...')
-        self.lbl_banner_title.setStyleSheet('font-weight: 700; font-size: 13px;')
-        self.lbl_banner_pct = QLabel('')
-        self.lbl_banner_pct.setStyleSheet('color: #6391ff; font-weight: 700; font-size: 12px;')
-        b_top.addWidget(self.lbl_banner_title)
-        b_top.addWidget(self.lbl_banner_pct)
-        b_top.addStretch(1)
-        self.lbl_banner_rate = QLabel('')
-        self.lbl_banner_rate.setStyleSheet('color: #98a2b3; font-size: 11px;')
-        b_top.addWidget(self.lbl_banner_rate)
-        b_mid.addLayout(b_top)
-
-        self.banner_prog = QProgressBar()
-        self.banner_prog.setFixedHeight(8)
-        self.banner_prog.setTextVisible(False)
-        b_mid.addWidget(self.banner_prog)
-
-        self.lbl_banner_detail = QLabel('')
-        self.lbl_banner_detail.setStyleSheet('color: #98a2b3; font-size: 11.5px;')
-        b_mid.addWidget(self.lbl_banner_detail)
-        lbl_lay.addLayout(b_mid, 1)
-
-        self.btn_banner_stop = QPushButton('Stop')
-        self.btn_banner_stop.setObjectName('dangerBtn')
-        self.btn_banner_stop.clicked.connect(self.cancel_active_tasks)
-        lbl_lay.addWidget(self.btn_banner_stop)
-        ml.addWidget(self.live_banner)
 
         self.stack = QStackedWidget()
         ml.addWidget(self.stack, 1)
@@ -3952,6 +3941,7 @@ class PhotoShelfWindow(QMainWindow):
             'people': fmt_num(people_cnt),
             'documents': fmt_num(sum(1 for f in active if f['type'] == 'pdf' or any(t in ('document', 'id_document', 'screenshot', 'pdf') for t in f['tags']))),
             'places': fmt_num(len(place_set)),
+            'progress': fmt_num(sum(1 for t in self.tasks_state.values() if t.get('status') == 'running')) if any(t.get('status') == 'running' for t in self.tasks_state.values()) else '',
             'folders': fmt_num(len(self.roots_by_id)),
             'duplicates': fmt_num(len(self.dup_groups)) if self.dup_groups is not None else '–',
             'trash': fmt_num(trashed_cnt),
@@ -4236,6 +4226,8 @@ class PhotoShelfWindow(QMainWindow):
             self._render_people_page()
         elif v == 'places':
             self._render_places_page()
+        elif v == 'progress':
+            self._render_progress_page()
         elif v == 'folders':
             self._render_folders_page()
         elif v == 'duplicates':
@@ -4789,6 +4781,173 @@ class PhotoShelfWindow(QMainWindow):
             conn.execute('UPDATE files SET placeCity = ? WHERE placeCity = ?', (new_city.strip(), old_city))
         self.active_place_key = new_city.strip()
         self.load_from_db()
+
+
+    def _render_progress_page(self):
+        self._progress_widgets.clear()
+        running_cnt = sum(1 for t in self.tasks_state.values() if t.get('status') == 'running')
+        self.lbl_view_title.setText('In Progress')
+        self.lbl_view_sub.setText(
+            f'{running_cnt} active action(s)' if running_cnt else 'No active background tasks'
+        )
+
+        if running_cnt:
+            b_stop_all = QPushButton('Stop All')
+            b_stop_all.setObjectName('dangerBtn')
+            b_stop_all.clicked.connect(self.cancel_active_tasks)
+            self.hdr_actions.addWidget(b_stop_all)
+
+        if any(t.get('status') != 'running' for t in self.tasks_state.values()):
+            b_clr = QPushButton('Clear Completed')
+            b_clr.clicked.connect(self._clear_completed_tasks)
+            self.hdr_actions.addWidget(b_clr)
+
+        if not self.tasks_state:
+            empty = QFrame()
+            empty.setObjectName('card')
+            el = QVBoxLayout(empty)
+            el.setContentsMargins(20, 20, 20, 20)
+            el.setSpacing(6)
+            el.addWidget(QLabel('<b style="font-size:14px;">All caught up</b>'))
+            el.addWidget(QLabel('<span style="color:#98a2b3;">Folder scans, thumbnail caching, Face AI, Things AI, Docs & IDs, OCR, Places, and Duplicate scans will each appear here as separate live cards with image previews and ETAs.</span>'))
+            self.page_layout.addWidget(empty)
+            self.page_layout.addStretch(1)
+            return
+
+        # Sort: running first, then most recently updated
+        ordered = sorted(
+            self.tasks_state.items(),
+            key=lambda kv: (0 if kv[1].get('status') == 'running' else 1, -(kv[1].get('updated_at') or 0))
+        )
+        for key, st in ordered:
+            card = QFrame()
+            card.setObjectName('card')
+            hl = QHBoxLayout(card)
+            hl.setContentsMargins(14, 12, 14, 12)
+            hl.setSpacing(14)
+
+            thumb = QLabel()
+            thumb.setFixedSize(84, 84)
+            thumb.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            thumb.setStyleSheet('border-radius: 8px; background: #1f242e; color: #98a2b3; font-size: 11px;')
+            hl.addWidget(thumb)
+
+            mid = QVBoxLayout()
+            mid.setSpacing(5)
+            top_r = QHBoxLayout()
+            lbl_t = QLabel()
+            lbl_t.setStyleSheet('font-weight: 700; font-size: 14px;')
+            lbl_badge = QLabel()
+            lbl_badge.setStyleSheet('font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 9px;')
+            top_r.addWidget(lbl_t)
+            top_r.addWidget(lbl_badge)
+            top_r.addStretch(1)
+            lbl_eta = QLabel()
+            lbl_eta.setStyleSheet('color: #98a2b3; font-size: 11.5px;')
+            top_r.addWidget(lbl_eta)
+            mid.addLayout(top_r)
+
+            prog = QProgressBar()
+            prog.setFixedHeight(8)
+            prog.setTextVisible(False)
+            mid.addWidget(prog)
+
+            lbl_det = QLabel()
+            lbl_det.setStyleSheet('color: #98a2b3; font-size: 12px;')
+            lbl_det.setWordWrap(True)
+            mid.addWidget(lbl_det)
+            hl.addLayout(mid, 1)
+
+            btn_act = QPushButton('Stop')
+            btn_act.setFixedWidth(84)
+            btn_act.clicked.connect(lambda _=False, k=key: self._on_progress_card_btn(k))
+            hl.addWidget(btn_act, 0, Qt.AlignmentFlag.AlignVCenter)
+
+            self._progress_widgets[key] = {
+                'thumb': thumb, 'title': lbl_t, 'badge': lbl_badge,
+                'eta': lbl_eta, 'prog': prog, 'detail': lbl_det, 'btn': btn_act
+            }
+            self._sync_progress_card(key)
+            self.page_layout.addWidget(card)
+
+        self.page_layout.addStretch(1)
+
+    def _sync_progress_card(self, key):
+        w = self._progress_widgets.get(key)
+        st = self.tasks_state.get(key)
+        if not w or not st:
+            return
+        w['title'].setText(st.get('title') or key)
+        status = st.get('status', 'running')
+        done, total = st.get('done', 0), st.get('total', 0)
+
+        if status == 'running':
+            w['badge'].setText('Running')
+            w['badge'].setStyleSheet('font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 9px; background: rgba(99,145,255,0.18); color: #6391ff;')
+            w['btn'].setText('Stop')
+            w['btn'].setObjectName('dangerBtn')
+            if total > 0:
+                pct = min(100, int((done / total) * 100))
+                w['prog'].setRange(0, total)
+                w['prog'].setValue(done)
+                elapsed = max(0.1, time.monotonic() - (st.get('started_at') or time.monotonic()))
+                rate = done / elapsed if done > 0 else 0.0
+                eta_s = (total - done) / rate if (rate > 0.01 and done >= 2) else None
+                eta_txt = f' · ETA {fmt_eta(eta_s)}' if eta_s is not None else ''
+                w['eta'].setText(f'{pct}% · {fmt_eta(elapsed)} elapsed{eta_txt}')
+            else:
+                w['prog'].setRange(0, 0)
+                w['eta'].setText('Working...')
+        elif status == 'stopped':
+            w['badge'].setText('Stopped')
+            w['badge'].setStyleSheet('font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 9px; background: rgba(245,176,65,0.18); color: #f5b041;')
+            w['prog'].setRange(0, max(1, total))
+            w['prog'].setValue(min(done, max(1, total)))
+            w['eta'].setText('Stopped')
+            w['btn'].setText('Dismiss')
+            w['btn'].setObjectName('')
+        else:
+            w['badge'].setText('Completed')
+            w['badge'].setStyleSheet('font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 9px; background: rgba(62,207,142,0.18); color: #3ecf8e;')
+            w['prog'].setRange(0, 100)
+            w['prog'].setValue(100)
+            w['eta'].setText('100%')
+            w['btn'].setText('Dismiss')
+            w['btn'].setObjectName('')
+
+        w['btn'].style().unpolish(w['btn'])
+        w['btn'].style().polish(w['btn'])
+        w['detail'].setText(st.get('detail') or '')
+
+        tp = st.get('thumb_path') or ''
+        if tp and os.path.exists(tp):
+            pm = QPixmap(tp)
+            if not pm.isNull():
+                w['thumb'].setPixmap(pm.scaled(84, 84, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation))
+        elif w['thumb'].pixmap() is None or w['thumb'].pixmap().isNull():
+            w['thumb'].setText('⏳' if status == 'running' else ('✓' if status == 'done' else '■'))
+
+    def _on_progress_card_btn(self, key):
+        st = self.tasks_state.get(key)
+        if not st:
+            return
+        if st.get('status') == 'running':
+            wmap = {
+                'scan': self.scan_worker, 'thumbs': self.pregen_worker, 'faces': self.face_worker,
+                'things': self.things_worker, 'docs': self.doc_worker, 'ocr': self.ocr_worker,
+                'places': self.place_worker, 'dups': self.dup_worker
+            }
+            w = wmap.get(key)
+            if w and w.isRunning():
+                w.cancel()
+        else:
+            self.tasks_state.pop(key, None)
+            self.refresh_view()
+
+    def _clear_completed_tasks(self):
+        for k in [k for k, v in self.tasks_state.items() if v.get('status') != 'running']:
+            self.tasks_state.pop(k, None)
+        self.refresh_view()
 
     def _render_folders_page(self):
         self.lbl_view_title.setText('Folders & Sources')
@@ -5356,51 +5515,109 @@ class PhotoShelfWindow(QMainWindow):
     def _any_worker_running(self):
         return any(
             w and w.isRunning()
-            for w in (self.scan_worker, self.pregen_worker, self.face_worker, self.things_worker, self.place_worker, self.dup_worker)
+            for w in (self.scan_worker, self.pregen_worker, self.face_worker, self.things_worker, self.doc_worker, self.ocr_worker, self.place_worker, self.dup_worker)
         )
 
-    def _update_task_dock(self, title, detail, done, total, thumb_path):
-        if not self.live_banner.isVisible():
-            self._task_started_at = time.monotonic()
-        self.task_dock.setVisible(True)
-        self.live_banner.setVisible(True)
-        self.lbl_task_title.setText(title)
-        self.lbl_task_detail.setText(detail)
-        self.lbl_banner_title.setText(title)
-        self.lbl_banner_detail.setText(detail)
+    def _on_task_progress(self, key, title, detail, done, total, thumb_path):
+        now = time.monotonic()
+        st = self.tasks_state.get(key)
+        is_new = st is None or st.get('status') != 'running'
+        if is_new:
+            st = {
+                'title': title, 'detail': detail, 'done': done, 'total': total,
+                'thumb_path': thumb_path, 'status': 'running',
+                'started_at': now, 'updated_at': now
+            }
+            self.tasks_state[key] = st
+            self._refresh_nav_badges()
+            if self.current_view == 'progress':
+                self.refresh_view()
+        else:
+            st['title'] = title
+            st['detail'] = detail
+            st['done'] = done
+            st['total'] = total
+            if thumb_path:
+                st['thumb_path'] = thumb_path
+            st['updated_at'] = now
+            if self.current_view == 'progress':
+                if key in self._progress_widgets:
+                    self._sync_progress_card(key)
+                else:
+                    self.refresh_view()
 
-        if total > 0:
-            pct = min(100, int((done / total) * 100))
-            self.task_prog.setRange(0, total)
-            self.task_prog.setValue(done)
-            self.banner_prog.setRange(0, total)
-            self.banner_prog.setValue(done)
-            self.lbl_banner_pct.setText(f'{pct}%')
-            elapsed = max(0.1, time.monotonic() - self._task_started_at)
-            rate = done / elapsed
-            self.lbl_banner_rate.setText(f'{elapsed:.1f}s elapsed' + (f' · {rate:.1f}/s' if done > 2 and total < 500000 else ''))
+        self._update_sidebar_overall_progress(latest_key=key)
+        self.statusBar().showMessage(f'{title}: {detail}')
+
+    def _mark_task_done(self, key, summary, stopped=False):
+        st = self.tasks_state.get(key)
+        if st:
+            st['status'] = 'stopped' if stopped else 'done'
+            st['detail'] = summary
+            st['updated_at'] = time.monotonic()
+            if not stopped and st.get('total', 0) > 0:
+                st['done'] = st['total']
+        self._refresh_nav_badges()
+        self._update_sidebar_overall_progress()
+        if self.current_view == 'progress':
+            if key in self._progress_widgets:
+                self._sync_progress_card(key)
+            else:
+                self.refresh_view()
+
+    def _update_sidebar_overall_progress(self, latest_key=None):
+        running = [(k, s) for k, s in self.tasks_state.items() if s.get('status') == 'running']
+        if not running:
+            self.task_dock.setVisible(False)
+            self.lbl_task_thumb.setVisible(False)
+            return
+
+        self.task_dock.setVisible(True)
+        tot_done = sum(s.get('done', 0) for _, s in running if s.get('total', 0) > 0)
+        tot_all = sum(s.get('total', 0) for _, s in running if s.get('total', 0) > 0)
+
+        # Compute overall ETA across running tasks
+        eta_sum = 0.0
+        has_eta = False
+        now = time.monotonic()
+        for _, s in running:
+            d, t = s.get('done', 0), s.get('total', 0)
+            if t > 0 and d >= 2:
+                el = max(0.1, now - (s.get('started_at') or now))
+                rate = d / el
+                if rate > 0.01:
+                    eta_sum += max(0.0, (t - d) / rate)
+                    has_eta = True
+
+        if tot_all > 0:
+            pct = min(100, int((tot_done / tot_all) * 100))
+            self.task_prog.setRange(0, tot_all)
+            self.task_prog.setValue(tot_done)
+            self.lbl_overall_title.setText(f'Overall · {pct}%' + (f' ({len(running)})' if len(running) > 1 else ''))
+            self.lbl_overall_eta.setText(f'ETA {fmt_eta(eta_sum)}' if has_eta else 'Estimating...')
         else:
             self.task_prog.setRange(0, 0)
-            self.banner_prog.setRange(0, 0)
-            self.lbl_banner_pct.setText('Working...')
-            self.lbl_banner_rate.setText('')
+            self.lbl_overall_title.setText(f'Working ({len(running)})')
+            self.lbl_overall_eta.setText('')
 
-        self.statusBar().showMessage(f'{title}: {detail}')
-        if thumb_path and os.path.exists(thumb_path):
-            pm = QPixmap(thumb_path)
+        cur = self.tasks_state.get(latest_key) if latest_key else None
+        if not cur or cur.get('status') != 'running':
+            cur = running[-1][1]
+        self.lbl_task_title.setText(cur.get('title') or 'Working...')
+        self.lbl_task_detail.setText(cur.get('detail') or '')
+        tp = cur.get('thumb_path') or ''
+        if tp and os.path.exists(tp):
+            pm = QPixmap(tp)
             if not pm.isNull():
                 self.lbl_task_thumb.setPixmap(pm)
                 self.lbl_task_thumb.setVisible(True)
-                self.lbl_banner_thumb.setPixmap(pm)
-                self.lbl_banner_thumb.setVisible(True)
 
     def _hide_task_dock(self, force=False):
-        if not force and self._any_worker_running():
+        if force:
+            self.task_dock.setVisible(False)
+            self.lbl_task_thumb.setVisible(False)
             return
-        self.task_dock.setVisible(False)
-        self.lbl_task_thumb.setVisible(False)
-        self.live_banner.setVisible(False)
-        self.lbl_banner_thumb.setVisible(False)
+        self._update_sidebar_overall_progress()
 
     def cancel_active_tasks(self):
         for w in (self.scan_worker, self.pregen_worker, self.face_worker, self.things_worker, self.doc_worker, self.ocr_worker, self.place_worker, self.dup_worker):
@@ -5420,15 +5637,15 @@ class PhotoShelfWindow(QMainWindow):
             self.pregen_worker.cancel()
             self.pregen_worker.wait(1000)
         self.btn_scan.setEnabled(False)
-        self._update_task_dock('Starting Folder Scan', 'Scanning disk...', 0, 0, '')
+        self._on_task_progress('scan', 'Folder Scan', 'Scanning disk...', 0, 0, '')
         self.scan_worker = ScanWorker(root_ids)
-        self.scan_worker.progress.connect(self._update_task_dock)
+        self.scan_worker.progress.connect(lambda t, d, dn, tot, tp: self._on_task_progress('scan', t, d, dn, tot, tp))
         self.scan_worker.finished_scan.connect(self._on_scan_finished)
         self.scan_worker.start()
 
     def _on_scan_finished(self, summary):
         self.btn_scan.setEnabled(True)
-        self._hide_task_dock()
+        self._mark_task_done('scan', summary, stopped='stopped' in summary.lower())
         self.statusBar().showMessage(summary, 6000)
         self.load_from_db()
         self.start_thumb_pregen()
@@ -5468,11 +5685,13 @@ class PhotoShelfWindow(QMainWindow):
         if any(w and w.isRunning() for w in (self.scan_worker, self.pregen_worker, self.face_worker, self.things_worker)):
             return
         self.pregen_worker = ThumbPregenWorker()
-        self.pregen_worker.progress.connect(self._update_task_dock)
+        self.pregen_worker.progress.connect(lambda t, d, dn, tot, tp: self._on_task_progress('thumbs', t, d, dn, tot, tp))
         self.pregen_worker.finished_pregen.connect(self._on_pregen_finished)
         self.pregen_worker.start()
 
     def _on_pregen_finished(self, generated):
+        if 'thumbs' in self.tasks_state:
+            self._mark_task_done('thumbs', f'Cached {fmt_num(generated)} thumbnail(s).')
         self._hide_task_dock()
         if generated > 0:
             self.statusBar().showMessage(f'Cached {fmt_num(generated)} new photo/video thumbnail(s).', 5000)
@@ -5486,10 +5705,10 @@ class PhotoShelfWindow(QMainWindow):
         if self.pregen_worker and self.pregen_worker.isRunning():
             self.pregen_worker.cancel()
         lbl = 'Auto-Scanning Faces (BG)' if background else 'Starting Face AI'
-        self._update_task_dock(lbl, 'Initializing YuNet & SFace...', 0, 0, '')
+        self._on_task_progress('faces', lbl, 'Initializing YuNet & SFace...', 0, 0, '')
         self.face_worker = FaceScanWorker(threshold=self.face_threshold, rescan=rescan, gentle_delay=0.03 if background else 0.0)
-        self.face_worker.progress.connect(self._update_task_dock)
-        self.face_worker.finished_faces.connect(self._on_ai_finished)
+        self.face_worker.progress.connect(lambda t, d, dn, tot, tp: self._on_task_progress('faces', t, d, dn, tot, tp))
+        self.face_worker.finished_faces.connect(lambda s: self._on_ai_finished(s, 'faces'))
         self.face_worker.start()
 
     def start_things_scan(self, background=False):
@@ -5498,10 +5717,10 @@ class PhotoShelfWindow(QMainWindow):
         if self.pregen_worker and self.pregen_worker.isRunning():
             self.pregen_worker.cancel()
         lbl = 'Auto-Scanning Things (BG)' if background else 'Starting Things AI'
-        self._update_task_dock(lbl, 'Initializing MobileNet-SSD...', 0, 0, '')
+        self._on_task_progress('things', lbl, 'Initializing MobileNet-SSD...', 0, 0, '')
         self.things_worker = ThingsScanWorker(gentle_delay=0.02 if background else 0.0)
-        self.things_worker.progress.connect(self._update_task_dock)
-        self.things_worker.finished_things.connect(self._on_ai_finished)
+        self.things_worker.progress.connect(lambda t, d, dn, tot, tp: self._on_task_progress('things', t, d, dn, tot, tp))
+        self.things_worker.finished_things.connect(lambda s: self._on_ai_finished(s, 'things'))
         self.things_worker.start()
 
     def start_doc_scan(self, rescan=False, background=False):
@@ -5510,10 +5729,10 @@ class PhotoShelfWindow(QMainWindow):
         if self.pregen_worker and self.pregen_worker.isRunning():
             self.pregen_worker.cancel()
         lbl = 'Auto-Scanning Docs & IDs (BG)' if background else 'Scanning Docs, Screenshots & IDs'
-        self._update_task_dock(lbl, 'Analyzing filenames, dimensions & visual layout...', 0, 0, '')
+        self._on_task_progress('docs', lbl, 'Analyzing filenames, dimensions & visual layout...', 0, 0, '')
         self.doc_worker = DocScanWorker(rescan=rescan, gentle_delay=0.015 if background else 0.0)
-        self.doc_worker.progress.connect(self._update_task_dock)
-        self.doc_worker.finished_docs.connect(self._on_ai_finished)
+        self.doc_worker.progress.connect(lambda t, d, dn, tot, tp: self._on_task_progress('docs', t, d, dn, tot, tp))
+        self.doc_worker.finished_docs.connect(lambda s: self._on_ai_finished(s, 'docs'))
         self.doc_worker.start()
 
     def _set_doc_filter(self, k):
@@ -5526,22 +5745,24 @@ class PhotoShelfWindow(QMainWindow):
         if self.pregen_worker and self.pregen_worker.isRunning():
             self.pregen_worker.cancel()
         lbl = 'Auto-Indexing Text (OCR BG)' if background else 'Indexing Photo & PDF Text (OCR)'
-        self._update_task_dock(lbl, 'Starting offline OCR engine...', 0, 0, '')
+        self._on_task_progress('ocr', lbl, 'Starting offline OCR engine...', 0, 0, '')
         self.ocr_worker = OcrScanWorker(rescan=rescan, gentle_delay=0.02 if background else 0.0)
-        self.ocr_worker.progress.connect(self._update_task_dock)
-        self.ocr_worker.finished_ocr.connect(self._on_ai_finished)
+        self.ocr_worker.progress.connect(lambda t, d, dn, tot, tp: self._on_task_progress('ocr', t, d, dn, tot, tp))
+        self.ocr_worker.finished_ocr.connect(lambda s: self._on_ai_finished(s, 'ocr'))
         self.ocr_worker.start()
 
     def start_place_scan(self, download_geo=False):
         if self.place_worker and self.place_worker.isRunning():
             return
-        self._update_task_dock('Starting Places Scan', 'Preparing offline GeoNames...', 0, 0, '')
+        self._on_task_progress('places', 'EXIF Places Scan', 'Preparing offline GeoNames...', 0, 0, '')
         self.place_worker = PlaceScanWorker(download_geo=download_geo)
-        self.place_worker.progress.connect(self._update_task_dock)
-        self.place_worker.finished_places.connect(self._on_ai_finished)
+        self.place_worker.progress.connect(lambda t, d, dn, tot, tp: self._on_task_progress('places', t, d, dn, tot, tp))
+        self.place_worker.finished_places.connect(lambda s: self._on_ai_finished(s, 'places'))
         self.place_worker.start()
 
-    def _on_ai_finished(self, summary):
+    def _on_ai_finished(self, summary, task_key=None):
+        if task_key:
+            self._mark_task_done(task_key, summary, stopped='stopped' in summary.lower())
         self._hide_task_dock()
         self.statusBar().showMessage(summary, 7000)
         self.load_from_db()
@@ -5572,13 +5793,14 @@ class PhotoShelfWindow(QMainWindow):
     def start_duplicate_scan(self):
         if self.dup_worker and self.dup_worker.isRunning():
             return
-        self._update_task_dock('Finding Duplicates', 'Comparing file sizes...', 0, 0, '')
+        self._on_task_progress('dups', 'Finding Duplicates', 'Comparing file sizes...', 0, 0, '')
         self.dup_worker = DuplicateWorker(self.active_files(), self.roots_by_id)
-        self.dup_worker.progress.connect(self._update_task_dock)
+        self.dup_worker.progress.connect(lambda t, d, dn, tot, tp: self._on_task_progress('dups', t, d, dn, tot, tp))
         self.dup_worker.finished_dups.connect(self._on_dups_finished)
         self.dup_worker.start()
 
     def _on_dups_finished(self, groups):
+        self._mark_task_done('dups', f'Found {fmt_num(len(groups))} duplicate group(s).')
         self._hide_task_dock()
         self.dup_groups = groups
         self._refresh_combos_and_sidebar()
