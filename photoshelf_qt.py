@@ -72,7 +72,7 @@ except ImportError:
     pdfium = None
     HAS_PDFIUM = False
 
-APP_VERSION = 'v17 Qt'
+APP_VERSION = 'v18 Qt'
 IMAGE_EXTS = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif', 'tif', 'tiff'}
 VIDEO_EXTS = {'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', '3gp', 'mts', 'm2ts'}
 PDF_EXTS = {'pdf'}
@@ -299,6 +299,48 @@ AUTO_TAG_SET = {
 
 DEFAULT_CATEGORIES = ['Family', 'Friends', 'Work', 'Travel']
 HIDDEN_ALBUM_ID = 'sys_hidden'
+ROOT_FILES_TOKEN = '__root_files__'
+
+
+def parse_selected_subfolders(val):
+    '''Return None for legacy whole-root mode, or a list of first-level subfolder names / ROOT_FILES_TOKEN.'''
+    if val is None or val == '':
+        return None
+    if isinstance(val, list):
+        return [str(x) for x in val if x]
+    try:
+        out = json.loads(val)
+        return [str(x) for x in out if x] if isinstance(out, list) else None
+    except Exception:
+        return None
+
+
+def list_first_level_subfolders(root_path):
+    '''Non-recursive level-1 scan of root_path. Returns (sorted_subfolder_names, direct_media_count).'''
+    subfolders = []
+    direct_media = 0
+    if not root_path or not os.path.isdir(root_path):
+        return subfolders, direct_media
+    try:
+        with os.scandir(root_path) as it:
+            for entry in it:
+                try:
+                    if entry.is_dir(follow_symlinks=False):
+                        if entry.name.lower() in IGNORED_DIRS or entry.name.startswith('.'):
+                            continue
+                        subfolders.append(entry.name)
+                    elif entry.is_file(follow_symlinks=False):
+                        if entry.name.lower().startswith('.trash'):
+                            continue
+                        ext = os.path.splitext(entry.name)[1].lstrip('.').lower()
+                        if ext in IMAGE_EXTS or ext in VIDEO_EXTS or ext in PDF_EXTS:
+                            direct_media += 1
+                except OSError:
+                    pass
+    except PermissionError:
+        pass
+    subfolders.sort(key=lambda s: s.lower())
+    return subfolders, direct_media
 
 COUNTRY_NAMES = {
     'AF': 'Afghanistan', 'AL': 'Albania', 'DZ': 'Algeria', 'AR': 'Argentina', 'AM': 'Armenia',
@@ -882,7 +924,8 @@ def init_db():
                 name TEXT NOT NULL,
                 path TEXT NOT NULL UNIQUE,
                 addedAt INTEGER,
-                lastScannedAt INTEGER
+                lastScannedAt INTEGER,
+                selectedSubfolders TEXT DEFAULT NULL
             );
             CREATE TABLE IF NOT EXISTS files (
                 id TEXT PRIMARY KEY,
@@ -989,6 +1032,9 @@ def init_db():
         pcols = {r['name'] for r in conn.execute('PRAGMA table_info(people)').fetchall()}
         if 'categories' not in pcols:
             conn.execute("ALTER TABLE people ADD COLUMN categories TEXT DEFAULT '[]'")
+        rcols = {r['name'] for r in conn.execute('PRAGMA table_info(roots)').fetchall()}
+        if 'selectedSubfolders' not in rcols:
+            conn.execute("ALTER TABLE roots ADD COLUMN selectedSubfolders TEXT DEFAULT NULL")
 
 
 # ==================== FAST ASYNC THUMBNAIL CACHE ====================
@@ -1072,9 +1118,10 @@ class ScanWorker(QThread):
     batch_added = Signal(list)
     finished_scan = Signal(str)
 
-    def __init__(self, root_ids):
+    def __init__(self, root_ids, only_subfolders=None):
         super().__init__()
         self.root_ids = list(root_ids)
+        self.only_subfolders = dict(only_subfolders) if only_subfolders else None
         self._cancel = False
 
     def cancel(self):
@@ -1101,7 +1148,23 @@ class ScanWorker(QThread):
             names.append(root_name)
             existing_map = {r['id']: (r['size'], r['lastModified'], r['tags']) for r in existing_rows}
 
-            self.progress.emit(f'Scanning {root_name}', 'Listing files...', 0, 0, '')
+            if self.only_subfolders is not None and root_id in self.only_subfolders:
+                target_subs = list(self.only_subfolders[root_id])
+            else:
+                target_subs = parse_selected_subfolders(row['selectedSubfolders'] if 'selectedSubfolders' in row.keys() else None)
+
+            if target_subs is not None and len(target_subs) == 0:
+                continue
+
+            if target_subs is None:
+                scan_label = root_name
+            elif len(target_subs) == 1:
+                one_lbl = '(Root files)' if target_subs[0] == ROOT_FILES_TOKEN else target_subs[0]
+                scan_label = f'{root_name} / {one_lbl}'
+            else:
+                scan_label = f'{root_name} ({len(target_subs)} folders)'
+
+            self.progress.emit(f'Scanning {scan_label}', 'Listing files...', 0, 0, '')
             found = []
             walk_last = [time.monotonic()]
 
@@ -1128,14 +1191,36 @@ class ScanWorker(QThread):
                                 if now_w - walk_last[0] >= 0.35:
                                     walk_last[0] = now_w
                                     self.progress.emit(
-                                        f'Listing {root_name}',
+                                        f'Listing {scan_label}',
                                         f'Found {fmt_num(len(found))} media file(s)... ({rel_prefix or "/"})',
                                         0, 0, ''
                                     )
                 except PermissionError:
                     pass
 
-            walk(root_path, '')
+            if target_subs is None:
+                walk(root_path, '')
+            else:
+                if ROOT_FILES_TOKEN in target_subs:
+                    try:
+                        with os.scandir(root_path) as it:
+                            for entry in it:
+                                if self._cancel:
+                                    break
+                                if entry.is_file(follow_symlinks=False):
+                                    ext = os.path.splitext(entry.name)[1].lstrip('.').lower()
+                                    if ext in IMAGE_EXTS or ext in VIDEO_EXTS or ext in PDF_EXTS:
+                                        found.append((entry.path, entry.name, entry.name, '/', ext))
+                    except PermissionError:
+                        pass
+                for sub_name in target_subs:
+                    if self._cancel:
+                        break
+                    if sub_name == ROOT_FILES_TOKEN:
+                        continue
+                    sub_abs = os.path.normpath(os.path.join(root_path, sub_name))
+                    if os.path.isdir(sub_abs):
+                        walk(sub_abs, sub_name)
             if self._cancel:
                 break
 
@@ -1259,7 +1344,7 @@ class ScanWorker(QThread):
                     else:
                         tpath = ''
                     self.progress.emit(
-                        f'Scanning {root_name}',
+                        f'Scanning {scan_label}',
                         f'{fmt_num(idx)} / {fmt_num(total)} · +{fmt_num(added)} new · {name}',
                         idx, total, tpath or ''
                     )
@@ -3156,6 +3241,219 @@ class ClickableCard(QFrame):
 
 
 # ==================== DIALOGS ====================
+class CheckListWidget(QListWidget):
+    '''QListWidget where clicking either the checkbox or anywhere on a row toggles the checkbox cleanly once.'''
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._press_item = None
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._press_item = self.itemAt(event.position().toPoint())
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        item = self.itemAt(event.position().toPoint()) if event.button() == Qt.MouseButton.LeftButton else None
+        same = (item is not None and item is self._press_item and bool(item.flags() & Qt.ItemFlag.ItemIsUserCheckable))
+        self._press_item = None
+        if same:
+            before = item.checkState()
+            super().mouseReleaseEvent(event)
+            if item.checkState() == before:
+                nxt = Qt.CheckState.Unchecked if before == Qt.CheckState.Checked else Qt.CheckState.Checked
+                item.setCheckState(nxt)
+            return
+        super().mouseReleaseEvent(event)
+
+
+class FolderLoadDialog(QDialog):
+    '''Popup listing all first-level subfolders inside a selected folder with checkboxes (none selected by default).'''
+    def __init__(self, root_path, subfolders, direct_media_count=0, loaded_subfolders=None, loaded_counts=None, is_new_root=False, parent=None):
+        super().__init__(parent)
+        self.root_path = os.path.normpath(root_path)
+        self.root_name = os.path.basename(self.root_path) or self.root_path
+        self.loaded_set = set(loaded_subfolders or [])
+        self.loaded_counts = dict(loaded_counts or {})
+        self.checked_keys = set()
+        self.selected_keys = []
+        self.action = None
+        self._building = False
+
+        # Build entries: optional direct root files row + all first-level subfolders
+        self.entries = []
+        if direct_media_count > 0 or not subfolders:
+            lbl = f'(Files directly in {self.root_name})'
+            self.entries.append({
+                'key': ROOT_FILES_TOKEN,
+                'label': lbl,
+                'is_root_files': True,
+                'direct_count': direct_media_count,
+                'loaded': (ROOT_FILES_TOKEN in self.loaded_set) or (self.loaded_counts.get(ROOT_FILES_TOKEN, 0) > 0),
+                'indexed_count': self.loaded_counts.get(ROOT_FILES_TOKEN, 0),
+            })
+        for sf in subfolders:
+            icnt = self.loaded_counts.get(sf, 0)
+            self.entries.append({
+                'key': sf,
+                'label': sf,
+                'is_root_files': False,
+                'direct_count': 0,
+                'loaded': (sf in self.loaded_set) or (icnt > 0),
+                'indexed_count': icnt,
+            })
+
+        self.setWindowTitle(f'Load Folders — {self.root_name}')
+        self.resize(560, 560)
+        self.setModal(True)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 14, 16, 14)
+        lay.setSpacing(10)
+
+        lbl_head = QLabel(f'<b style="font-size:15px;">📁 {self.root_name}</b>')
+        lay.addWidget(lbl_head)
+
+        loaded_total = sum(1 for e in self.entries if e['loaded'])
+        sub_txt = f'{self.root_path}<br>{fmt_num(len(subfolders))} first-level folder(s)'
+        if direct_media_count > 0:
+            sub_txt += f' · {fmt_num(direct_media_count)} direct file(s)'
+        if loaded_total:
+            sub_txt += f' · {fmt_num(loaded_total)} already loaded'
+        lbl_path = QLabel(f'<span style="color:#98a2b3;font-size:12px;">{sub_txt}</span>')
+        lbl_path.setWordWrap(True)
+        lay.addWidget(lbl_path)
+
+        lbl_hint = QLabel('<span style="color:#98a2b3;font-size:12px;">Select one folder or multiple folders to load and start scanning. None are selected by default.</span>')
+        lbl_hint.setWordWrap(True)
+        lay.addWidget(lbl_hint)
+
+        bar = QHBoxLayout()
+        bar.setSpacing(6)
+        self.search_inp = QLineEdit()
+        self.search_inp.setPlaceholderText('Filter folders...')
+        self.search_inp.setClearButtonEnabled(True)
+        self.search_inp.textChanged.connect(self._rebuild_list)
+        bar.addWidget(self.search_inp, 1)
+
+        b_all = QPushButton('Select All')
+        b_all.clicked.connect(lambda: self._bulk_select('all'))
+        bar.addWidget(b_all)
+
+        if loaded_total and loaded_total < len(self.entries):
+            b_unloaded = QPushButton('Select Unloaded')
+            b_unloaded.setObjectName('tonalBtn')
+            b_unloaded.clicked.connect(lambda: self._bulk_select('unloaded'))
+            bar.addWidget(b_unloaded)
+
+        b_none = QPushButton('Clear')
+        b_none.clicked.connect(lambda: self._bulk_select('none'))
+        bar.addWidget(b_none)
+        lay.addLayout(bar)
+
+        self.list_w = CheckListWidget()
+        self.list_w.setSpacing(2)
+        self.list_w.itemChanged.connect(self._on_item_changed)
+        lay.addWidget(self.list_w, 1)
+
+        foot = QHBoxLayout()
+        foot.setSpacing(8)
+        self.lbl_sel = QLabel('0 folder(s) selected')
+        self.lbl_sel.setStyleSheet('font-weight: 600; color: #98a2b3;')
+        foot.addWidget(self.lbl_sel, 1)
+
+        if is_new_root:
+            b_save_only = QPushButton('Add Without Scanning')
+            b_save_only.setToolTip('Save this parent folder in Folders so you can load subfolders later')
+            b_save_only.clicked.connect(self._save_only)
+            foot.addWidget(b_save_only)
+
+        b_cancel = QPushButton('Cancel')
+        b_cancel.clicked.connect(self.reject)
+        foot.addWidget(b_cancel)
+
+        self.b_load = QPushButton('Load & Scan Selected')
+        self.b_load.setObjectName('primaryBtn')
+        self.b_load.setEnabled(False)
+        self.b_load.clicked.connect(self._accept_scan)
+        foot.addWidget(self.b_load)
+        lay.addLayout(foot)
+
+        self._rebuild_list()
+        self._sync_footer()
+
+    def _rebuild_list(self):
+        self._building = True
+        self.list_w.clear()
+        q = self.search_inp.text().strip().lower()
+        for e in self.entries:
+            if q and q not in e['label'].lower():
+                continue
+            icon = '📄' if e['is_root_files'] else '📁'
+            if e['loaded']:
+                status = f'Loaded ({fmt_num(e["indexed_count"])} items)' if e['indexed_count'] else 'Loaded'
+            elif e['is_root_files']:
+                status = f'{fmt_num(e["direct_count"])} file(s) · Not loaded' if e['direct_count'] else 'No direct media files'
+            else:
+                status = 'Not loaded'
+            item = QListWidgetItem(f'{icon}  {e["label"]}   —   {status}')
+            item.setData(Qt.ItemDataRole.UserRole, e['key'])
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setSizeHint(QSize(0, 34))
+            item.setCheckState(Qt.CheckState.Checked if e['key'] in self.checked_keys else Qt.CheckState.Unchecked)
+            self.list_w.addItem(item)
+        self._building = False
+
+    def _on_item_changed(self, item):
+        if self._building:
+            return
+        key = item.data(Qt.ItemDataRole.UserRole)
+        if item.checkState() == Qt.CheckState.Checked:
+            self.checked_keys.add(key)
+        else:
+            self.checked_keys.discard(key)
+        self._sync_footer()
+
+    def _bulk_select(self, mode):
+        self._building = True
+        if mode == 'none':
+            self.checked_keys.clear()
+            for i in range(self.list_w.count()):
+                self.list_w.item(i).setCheckState(Qt.CheckState.Unchecked)
+        else:
+            loaded_keys = {e['key'] for e in self.entries if e['loaded']}
+            for i in range(self.list_w.count()):
+                it = self.list_w.item(i)
+                k = it.data(Qt.ItemDataRole.UserRole)
+                want = (mode == 'all') or (mode == 'unloaded' and k not in loaded_keys)
+                if want:
+                    self.checked_keys.add(k)
+                    it.setCheckState(Qt.CheckState.Checked)
+                elif mode == 'unloaded':
+                    self.checked_keys.discard(k)
+                    it.setCheckState(Qt.CheckState.Unchecked)
+        self._building = False
+        self._sync_footer()
+
+    def _sync_footer(self):
+        n = len(self.checked_keys)
+        self.lbl_sel.setText(f'{fmt_num(n)} folder(s) selected')
+        self.b_load.setEnabled(n > 0)
+        self.b_load.setText(f'Load & Scan Selected ({fmt_num(n)})' if n > 0 else 'Load & Scan Selected')
+
+    def _save_only(self):
+        self.selected_keys = []
+        self.action = 'save_only'
+        self.accept()
+
+    def _accept_scan(self):
+        if not self.checked_keys:
+            return
+        order = [e['key'] for e in self.entries]
+        self.selected_keys = [k for k in order if k in self.checked_keys]
+        self.action = 'scan'
+        self.accept()
+
+
 class TagAlbumDialog(QDialog):
     def __init__(self, title, all_items, applied_counts, total_selected, placeholder, parent=None):
         super().__init__(parent)
@@ -4256,6 +4554,8 @@ class PhotoShelfWindow(QMainWindow):
         self.sources_list.setMaximumHeight(165)
         self.sources_list.setStyleSheet('background: transparent; border: none;')
         self.sources_list.itemClicked.connect(self._on_sidebar_source_clicked)
+        self.sources_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.sources_list.customContextMenuRequested.connect(self._on_sidebar_source_menu)
         sb.addWidget(self.sources_list)
 
         sb.addStretch(1)
@@ -4452,6 +4752,7 @@ class PhotoShelfWindow(QMainWindow):
         for r in roots:
             d = dict(r)
             d['status'] = 'connected' if os.path.isdir(d['path']) else 'missing'
+            d['selectedSubfolders'] = parse_selected_subfolders(d.get('selectedSubfolders'))
             self.roots_by_id[d['rootId']] = d
 
         self.files_by_id.clear()
@@ -6108,12 +6409,26 @@ class PhotoShelfWindow(QMainWindow):
             st = '<span style="color:#3ecf8e;font-weight:600;">● Connected</span>' if r['status'] == 'connected' else '<span style="color:#f06565;font-weight:600;">● Offline / Missing</span>'
             vl.addWidget(QLabel(f'<b style="font-size:15px;">{r["name"]}</b> &nbsp; {st}'))
             vl.addWidget(QLabel(f'<span style="color:#98a2b3;">{r["path"]}</span>'))
-            vl.addWidget(QLabel(f'{fmt_num(len(files))} items ({fmt_num(vids)} videos) · {fmt_bytes(sz)} · Last scan: {fmt_datetime(r.get("lastScannedAt"))}'))
+            sel_subs = r.get('selectedSubfolders')
+            if sel_subs is None:
+                sub_summary = 'All subfolders'
+            elif len(sel_subs) == 0:
+                sub_summary = '<span style="color:#f5b041;">0 subfolders loaded yet</span>'
+            else:
+                if r['status'] == 'connected':
+                    all_sfs, d_cnt = list_first_level_subfolders(r['path'])
+                    tot_slots = len(all_sfs) + (1 if d_cnt > 0 else 0)
+                    sub_summary = f'{fmt_num(len(sel_subs))} / {fmt_num(max(tot_slots, len(sel_subs)))} subfolders loaded'
+                else:
+                    sub_summary = f'{fmt_num(len(sel_subs))} subfolder(s) loaded'
+            vl.addWidget(QLabel(f'{fmt_num(len(files))} items ({fmt_num(vids)} videos) · {fmt_bytes(sz)} · {sub_summary} · Last scan: {fmt_datetime(r.get("lastScannedAt"))}'))
 
             row = QHBoxLayout()
+            load_primary = (sel_subs is not None and len(sel_subs) == 0)
             for lbl, fn, obj in [
-                ('Scan', lambda _=False, rid=r['rootId']: self.start_scan([rid]), 'primaryBtn'),
-                ('Filter Timeline', lambda _=False, rid=r['rootId']: self._filter_by_root(rid), 'tonalBtn'),
+                ('Load Subfolders...', lambda _=False, rid=r['rootId']: self.open_folder_load_dialog(root_id=rid), 'primaryBtn' if load_primary else 'tonalBtn'),
+                ('Scan Loaded' if sel_subs is not None else 'Scan', lambda _=False, rid=r['rootId']: self._scan_single_root(rid), '' if load_primary else 'primaryBtn'),
+                ('Filter Timeline', lambda _=False, rid=r['rootId']: self._filter_by_root(rid), ''),
                 ('Open in Explorer', lambda _=False, p=r['path']: open_in_explorer(p), ''),
                 ('Relink Moved', lambda _=False, rid=r['rootId']: self._relink_folder(rid), ''),
                 ('Remove', lambda _=False, rid=r['rootId']: self._remove_folder(rid), 'dangerBtn'),
@@ -6777,6 +7092,22 @@ class PhotoShelfWindow(QMainWindow):
         else:
             self.refresh_view()
 
+    def _on_sidebar_source_menu(self, pos):
+        item = self.sources_list.itemAt(pos)
+        if not item:
+            return
+        rid = item.data(Qt.ItemDataRole.UserRole)
+        r = self.roots_by_id.get(rid)
+        if not r:
+            return
+        menu = QMenu(self)
+        menu.addAction('Load Subfolders...', lambda: self.open_folder_load_dialog(root_id=rid))
+        menu.addAction('Scan Loaded Folders', lambda: self._scan_single_root(rid))
+        menu.addSeparator()
+        menu.addAction('Filter Timeline', lambda: self._filter_by_root(rid))
+        menu.addAction('Open in Explorer', lambda: open_in_explorer(r['path']))
+        menu.exec(self.sources_list.viewport().mapToGlobal(pos))
+
     def _on_zoom_changed(self, val):
         self.grid_view.set_tile_size(val)
         self.lbl_zoom.setText(f'{val}px')
@@ -6821,21 +7152,108 @@ class PhotoShelfWindow(QMainWindow):
         menu.addAction('Move to _Trash', lambda: self.move_to_trash(sel))
         menu.exec(global_pos)
 
+    def _loaded_subfolder_counts_for_root(self, root_id):
+        counts = {}
+        for f in self.files_by_id.values():
+            if f['rootId'] != root_id or f['trashed']:
+                continue
+            fld = (f.get('folder') or '').replace('\\', '/').strip('/')
+            key = ROOT_FILES_TOKEN if not fld else fld.split('/', 1)[0]
+            counts[key] = counts.get(key, 0) + 1
+        return counts
+
     def add_folder(self):
         folder = QFileDialog.getExistingDirectory(self, 'Select Photo Folder')
         if not folder:
             return
         folder = os.path.normpath(folder)
+        existing_rid = None
+        for rid, r in self.roots_by_id.items():
+            if os.path.normcase(os.path.normpath(r['path'])) == os.path.normcase(folder):
+                existing_rid = rid
+                break
+        if existing_rid:
+            self.open_folder_load_dialog(root_id=existing_rid)
+        else:
+            self.open_folder_load_dialog(folder_path=folder)
+
+    def open_folder_load_dialog(self, root_id=None, folder_path=None):
+        existing = self.roots_by_id.get(root_id) if root_id else None
+        if existing:
+            folder = os.path.normpath(existing['path'])
+            if not os.path.isdir(folder):
+                QMessageBox.warning(self, 'Folder Offline', f'Folder is currently offline or missing:\n\n{folder}')
+                return
+            is_new_root = False
+        else:
+            if not folder_path or not os.path.isdir(folder_path):
+                return
+            folder = os.path.normpath(folder_path)
+            root_id = 'root_' + hashlib.md5(folder.lower().encode('utf-8')).hexdigest()[:10]
+            existing = self.roots_by_id.get(root_id)
+            is_new_root = existing is None
+
+        subfolders, direct_media_count = list_first_level_subfolders(folder)
+        loaded_counts = self._loaded_subfolder_counts_for_root(root_id) if existing else {}
+        prev_selected = existing.get('selectedSubfolders') if existing else []
+        if prev_selected is None:
+            loaded_subs = list(loaded_counts.keys())
+        else:
+            loaded_subs = list(dict.fromkeys(list(prev_selected) + list(loaded_counts.keys())))
+
+        dlg = FolderLoadDialog(
+            folder, subfolders, direct_media_count=direct_media_count,
+            loaded_subfolders=loaded_subs, loaded_counts=loaded_counts,
+            is_new_root=is_new_root, parent=self
+        )
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+
         name = os.path.basename(folder) or folder
-        root_id = 'root_' + hashlib.md5(folder.lower().encode('utf-8')).hexdigest()[:10]
         now = int(time.time() * 1000)
+
+        if dlg.action == 'save_only':
+            with get_db() as conn:
+                conn.execute('''
+                    INSERT INTO roots (rootId, name, path, addedAt, lastScannedAt, selectedSubfolders)
+                    VALUES (?, ?, ?, ?, 0, '[]')
+                    ON CONFLICT(rootId) DO UPDATE SET name=excluded.name, path=excluded.path
+                ''', (root_id, name, folder, now))
+            self.load_from_db()
+            self.statusBar().showMessage(f'Added "{name}" without scanning. Click "Load Subfolders..." anytime to load folders.', 6000)
+            return
+
+        chosen = list(dlg.selected_keys)
+        if not chosen:
+            return
+
+        if existing and existing.get('selectedSubfolders') is None:
+            # Upgrade legacy root to explicit list preserving all already-indexed subfolders + newly chosen
+            merged = sorted(set(loaded_counts.keys()) | set(chosen), key=lambda s: (0 if s == ROOT_FILES_TOKEN else 1, s.lower()))
+        else:
+            prev_list = list(existing.get('selectedSubfolders') or []) if existing else []
+            merged = sorted(set(prev_list) | set(chosen), key=lambda s: (0 if s == ROOT_FILES_TOKEN else 1, s.lower()))
+
         with get_db() as conn:
             conn.execute('''
-                INSERT INTO roots (rootId, name, path, addedAt, lastScannedAt)
-                VALUES (?, ?, ?, ?, 0)
-                ON CONFLICT(rootId) DO UPDATE SET name=excluded.name, path=excluded.path
-            ''', (root_id, name, folder, now))
+                INSERT INTO roots (rootId, name, path, addedAt, lastScannedAt, selectedSubfolders)
+                VALUES (?, ?, ?, ?, 0, ?)
+                ON CONFLICT(rootId) DO UPDATE SET
+                    name=excluded.name,
+                    path=excluded.path,
+                    selectedSubfolders=excluded.selectedSubfolders
+            ''', (root_id, name, folder, now, json.dumps(merged)))
         self.load_from_db()
+        self.start_scan([root_id], only_subfolders={root_id: chosen})
+
+    def _scan_single_root(self, root_id):
+        r = self.roots_by_id.get(root_id)
+        if not r:
+            return
+        sel = r.get('selectedSubfolders')
+        if sel is not None and len(sel) == 0:
+            self.open_folder_load_dialog(root_id=root_id)
+            return
         self.start_scan([root_id])
 
     def _filter_by_root(self, root_id):
@@ -6991,17 +7409,29 @@ class PhotoShelfWindow(QMainWindow):
         connected = [r['rootId'] for r in self.roots_by_id.values() if r['status'] == 'connected']
         if not connected:
             return self.add_folder()
-        self.start_scan(connected)
+        scannable = [
+            rid for rid in connected
+            if self.roots_by_id[rid].get('selectedSubfolders') is None
+            or len(self.roots_by_id[rid].get('selectedSubfolders') or []) > 0
+        ]
+        if not scannable:
+            self.open_folder_load_dialog(root_id=connected[0])
+            return
+        self.start_scan(scannable)
 
-    def start_scan(self, root_ids):
+    def start_scan(self, root_ids, only_subfolders=None):
         if self.scan_worker and self.scan_worker.isRunning():
+            QMessageBox.information(
+                self, 'Scan Already Running',
+                'A folder scan is currently in progress. Please wait for it to finish (or stop it under In Progress) before starting another scan.'
+            )
             return
         if self.pregen_worker and self.pregen_worker.isRunning():
             self.pregen_worker.cancel()
             self.pregen_worker.wait(1000)
         self.btn_scan.setEnabled(False)
         self._on_task_progress('scan', 'Folder Scan', 'Scanning disk...', 0, 0, '')
-        self.scan_worker = ScanWorker(root_ids)
+        self.scan_worker = ScanWorker(root_ids, only_subfolders=only_subfolders)
         self.scan_worker.progress.connect(lambda t, d, dn, tot, tp: self._on_task_progress('scan', t, d, dn, tot, tp))
         self.scan_worker.batch_added.connect(self._on_scan_batch_added)
         self.scan_worker.finished_scan.connect(self._on_scan_finished)
