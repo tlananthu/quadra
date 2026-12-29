@@ -175,7 +175,7 @@ except ImportError:
     pdfium = None
     HAS_PDFIUM = False
 
-APP_VERSION = 'v29 Qt'
+APP_VERSION = 'v30 Qt'
 IMAGE_EXTS = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif', 'tif', 'tiff'}
 VIDEO_EXTS = {'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', '3gp', 'mts', 'm2ts'}
 PDF_EXTS = {'pdf'}
@@ -3101,6 +3101,7 @@ class GroupedPhotoView(QAbstractScrollArea):
         self._scrub_hover = False
 
         self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.viewport().setMouseTracking(True)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -3567,8 +3568,64 @@ class GroupedPhotoView(QAbstractScrollArea):
                 return
         super().mouseDoubleClickEvent(event)
 
+    def _ensure_index_visible(self, target_idx):
+        if not (0 <= target_idx < len(self.items)):
+            return
+        sb = self.verticalScrollBar()
+        vp_h = self.viewport().height()
+        for row in self._rows:
+            if row['type'] != 'tiles':
+                continue
+            idxs = row['indices']
+            if target_idx in idxs:
+                ry, rh = row['y'], row['h']
+                cur_v = sb.value()
+                if ry < cur_v + 12:
+                    sb.setValue(max(0, ry - 12))
+                elif ry + rh > cur_v + vp_h - 12:
+                    sb.setValue(min(sb.maximum(), ry + rh - vp_h + 12))
+                break
+
+    def _move_selection_by_key(self, key, shift=False):
+        n = len(self.items)
+        if n == 0:
+            return
+        cur = self.last_sel_idx
+        if cur < 0 or cur >= n:
+            if self.selected_ids:
+                cur = next((i for i, r in enumerate(self.items) if r['id'] in self.selected_ids), 0)
+            else:
+                cur = 0
+        cols = max(1, self._cols)
+        if key == Qt.Key.Key_Left:
+            nxt = max(0, cur - 1)
+        elif key == Qt.Key.Key_Right:
+            nxt = min(n - 1, cur + 1)
+        elif key == Qt.Key.Key_Up:
+            nxt = max(0, cur - cols)
+        elif key == Qt.Key.Key_Down:
+            nxt = min(n - 1, cur + cols)
+        else:
+            return
+        if shift:
+            anchor = self.last_sel_idx if 0 <= self.last_sel_idx < n else cur
+            a, b = min(anchor, nxt), max(anchor, nxt)
+            self.selected_ids = {self.items[i]['id'] for i in range(a, b + 1)}
+        else:
+            self.selected_ids = {self.items[nxt]['id']}
+        self.last_sel_idx = nxt
+        self.hovered_idx = nxt
+        self._ensure_index_visible(nxt)
+        self.viewport().update()
+        self.selection_changed.emit()
+
     def keyPressEvent(self, event):
-        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+        k = event.key()
+        if k in (Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Up, Qt.Key.Key_Down):
+            self._move_selection_by_key(k, shift=bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier))
+            event.accept()
+            return
+        if k in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             if 0 <= self.last_sel_idx < len(self.items) and self.items[self.last_sel_idx]['id'] in self.selected_ids:
                 self.open_item.emit(self.last_sel_idx)
                 return
@@ -3577,6 +3634,9 @@ class GroupedPhotoView(QAbstractScrollArea):
                     if rec['id'] in self.selected_ids:
                         self.open_item.emit(i)
                         return
+        if k == Qt.Key.Key_Escape:
+            self.clear_selection()
+            return
         super().keyPressEvent(event)
 
 
@@ -4450,22 +4510,78 @@ class PeopleFacesView(QAbstractScrollArea):
                 return
         super().mouseDoubleClickEvent(event)
 
+    def _ensure_index_visible(self, target_idx):
+        if not (0 <= target_idx < len(self.items)):
+            return
+        sb = self.verticalScrollBar()
+        vp_h = self.viewport().height()
+        for row in self._rows:
+            if row['type'] != 'tiles':
+                continue
+            start = row['start']
+            if start <= target_idx < start + len(row['items']):
+                ry, rh = row['y'], row['h']
+                cur_v = sb.value()
+                if ry < cur_v + 12:
+                    sb.setValue(max(0, ry - 12))
+                elif ry + rh > cur_v + vp_h - 12:
+                    sb.setValue(min(sb.maximum(), ry + rh - vp_h + 12))
+                break
+
+    def _move_selection_by_key(self, key, shift=False):
+        n = len(self.items)
+        if n == 0:
+            return
+        cur = self.last_sel_idx
+        if cur < 0 or cur >= n:
+            if self.selected_face_ids:
+                cur = next((i for i, it in enumerate(self.items) if it['faceId'] in self.selected_face_ids), 0)
+            else:
+                cur = 0
+        cols = max(1, self._cols)
+        if key == Qt.Key.Key_Left:
+            nxt = max(0, cur - 1)
+        elif key == Qt.Key.Key_Right:
+            nxt = min(n - 1, cur + 1)
+        elif key == Qt.Key.Key_Up:
+            nxt = max(0, cur - cols)
+        elif key == Qt.Key.Key_Down:
+            nxt = min(n - 1, cur + cols)
+        else:
+            return
+        if shift:
+            anchor = self.last_sel_idx if 0 <= self.last_sel_idx < n else cur
+            a, b = min(anchor, nxt), max(anchor, nxt)
+            self.selected_face_ids = {self.items[i]['faceId'] for i in range(a, b + 1)}
+        else:
+            self.selected_face_ids = {self.items[nxt]['faceId']}
+        self.last_sel_idx = nxt
+        self._hover_key = (nxt, 'card')
+        self._ensure_index_visible(nxt)
+        self.viewport().update()
+        self.selection_changed.emit()
+
     def keyPressEvent(self, event):
-        if (event.modifiers() & Qt.KeyboardModifier.ControlModifier) and event.key() == Qt.Key.Key_A:
+        k = event.key()
+        if (event.modifiers() & Qt.KeyboardModifier.ControlModifier) and k == Qt.Key.Key_A:
             if self.items:
                 self.selected_face_ids = {it['faceId'] for it in self.items}
                 self.last_sel_idx = len(self.items) - 1
                 self.viewport().update()
                 self.selection_changed.emit()
             return
-        if event.key() == Qt.Key.Key_Escape:
+        if k in (Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Up, Qt.Key.Key_Down):
+            self._move_selection_by_key(k, shift=bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier))
+            event.accept()
+            return
+        if k == Qt.Key.Key_Escape:
             if self._drag_active:
                 self._reset_drag_state()
                 self.viewport().update()
             else:
                 self.clear_selection()
             return
-        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+        if k in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             if 0 <= self.last_sel_idx < len(self.items) and self.items[self.last_sel_idx]['faceId'] in self.selected_face_ids:
                 self.open_face.emit(self.items[self.last_sel_idx])
                 return
@@ -6103,6 +6219,7 @@ class InlinePhotoViewer(QWidget):
         ]:
             sc = QShortcut(key_seq, self, fn)
             sc.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        self.notes_edit.installEventFilter(self)
 
     def open_items(self, items, start_idx=0, back_label='Library'):
         self.items = list(items or [])
@@ -6112,11 +6229,18 @@ class InlinePhotoViewer(QWidget):
         self.btn_back.setText(f'← Back to {back_label}')
         self.btn_zreset.setText('Fit')
         self._load_current()
-        self.setFocus()
+        self.setFocus(Qt.FocusReason.OtherFocusReason)
 
     def clear_pending(self):
         self._decode_pool.clear()
         self._pending_decode.clear()
+
+    def eventFilter(self, obj, event):
+        if obj is getattr(self, 'notes_edit', None) and event.type() == QEvent.Type.KeyPress:
+            if event.key() == Qt.Key.Key_Escape:
+                self.back_requested.emit()
+                return True
+        return super().eventFilter(obj, event)
 
     def _current(self):
         return self.items[self.idx] if 0 <= self.idx < len(self.items) else None
