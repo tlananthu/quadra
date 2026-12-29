@@ -175,7 +175,7 @@ except ImportError:
     pdfium = None
     HAS_PDFIUM = False
 
-APP_VERSION = 'v32 Qt'
+APP_VERSION = 'v33 Qt'
 IMAGE_EXTS = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif', 'tif', 'tiff'}
 VIDEO_EXTS = {'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', '3gp', 'mts', 'm2ts'}
 PDF_EXTS = {'pdf'}
@@ -5724,7 +5724,7 @@ class EditLocationDialog(QDialog):
         quick_row = QHBoxLayout()
         quick_row.setSpacing(6)
         self.lookup_inp = QLineEdit()
-        self.lookup_inp.setPlaceholderText('Quick lookup city from offline DB (e.g. Bengaluru, Palakkad)...')
+        self.lookup_inp.setPlaceholderText('Search place or city online (e.g. Sun City, South Africa)...')
         self.lookup_inp.setClearButtonEnabled(True)
         b_lookup = QPushButton('Lookup')
         b_lookup.setObjectName('tonalBtn')
@@ -5785,9 +5785,52 @@ class EditLocationDialog(QDialog):
         lay.addLayout(btn_row)
 
     def _lookup_city(self):
-        q = self.lookup_inp.text().strip().lower()
+        raw_q = self.lookup_inp.text().strip()
+        if not raw_q:
+            return
+        self.lbl_status.setStyleSheet('color: #98a2b3; font-size: 11.5px;')
+        self.lbl_status.setText(f'Searching online for "{raw_q}"...')
+        QApplication.processEvents()
+
+        # 1. Try online geocoding (OpenStreetMap Nominatim — no API key required)
+        try:
+            import urllib.parse
+            encoded_q = urllib.parse.quote(raw_q)
+            url = f'https://nominatim.openstreetmap.org/search?q={encoded_q}&format=json&addressdetails=1&limit=1&accept-language=en'
+            req = urllib.request.Request(url, headers={'User-Agent': 'PhotoShelfDesktop/3.3 (personal photo organizer)'})
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                data = json.loads(resp.read().decode('utf-8'))
+            if isinstance(data, list) and data:
+                hit = data[0]
+                addr = hit.get('address') or {}
+                city = (
+                    addr.get('city') or addr.get('town') or addr.get('village') or
+                    addr.get('municipality') or addr.get('hamlet') or addr.get('suburb') or
+                    addr.get('county') or addr.get('state_district') or
+                    hit.get('name') or raw_q.split(',')[0].strip()
+                )
+                state = addr.get('state') or addr.get('province') or addr.get('region') or ''
+                country = addr.get('country') or ''
+                lat = float(hit.get('lat'))
+                lon = float(hit.get('lon'))
+                self.inp_city.setText(city)
+                if state:
+                    self.inp_state.setText(state)
+                if country:
+                    self.inp_country.setText(country)
+                self.inp_gps.setText(f'{lat:.5f}, {lon:.5f}')
+                self.lbl_status.setStyleSheet('color: #3ecf8e; font-size: 11.5px;')
+                disp = ', '.join(x for x in (city, state, country) if x)
+                self.lbl_status.setText(f'✓ Online match: {disp}')
+                return
+        except Exception:
+            pass
+
+        # 2. Fallback to offline GeoNames cities DB
+        q = raw_q.split(',')[0].strip().lower()
         if not q or not GEO_INDEX.is_loaded():
-            self.lbl_status.setText('Offline cities DB not loaded yet (check Settings → Places).')
+            self.lbl_status.setStyleSheet('color: #f06565; font-size: 11.5px;')
+            self.lbl_status.setText(f'No online match for "{raw_q}" (offline cities DB not loaded).')
             return
         matches = []
         for entries in GEO_INDEX.grid.values():
@@ -5801,7 +5844,8 @@ class EditLocationDialog(QDialog):
             if len(matches) >= 25:
                 break
         if not matches:
-            self.lbl_status.setText(f'No offline match found for "{self.lookup_inp.text().strip()}".')
+            self.lbl_status.setStyleSheet('color: #f06565; font-size: 11.5px;')
+            self.lbl_status.setText(f'No online or offline match found for "{raw_q}".')
             return
         matches.sort(key=lambda x: (x[0], x[1].lower()))
         _, name, st_nm, c_nm, lat, lon = matches[0]
@@ -5811,7 +5855,8 @@ class EditLocationDialog(QDialog):
         if c_nm:
             self.inp_country.setText(c_nm)
         self.inp_gps.setText(f'{lat:.5f}, {lon:.5f}')
-        self.lbl_status.setText(f'Matched: {name}, {st_nm or c_nm} ({len(matches)} offline candidate(s))')
+        self.lbl_status.setStyleSheet('color: #98a2b3; font-size: 11.5px;')
+        self.lbl_status.setText(f'Offline match: {name}, {st_nm or c_nm} ({len(matches)} candidate(s))')
 
     def _clear_fields(self):
         self.inp_city.clear()
@@ -5867,7 +5912,7 @@ class DateAlbumDialog(QDialog):
     def __init__(self, existing=None, parent=None):
         super().__init__(parent)
         self.setWindowTitle('Edit Date Auto-Album' if existing else 'New Date Auto-Album')
-        self.resize(420, 270)
+        self.resize(520, 220)
         ex = existing or {}
 
         lay = QVBoxLayout(self)
@@ -5878,7 +5923,10 @@ class DateAlbumDialog(QDialog):
         self.inp_name.setPlaceholderText('Leave blank to auto-name from date')
         lay.addWidget(self.inp_name)
 
+        self.every_year = bool(ex.get('everyYear', True))
+
         row1 = QHBoxLayout()
+        row1.setSpacing(6)
         row1.addWidget(QLabel('From:'))
         self.cmb_sm = QComboBox()
         self.cmb_sm.addItems(MONTH_NAMES)
@@ -5886,8 +5934,13 @@ class DateAlbumDialog(QDialog):
         self.cmb_sd = QComboBox()
         self.cmb_sd.addItems([str(d) for d in range(1, 32)])
         self.cmb_sd.setCurrentIndex(max(0, min(30, (ex.get('startDay') or datetime.now().day) - 1)))
+        self.inp_yf = QLineEdit(str(ex.get('yearFrom') or datetime.now().year))
+        self.inp_yf.setFixedWidth(62)
+        self.inp_yf.setPlaceholderText('Year')
+        self.inp_yf.setVisible(not self.every_year)
         row1.addWidget(self.cmb_sm)
         row1.addWidget(self.cmb_sd)
+        row1.addWidget(self.inp_yf)
 
         row1.addSpacing(12)
         row1.addWidget(QLabel('To:'))
@@ -5897,31 +5950,20 @@ class DateAlbumDialog(QDialog):
         self.cmb_ed = QComboBox()
         self.cmb_ed.addItems([str(d) for d in range(1, 32)])
         self.cmb_ed.setCurrentIndex(max(0, min(30, (ex.get('endDay') or (ex.get('startDay') or datetime.now().day)) - 1)))
+        self.inp_yt = QLineEdit(str(ex.get('yearTo') or datetime.now().year))
+        self.inp_yt.setFixedWidth(62)
+        self.inp_yt.setPlaceholderText('Year')
+        self.inp_yt.setVisible(not self.every_year)
         row1.addWidget(self.cmb_em)
         row1.addWidget(self.cmb_ed)
+        row1.addWidget(self.inp_yt)
         row1.addStretch(1)
         lay.addLayout(row1)
 
-        self.every_year = bool(ex.get('everyYear', True))
         self.btn_every = QPushButton('Repeat Every Year (Across All Years): ON' if self.every_year else 'Repeat Every Year (Across All Years): OFF')
         self.btn_every.setObjectName('tonalBtn' if self.every_year else '')
         self.btn_every.clicked.connect(self._toggle_every)
         lay.addWidget(self.btn_every)
-
-        self.yr_wrap = QWidget()
-        yrl = QHBoxLayout(self.yr_wrap)
-        yrl.setContentsMargins(0, 0, 0, 0)
-        yrl.addWidget(QLabel('Year From:'))
-        self.inp_yf = QLineEdit(str(ex.get('yearFrom') or datetime.now().year))
-        self.inp_yf.setFixedWidth(72)
-        yrl.addWidget(self.inp_yf)
-        yrl.addWidget(QLabel('Year To:'))
-        self.inp_yt = QLineEdit(str(ex.get('yearTo') or datetime.now().year))
-        self.inp_yt.setFixedWidth(72)
-        yrl.addWidget(self.inp_yt)
-        yrl.addStretch(1)
-        self.yr_wrap.setVisible(not self.every_year)
-        lay.addWidget(self.yr_wrap)
 
         btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         btns.accepted.connect(self.accept)
@@ -5934,7 +5976,8 @@ class DateAlbumDialog(QDialog):
         self.btn_every.setObjectName('tonalBtn' if self.every_year else '')
         self.btn_every.style().unpolish(self.btn_every)
         self.btn_every.style().polish(self.btn_every)
-        self.yr_wrap.setVisible(not self.every_year)
+        self.inp_yf.setVisible(not self.every_year)
+        self.inp_yt.setVisible(not self.every_year)
 
     def result_dict(self):
         sm = self.cmb_sm.currentIndex() + 1
@@ -7239,6 +7282,7 @@ class PhotoShelfWindow(QMainWindow):
         for lbl, fn, obj in [
             ('Albums', self._bulk_albums, 'primaryBtn'),
             ('Tags', self._bulk_tags, 'tonalBtn'),
+            ('📍 Location', self._bulk_location, 'tonalBtn'),
             ('♥ Fav', self._bulk_fav, ''),
             ('Hide', self._bulk_hide, ''),
             ('Export', self._bulk_export, ''),
@@ -11909,6 +11953,7 @@ class PhotoShelfWindow(QMainWindow):
 
     def _bulk_albums(self): self.open_albums_dialog(self._selected_records())
     def _bulk_tags(self): self.open_tags_dialog(self._selected_records())
+    def _bulk_location(self): self.edit_photo_location(self._selected_records())
     def _bulk_fav(self): self.toggle_favourite(self._selected_records())
     def _bulk_export(self): self.export_files(self._selected_records(), 'PhotoShelf_Selection')
     def _bulk_trash(self): self.move_to_trash(self._selected_records())
