@@ -175,7 +175,7 @@ except ImportError:
     pdfium = None
     HAS_PDFIUM = False
 
-APP_VERSION = 'v31 Qt'
+APP_VERSION = 'v32 Qt'
 IMAGE_EXTS = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif', 'tif', 'tiff'}
 VIDEO_EXTS = {'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', '3gp', 'mts', 'm2ts'}
 PDF_EXTS = {'pdf'}
@@ -9072,14 +9072,6 @@ class PhotoShelfWindow(QMainWindow):
         if not fids:
             return
         p_nm = self.people_by_id.get(pid, {}).get('name', 'Person')
-        ans = QMessageBox.question(
-            self, 'Reject All Suggestions?',
-            f'Reject all {fmt_num(len(fids))} suggested face(s) for "{p_nm}"?',
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.Yes
-        )
-        if ans != QMessageBox.StandardButton.Yes:
-            return
         lock_before = self._clone_people_face_lock()
         faces_before = [self._snapshot_face(self.faces_by_id[fid]) for fid in fids]
         max_num = 0
@@ -9519,18 +9511,7 @@ class PhotoShelfWindow(QMainWindow):
         pids = [p for p in dict.fromkeys(pids) if p in self.people_by_id]
         if not pids:
             return
-        if len(pids) == 1:
-            msg_q = f'Ignore "{self.people_by_id[pids[0]]["name"]}"?\nYou can view or restore them anytime under Ignored.'
-        else:
-            msg_q = f'Ignore {len(pids)} selected person clusters?\nYou can view or restore them anytime under Ignored.'
-        ans = QMessageBox.question(
-            self, 'Ignore Person?',
-            msg_q,
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.Yes
-        )
-        if ans != QMessageBox.StandardButton.Yes:
-            return
+
 
         lock_before = self._clone_people_face_lock()
         people_before = [self._snapshot_person(self.people_by_id[pid]) for pid in pids]
