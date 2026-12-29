@@ -175,7 +175,7 @@ except ImportError:
     pdfium = None
     HAS_PDFIUM = False
 
-APP_VERSION = 'v26 Qt'
+APP_VERSION = 'v27 Qt'
 IMAGE_EXTS = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif', 'tif', 'tiff'}
 VIDEO_EXTS = {'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', '3gp', 'mts', 'm2ts'}
 PDF_EXTS = {'pdf'}
@@ -4707,11 +4707,21 @@ class PlacesMapWidget(QWidget):
 
 class ClickableCard(QFrame):
     clicked = Signal()
+    hover_changed = Signal(bool)
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName('colCard')
         self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setMouseTracking(True)
+
+    def enterEvent(self, event):
+        self.hover_changed.emit(True)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self.hover_changed.emit(False)
+        super().leaveEvent(event)
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
@@ -5457,6 +5467,169 @@ class RenamePersonDialog(QDialog):
 MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
 
+class EditLocationDialog(QDialog):
+    '''Edit photo location metadata (city, state, country, optional GPS) in SQLite without touching file create/modified dates.'''
+    def __init__(self, records, parent=None):
+        super().__init__(parent)
+        self.records = list(records or [])
+        first = self.records[0] if self.records else {}
+        n = len(self.records)
+        self.setWindowTitle(f'Edit Location ({fmt_num(n)} item(s))' if n > 1 else f'Edit Location — {first.get("name", "")}')
+        self.resize(450, 330)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 14, 16, 14)
+        lay.setSpacing(10)
+
+        info_lbl = QLabel(
+            f'<span style="color:#98a2b3;font-size:12px;">'
+            f'Updates PhotoShelf location metadata only — <b>original file created/modified timestamps are never modified</b>.</span>'
+        )
+        info_lbl.setWordWrap(True)
+        lay.addWidget(info_lbl)
+
+        # Quick fill from offline GeoNames cities DB
+        quick_row = QHBoxLayout()
+        quick_row.setSpacing(6)
+        self.lookup_inp = QLineEdit()
+        self.lookup_inp.setPlaceholderText('Quick lookup city from offline DB (e.g. Bengaluru, Palakkad)...')
+        self.lookup_inp.setClearButtonEnabled(True)
+        b_lookup = QPushButton('Lookup')
+        b_lookup.setObjectName('tonalBtn')
+        b_lookup.clicked.connect(self._lookup_city)
+        quick_row.addWidget(self.lookup_inp, 1)
+        quick_row.addWidget(b_lookup)
+        lay.addLayout(quick_row)
+
+        same_city = all((r.get('placeCity') or '') == (first.get('placeCity') or '') for r in self.records)
+        same_state = all((r.get('placeState') or '') == (first.get('placeState') or '') for r in self.records)
+        same_country = all((r.get('placeCountry') or '') == (first.get('placeCountry') or '') for r in self.records)
+
+        grid = QGridLayout()
+        grid.setSpacing(8)
+        grid.addWidget(QLabel('City:'), 0, 0)
+        self.inp_city = QLineEdit(first.get('placeCity') or '' if same_city else '')
+        self.inp_city.setPlaceholderText('Multiple values' if not same_city else 'City name')
+        grid.addWidget(self.inp_city, 0, 1)
+
+        grid.addWidget(QLabel('State / Region:'), 1, 0)
+        self.inp_state = QLineEdit(first.get('placeState') or '' if same_state else '')
+        self.inp_state.setPlaceholderText('Multiple values' if not same_state else 'State or region')
+        grid.addWidget(self.inp_state, 1, 1)
+
+        grid.addWidget(QLabel('Country:'), 2, 0)
+        self.inp_country = QLineEdit(country_full_name(first.get('placeCountry') or '') if same_country else '')
+        self.inp_country.setPlaceholderText('Multiple values' if not same_country else 'Country name')
+        grid.addWidget(self.inp_country, 2, 1)
+
+        grid.addWidget(QLabel('Lat, Lon (opt):'), 3, 0)
+        lat_val = first.get('lat') if n == 1 else None
+        lon_val = first.get('lon') if n == 1 else None
+        gps_txt = f'{lat_val:.5f}, {lon_val:.5f}' if (lat_val is not None and lon_val is not None) else ''
+        self.inp_gps = QLineEdit(gps_txt)
+        self.inp_gps.setPlaceholderText('e.g. 12.9716, 77.5946 (blank keeps existing)')
+        grid.addWidget(self.inp_gps, 3, 1)
+        lay.addLayout(grid)
+
+        self.lbl_status = QLabel('')
+        self.lbl_status.setStyleSheet('color: #98a2b3; font-size: 11.5px;')
+        self.lbl_status.setWordWrap(True)
+        lay.addWidget(self.lbl_status)
+
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(8)
+        b_clear = QPushButton('Clear Location')
+        b_clear.setObjectName('dangerBtn')
+        b_clear.clicked.connect(self._clear_fields)
+        btn_row.addWidget(b_clear)
+        btn_row.addStretch(1)
+        b_cancel = QPushButton('Cancel')
+        b_cancel.clicked.connect(self.reject)
+        b_save = QPushButton('Save Location')
+        b_save.setObjectName('primaryBtn')
+        b_save.clicked.connect(self._accept_validated)
+        btn_row.addWidget(b_cancel)
+        btn_row.addWidget(b_save)
+        lay.addLayout(btn_row)
+
+    def _lookup_city(self):
+        q = self.lookup_inp.text().strip().lower()
+        if not q or not GEO_INDEX.is_loaded():
+            self.lbl_status.setText('Offline cities DB not loaded yet (check Settings → Places).')
+            return
+        matches = []
+        for entries in GEO_INDEX.grid.values():
+            for name, lat, lon, cc, a1_code in entries:
+                if name.lower() == q or name.lower().startswith(q):
+                    st_nm = GEO_INDEX.admin1.get(a1_code, '')
+                    c_nm = country_full_name(cc)
+                    matches.append((0 if name.lower() == q else 1, name, st_nm, c_nm, lat, lon))
+                    if len(matches) >= 25:
+                        break
+            if len(matches) >= 25:
+                break
+        if not matches:
+            self.lbl_status.setText(f'No offline match found for "{self.lookup_inp.text().strip()}".')
+            return
+        matches.sort(key=lambda x: (x[0], x[1].lower()))
+        _, name, st_nm, c_nm, lat, lon = matches[0]
+        self.inp_city.setText(name)
+        if st_nm:
+            self.inp_state.setText(st_nm)
+        if c_nm:
+            self.inp_country.setText(c_nm)
+        self.inp_gps.setText(f'{lat:.5f}, {lon:.5f}')
+        self.lbl_status.setText(f'Matched: {name}, {st_nm or c_nm} ({len(matches)} offline candidate(s))')
+
+    def _clear_fields(self):
+        self.inp_city.clear()
+        self.inp_state.clear()
+        self.inp_country.clear()
+        self.inp_gps.clear()
+        self.lbl_status.setText('Location cleared — click Save Location to apply.')
+
+    def _accept_validated(self):
+        gps_raw = self.inp_gps.text().strip()
+        if gps_raw:
+            parts = [p.strip() for p in gps_raw.replace(';', ',').split(',')]
+            if len(parts) != 2:
+                self.lbl_status.setStyleSheet('color: #f06565; font-size: 11.5px;')
+                self.lbl_status.setText('Enter GPS coordinates as "lat, lon" (e.g. 12.9716, 77.5946).')
+                return
+            try:
+                lat, lon = float(parts[0]), float(parts[1])
+                if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
+                    raise ValueError()
+            except ValueError:
+                self.lbl_status.setStyleSheet('color: #f06565; font-size: 11.5px;')
+                self.lbl_status.setText('Latitude must be -90..90 and longitude -180..180.')
+                return
+        self.accept()
+
+    def result_values(self):
+        city = self.inp_city.text().strip()
+        state = self.inp_state.text().strip()
+        country = self.inp_country.text().strip()
+        gps_raw = self.inp_gps.text().strip()
+        has_gps = False
+        lat = lon = None
+        if gps_raw:
+            parts = [p.strip() for p in gps_raw.replace(';', ',').split(',')]
+            if len(parts) == 2:
+                try:
+                    lat, lon = float(parts[0]), float(parts[1])
+                    has_gps = True
+                except ValueError:
+                    pass
+        return {
+            'city': city,
+            'state': state,
+            'country': country,
+            'has_gps': has_gps,
+            'lat': lat,
+            'lon': lon,
+        }
+
 class DateAlbumDialog(QDialog):
     '''Create or edit a Date / Date-Range Auto-Album (single day or range, across all years or specific years).'''
     def __init__(self, existing=None, parent=None):
@@ -5640,6 +5813,9 @@ class InlinePhotoViewer(QWidget):
         self.btn_tags.clicked.connect(self._edit_tags)
         self.btn_albums = QPushButton('Albums')
         self.btn_albums.clicked.connect(self._edit_albums)
+        self.btn_loc = QPushButton('📍 Location')
+        self.btn_loc.setToolTip('Edit photo location metadata (keeps original file dates untouched)')
+        self.btn_loc.clicked.connect(self._edit_location)
         self.btn_hide = QPushButton('Hide')
         self.btn_hide.clicked.connect(self._toggle_hide)
         self.btn_zout = QPushButton('−')
@@ -5661,7 +5837,7 @@ class InlinePhotoViewer(QWidget):
         self.btn_trash.setObjectName('dangerBtn')
         self.btn_trash.clicked.connect(self._trash_current)
 
-        for w in (self.btn_fav, self.btn_tags, self.btn_albums, self.btn_hide, self.btn_zout,
+        for w in (self.btn_fav, self.btn_tags, self.btn_albums, self.btn_loc, self.btn_hide, self.btn_zout,
                   self.btn_zreset, self.btn_zin, self.btn_explorer, self.btn_info, self.btn_trash):
             bar_lay.addWidget(w)
         root_lay.addWidget(bar)
@@ -6015,6 +6191,13 @@ class InlinePhotoViewer(QWidget):
             self.dirty = True
             self.main_win.open_albums_dialog([rec])
             self._refresh_info(rec)
+
+    def _edit_location(self):
+        rec = self._current()
+        if rec:
+            if self.main_win.edit_photo_location([rec], refresh=False):
+                self.dirty = True
+                self._refresh_info(rec)
 
     def _save_notes(self):
         rec = self._current()
@@ -9178,7 +9361,7 @@ class PhotoShelfWindow(QMainWindow):
 
     def _render_folders_page(self):
         self.lbl_view_title.setText('Folders & Sources')
-        self.lbl_view_sub.setText(f'{fmt_num(len(self.roots_by_id))} source folder(s)')
+        self.lbl_view_sub.setText(f'{fmt_num(len(self.roots_by_id))} source folder(s) · Hover a card for actions')
         b_add = QPushButton('+ Add Folder')
         b_add.setObjectName('primaryBtn')
         b_add.clicked.connect(self.add_folder)
@@ -9190,50 +9373,118 @@ class PhotoShelfWindow(QMainWindow):
             return
 
         active = self.active_files()
-        for r in self.roots_by_id.values():
-            files = [f for f in active if f['rootId'] == r['rootId']]
+        by_root = {}
+        for f in active:
+            by_root.setdefault(f['rootId'], []).append(f)
+
+        wrap = QWidget()
+        grid = QGridLayout(wrap)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setSpacing(14)
+        card_w = 310
+        cols = max(1, (self.width() - 290) // (card_w + 14))
+
+        for idx, r in enumerate(self.roots_by_id.values()):
+            rid = r['rootId']
+            files = by_root.get(rid, [])
             vids = sum(1 for f in files if f['type'] == 'video')
             sz = sum(f.get('size') or 0 for f in files)
-            card = QFrame()
-            card.setObjectName('card')
-            vl = QVBoxLayout(card)
-            vl.setContentsMargins(16, 14, 16, 14)
-            vl.setSpacing(6)
-            st = '<span style="color:#3ecf8e;font-weight:600;">● Connected</span>' if r['status'] == 'connected' else '<span style="color:#f06565;font-weight:600;">● Offline / Missing</span>'
-            vl.addWidget(QLabel(f'<b style="font-size:15px;">{r["name"]}</b> &nbsp; {st}'))
-            vl.addWidget(QLabel(f'<span style="color:#98a2b3;">{r["path"]}</span>'))
+            fids = [f['id'] for f in files[:4]]
+
             sel_subs = r.get('selectedSubfolders')
             if sel_subs is None:
                 sub_summary = 'All subfolders'
             elif len(sel_subs) == 0:
-                sub_summary = '<span style="color:#f5b041;">0 subfolders loaded yet</span>'
+                sub_summary = '0 subfolders loaded'
             else:
                 if r['status'] == 'connected':
                     all_sfs, d_cnt = list_first_level_subfolders(r['path'])
                     tot_slots = len(all_sfs) + (1 if d_cnt > 0 else 0)
-                    sub_summary = f'{fmt_num(len(sel_subs))} / {fmt_num(max(tot_slots, len(sel_subs)))} subfolders loaded'
+                    sub_summary = f'{fmt_num(len(sel_subs))} / {fmt_num(max(tot_slots, len(sel_subs)))} subfolders'
                 else:
-                    sub_summary = f'{fmt_num(len(sel_subs))} subfolder(s) loaded'
-            vl.addWidget(QLabel(f'{fmt_num(len(files))} items ({fmt_num(vids)} videos) · {fmt_bytes(sz)} · {sub_summary} · Last scan: {fmt_datetime(r.get("lastScannedAt"))}'))
+                    sub_summary = f'{fmt_num(len(sel_subs))} subfolder(s)'
 
-            row = QHBoxLayout()
+            card = ClickableCard()
+            card.setFixedWidth(card_w)
+            card.clicked.connect(lambda x=rid: self._filter_by_root(x))
+
+            vl = QVBoxLayout(card)
+            vl.setContentsMargins(0, 0, 0, 12)
+            vl.setSpacing(6)
+
+            cov = QLabel()
+            cov.setFixedSize(card_w - 2, 152)
+            self.collage_cache.bind(cov, fids, card_w - 2, 152)
+            cov.setStyleSheet('border-top-left-radius: 9px; border-top-right-radius: 9px;')
+            vl.addWidget(cov)
+
+            dot_col = '#3ecf8e' if r['status'] == 'connected' else '#f06565'
+            st_lbl = 'Connected' if r['status'] == 'connected' else 'Offline'
+            title_row = QHBoxLayout()
+            title_row.setContentsMargins(12, 2, 12, 0)
+            l_nm = QLabel(f'<b style="font-size:14.5px;">{r["name"]}</b>')
+            l_st = QLabel(f'<span style="color:{dot_col};font-weight:600;font-size:11.5px;">● {st_lbl}</span>')
+            title_row.addWidget(l_nm, 1)
+            title_row.addWidget(l_st)
+            vl.addLayout(title_row)
+
+            l_path = QLabel(r['path'])
+            l_path.setStyleSheet('color:#98a2b3;font-size:11.5px;padding:0 12px;')
+            l_path.setToolTip(r['path'])
+            fm_p = QFontMetrics(l_path.font())
+            l_path.setText(fm_p.elidedText(r['path'], Qt.TextElideMode.ElideMiddle, card_w - 24))
+            vl.addWidget(l_path)
+
+            l_meta = QLabel(f'{fmt_num(len(files))} items ({fmt_num(vids)} vid) · {fmt_bytes(sz)} · {sub_summary}')
+            l_meta.setStyleSheet('color:#c5ccd8;font-size:11.5px;padding:0 12px;')
+            vl.addWidget(l_meta)
+
+            l_scan = QLabel(f'Last scan: {fmt_datetime(r.get("lastScannedAt"))}')
+            l_scan.setStyleSheet('color:#7d8798;font-size:11px;padding:0 12px;')
+            vl.addWidget(l_scan)
+
+            # Hover-only action bar (hidden until hovering the card)
+            act_wrap = QWidget()
+            act_wrap.setVisible(False)
+            act_wrap.setStyleSheet('background: transparent;')
+            act_grid = QGridLayout(act_wrap)
+            act_grid.setContentsMargins(10, 4, 10, 0)
+            act_grid.setSpacing(5)
+
             load_primary = (sel_subs is not None and len(sel_subs) == 0)
-            for lbl, fn, obj in [
-                ('Load Subfolders...', lambda _=False, rid=r['rootId']: self.open_folder_load_dialog(root_id=rid), 'primaryBtn' if load_primary else 'tonalBtn'),
-                ('Scan Loaded' if sel_subs is not None else 'Scan', lambda _=False, rid=r['rootId']: self._scan_single_root(rid), '' if load_primary else 'primaryBtn'),
-                ('Filter Timeline', lambda _=False, rid=r['rootId']: self._filter_by_root(rid), ''),
-                ('Open in Explorer', lambda _=False, p=r['path']: open_in_explorer(p), ''),
-                ('Relink Moved', lambda _=False, rid=r['rootId']: self._relink_folder(rid), ''),
-                ('Remove', lambda _=False, rid=r['rootId']: self._remove_folder(rid), 'dangerBtn'),
-            ]:
+            btn_specs = [
+                ('Subfolders', lambda _=False, x=rid: self.open_folder_load_dialog(root_id=x), 'primaryBtn' if load_primary else 'tonalBtn'),
+                ('Scan', lambda _=False, x=rid: self._scan_single_root(x), '' if load_primary else 'primaryBtn'),
+                ('Timeline', lambda _=False, x=rid: self._filter_by_root(x), ''),
+                ('Explorer', lambda _=False, p=r['path']: open_in_explorer(p), ''),
+                ('Relink', lambda _=False, x=rid: self._relink_folder(x), ''),
+                ('Remove', lambda _=False, x=rid: self._remove_folder(x), 'dangerBtn'),
+            ]
+            for b_i, (lbl, fn, obj) in enumerate(btn_specs):
                 b = QPushButton(lbl)
+                b.setFixedHeight(26)
+                b.setStyleSheet('font-size:11px;padding:0 6px;')
                 if obj:
                     b.setObjectName(obj)
                 b.clicked.connect(fn)
-                row.addWidget(b)
-            row.addStretch(1)
-            vl.addLayout(row)
-            self.page_layout.addWidget(card)
+                act_grid.addWidget(b, b_i // 3, b_i % 3)
+            vl.addWidget(act_wrap)
+
+            # Keep card height steady by hiding spacer only when hovered
+            spacer = QFrame()
+            spacer.setFixedHeight(61)
+            spacer.setStyleSheet('background: transparent;')
+            vl.addWidget(spacer)
+
+            def _on_hover(is_hov, aw=act_wrap, sp=spacer):
+                aw.setVisible(is_hov)
+                sp.setVisible(not is_hov)
+
+            card.hover_changed.connect(_on_hover)
+            grid.addWidget(card, idx // cols, idx % cols, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+
+        grid.setColumnStretch(cols, 1)
+        self.page_layout.addWidget(wrap)
         self.page_layout.addStretch(1)
 
     def _render_duplicates_page(self):
@@ -9962,6 +10213,7 @@ class PhotoShelfWindow(QMainWindow):
         menu.addAction('Add / Remove Albums...', lambda: self.open_albums_dialog(sel))
         menu.addAction('Add / Remove Tags...', lambda: self.open_tags_dialog(sel))
         menu.addAction('Toggle Favourite', lambda: self.toggle_favourite(sel))
+        menu.addAction('Edit Location...', lambda: self.edit_photo_location(sel))
         if self.current_view == 'personDetail' and self.active_person_id in self.people_by_id:
             pname = self.people_by_id[self.active_person_id]['name']
             menu.addAction(f'Not "{pname}" (Remove / Reassign)...', lambda: self.remove_person_from_files(self.active_person_id, sel))
@@ -11057,6 +11309,50 @@ class PhotoShelfWindow(QMainWindow):
         keep_lock = (self.current_view == 'people' and person_id == self.selected_people_pid)
         self.load_from_db(preserve_people_lock=keep_lock)
         self.statusBar().showMessage(msg, 5000)
+
+    def edit_photo_location(self, recs, refresh=True):
+        '''Update placeCity, placeState, placeCountry, and optional lat/lon in SQLite without touching file mtime/ctime.'''
+        items = [r for r in (recs or []) if r and r.get('id') in self.files_by_id]
+        if not items:
+            return False
+        dlg = EditLocationDialog(items, parent=self)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return False
+        vals = dlg.result_values()
+        city, state, country = vals['city'], vals['state'], vals['country']
+        has_gps, lat, lon = vals['has_gps'], vals['lat'], vals['lon']
+
+        db_rows = []
+        for r in items:
+            rec = self.files_by_id[r['id']]
+            rec['placeCity'] = city
+            rec['placeState'] = state
+            rec['placeCountry'] = country
+            if has_gps:
+                rec['lat'] = lat
+                rec['lon'] = lon
+                db_rows.append((city, state, country, lat, lon, rec['id']))
+            else:
+                db_rows.append((city, state, country, rec['id']))
+
+        with get_db() as conn:
+            if has_gps:
+                conn.executemany(
+                    'UPDATE files SET placeCity = ?, placeState = ?, placeCountry = ?, lat = ?, lon = ? WHERE id = ?',
+                    db_rows
+                )
+            else:
+                conn.executemany(
+                    'UPDATE files SET placeCity = ?, placeState = ?, placeCountry = ? WHERE id = ?',
+                    db_rows
+                )
+
+        self._refresh_combos_and_sidebar()
+        if refresh:
+            self.refresh_view(reset_scroll=False)
+        lbl = city or 'Cleared'
+        self.statusBar().showMessage(f'Updated location to "{lbl}" for {fmt_num(len(items))} item(s) (original file dates unchanged).', 4500)
+        return True
 
     def _bulk_albums(self): self.open_albums_dialog(self._selected_records())
     def _bulk_tags(self): self.open_tags_dialog(self._selected_records())
