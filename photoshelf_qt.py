@@ -175,7 +175,7 @@ except ImportError:
     pdfium = None
     HAS_PDFIUM = False
 
-APP_VERSION = 'v30 Qt'
+APP_VERSION = 'v31 Qt'
 IMAGE_EXTS = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif', 'tif', 'tiff'}
 VIDEO_EXTS = {'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', '3gp', 'mts', 'm2ts'}
 PDF_EXTS = {'pdf'}
@@ -3608,10 +3608,14 @@ class GroupedPhotoView(QAbstractScrollArea):
         else:
             return
         if shift:
-            anchor = self.last_sel_idx if 0 <= self.last_sel_idx < n else cur
+            anchor = getattr(self, '_shift_anchor_idx', -1)
+            if anchor < 0 or anchor >= n:
+                anchor = cur
+            self._shift_anchor_idx = anchor
             a, b = min(anchor, nxt), max(anchor, nxt)
             self.selected_ids = {self.items[i]['id'] for i in range(a, b + 1)}
         else:
+            self._shift_anchor_idx = nxt
             self.selected_ids = {self.items[nxt]['id']}
         self.last_sel_idx = nxt
         self.hovered_idx = nxt
@@ -4498,6 +4502,8 @@ class PeopleFacesView(QAbstractScrollArea):
         else:
             self.selected_face_ids = {fid}
         self.last_sel_idx = idx
+        if not (event.modifiers() & Qt.KeyboardModifier.ShiftModifier):
+            self._shift_anchor_idx = idx
         self.viewport().update()
         self.selection_changed.emit()
 
@@ -4550,10 +4556,14 @@ class PeopleFacesView(QAbstractScrollArea):
         else:
             return
         if shift:
-            anchor = self.last_sel_idx if 0 <= self.last_sel_idx < n else cur
+            anchor = getattr(self, '_shift_anchor_idx', -1)
+            if anchor < 0 or anchor >= n:
+                anchor = cur
+            self._shift_anchor_idx = anchor
             a, b = min(anchor, nxt), max(anchor, nxt)
             self.selected_face_ids = {self.items[i]['faceId'] for i in range(a, b + 1)}
         else:
+            self._shift_anchor_idx = nxt
             self.selected_face_ids = {self.items[nxt]['faceId']}
         self.last_sel_idx = nxt
         self._hover_key = (nxt, 'card')
@@ -6000,6 +6010,9 @@ class InlinePhotoViewer(QWidget):
         self.orig_pm = None
         self.edit_recipe = dict(DEFAULT_EDIT_RECIPE)
         self.dirty = False
+        self._hover_face_fid = None
+        self._last_img_draw_rect = QRect()
+        self._last_src_px_size = QSize(0, 0)
         self._full_cache = OrderedDict()
         self._pending_decode = set()
         self._decode_pool = QThreadPool()
@@ -6285,11 +6298,39 @@ class InlinePhotoViewer(QWidget):
         base_qimg = self.orig_pm.toImage()
         edited_qimg = apply_edit_recipe_to_qimage(base_qimg, self.edit_recipe)
         pm = QPixmap.fromImage(edited_qimg)
+        self._last_src_px_size = pm.size()
         if abs(self.zoom - 1.0) < 0.01:
             scaled = pm.scaled(vp - QSize(16, 16), Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
         else:
             target = QSize(int(pm.width() * self.zoom), int(pm.height() * self.zoom))
             scaled = pm.scaled(target, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+
+        if self._hover_face_fid and not scaled.isNull():
+            rec = self._current()
+            drawn = scaled.copy()
+            painter = QPainter(drawn)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            pen = QPen(QColor('#f5b041'), 2.5, Qt.PenStyle.DashLine)
+            painter.setPen(pen)
+            box_w = max(48, int(drawn.width() * 0.22))
+            box_h = max(48, int(drawn.height() * 0.22))
+            fc = self.main_win.faces_by_id.get(self._hover_face_fid) if hasattr(self.main_win, 'faces_by_id') else None
+            bx = (drawn.width() - box_w) // 2
+            by = (drawn.height() - box_h) // 2
+            if fc and fc.get('bbox'):
+                try:
+                    parts = [float(x) for x in str(fc['bbox']).split(',')]
+                    if len(parts) == 4:
+                        x0, y0, bw, bh = parts
+                        sx = drawn.width() / max(1.0, float(rec.get('width') or drawn.width()))
+                        sy = drawn.height() / max(1.0, float(rec.get('height') or drawn.height()))
+                        bx, by, box_w, box_h = int(x0 * sx), int(y0 * sy), max(24, int(bw * sx)), max(24, int(bh * sy))
+                except Exception:
+                    pass
+            painter.drawRect(QRect(bx, by, box_w, box_h))
+            painter.end()
+            scaled = drawn
+
         self.lbl_img.setPixmap(scaled)
 
     def _sync_edit_controls(self):
@@ -6463,26 +6504,47 @@ class InlinePhotoViewer(QWidget):
             lbl_none = QLabel('<span style="color:#98a2b3;">None</span>')
             self.people_box_lay.addWidget(lbl_none)
         else:
+            fids_by_pid = {}
+            for fid in self.main_win.faces_by_file.get(rec['id'], []):
+                fc = self.main_win.faces_by_id.get(fid)
+                if fc and fc.get('personId') in pids:
+                    fids_by_pid.setdefault(fc['personId'], []).append(fid)
+
             for pid in pids:
                 p_nm = self.main_win.people_by_id[pid]['name']
+                face_ids_here = fids_by_pid.get(pid, [])
                 row_w = QWidget()
+                row_w.setMouseTracking(True)
                 rl = QHBoxLayout(row_w)
                 rl.setContentsMargins(0, 0, 0, 0)
                 rl.setSpacing(6)
-                lbl_nm = QLabel(p_nm)
-                lbl_nm.setStyleSheet('font-weight: 500;')
-                rl.addWidget(lbl_nm, 1)
-                b_fix = QPushButton('⇄')
-                b_fix.setObjectName('iconBtn')
-                b_fix.setFixedSize(26, 24)
-                b_fix.setToolTip(f'Fix / Reassign "{p_nm}"...')
-                b_fix.clicked.connect(lambda _=False, p=pid: self._fix_specific_person(p))
+
+                btn_dd = QPushButton(f'{p_nm}  ▾')
+                btn_dd.setObjectName('chipBtn')
+                btn_dd.setStyleSheet('text-align: left; padding: 4px 10px; font-weight: 500;')
+                btn_dd.setToolTip(f'Reassign "{p_nm}" to another person (same dropdown as People page)')
+                btn_dd.clicked.connect(lambda _=False, p=pid, fids=face_ids_here, b=btn_dd: self._open_inline_reassign_popup(rec, p, fids, b))
+
+                def _enter_person(_ev, fids=face_ids_here):
+                    self._hover_face_fid = fids[0] if fids else None
+                    self._render_pixmap()
+
+                def _leave_person(_ev):
+                    if self._hover_face_fid is not None:
+                        self._hover_face_fid = None
+                        self._render_pixmap()
+
+                btn_dd.enterEvent = _enter_person
+                btn_dd.leaveEvent = _leave_person
+                rl.addWidget(btn_dd, 1)
+
                 b_not = QPushButton('✕')
                 b_not.setObjectName('iconDangerBtn')
                 b_not.setFixedSize(26, 24)
-                b_not.setToolTip(f'Not "{p_nm}" (Remove / Ignore)')
-                b_not.clicked.connect(lambda _=False, p=pid: self._not_specific_person(p))
-                rl.addWidget(b_fix)
+                b_not.setToolTip(f'Mark "{p_nm}" incorrect (remove & choose replacement)')
+                b_not.enterEvent = _enter_person
+                b_not.leaveEvent = _leave_person
+                b_not.clicked.connect(lambda _=False, p=pid, fids=face_ids_here, b=b_not: self._mark_incorrect_and_correct(rec, p, fids, b))
                 rl.addWidget(b_not)
                 self.people_box_lay.addWidget(row_w)
         self.notes_edit.setPlainText(rec.get('notes') or '')
@@ -6497,6 +6559,48 @@ class InlinePhotoViewer(QWidget):
             self.lbl_ocr_info.setVisible(True)
         else:
             self.lbl_ocr_info.setVisible(False)
+
+    def _open_inline_reassign_popup(self, rec, pid, face_ids_here, anchor_btn):
+        entries = self.main_win._active_people_entries(with_centroids=False)
+        popup = PeopleQuickAssignPopup(entries, exclude_pid=pid, parent=self.main_win)
+        def _on_picked(new_pid):
+            items = [
+                {'faceId': fid, 'personId': pid, 'file': rec}
+                for fid in face_ids_here if fid in self.main_win.faces_by_id
+            ]
+            if items:
+                self.main_win._reassign_faces_to_target(items, new_pid)
+            else:
+                self.main_win.remove_person_from_files(pid, [rec], direct_action='reassign')
+            self.dirty = True
+            self._refresh_info(rec)
+        popup.person_selected.connect(_on_picked)
+        gpos = anchor_btn.mapToGlobal(QPoint(0, anchor_btn.height() + 2))
+        popup.show_at(gpos)
+
+    def _mark_incorrect_and_correct(self, rec, pid, face_ids_here, anchor_btn):
+        items = [
+            {'faceId': fid, 'personId': pid, 'file': rec}
+            for fid in face_ids_here if fid in self.main_win.faces_by_id
+        ]
+        for it in items:
+            self.main_win._on_people_face_reject(it, refresh=False, record_undo=True)
+        self.dirty = True
+        self._refresh_info(rec)
+        entries = self.main_win._active_people_entries(with_centroids=False)
+        popup = PeopleQuickAssignPopup(entries, exclude_pid=pid, parent=self.main_win)
+        def _on_correct(new_pid):
+            new_items = [
+                {'faceId': fid, 'personId': self.main_win.faces_by_id[fid].get('personId'), 'file': rec}
+                for fid in face_ids_here if fid in self.main_win.faces_by_id
+            ]
+            if new_items:
+                self.main_win._reassign_faces_to_target(new_items, new_pid)
+            self.dirty = True
+            self._refresh_info(rec)
+        popup.person_selected.connect(_on_correct)
+        gpos = anchor_btn.mapToGlobal(QPoint(0, anchor_btn.height() + 2))
+        popup.show_at(gpos)
 
     def _fix_specific_person(self, pid):
         rec = self._current()
