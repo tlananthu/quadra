@@ -175,7 +175,7 @@ except ImportError:
     pdfium = None
     HAS_PDFIUM = False
 
-APP_VERSION = 'v27 Qt'
+APP_VERSION = 'v28 Qt'
 IMAGE_EXTS = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif', 'tif', 'tiff'}
 VIDEO_EXTS = {'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', '3gp', 'mts', 'm2ts'}
 PDF_EXTS = {'pdf'}
@@ -6425,6 +6425,7 @@ class PhotoShelfWindow(QMainWindow):
         self.active_category = None
         self.cat_match_mode = 'any'
         self.people_filter = 'all'
+        self.people_sort_by = 'count'
         self.people_right_filter = 'all'
         self._people_right_all_items = []
         self.doc_filter = 'all'
@@ -6832,11 +6833,21 @@ class PhotoShelfWindow(QMainWindow):
         lp_lay.setContentsMargins(10, 10, 10, 10)
         lp_lay.setSpacing(8)
 
+        lp_top = QHBoxLayout()
+        lp_top.setSpacing(6)
         self.people_search_inp = QLineEdit()
         self.people_search_inp.setPlaceholderText('Filter people...')
         self.people_search_inp.setClearButtonEnabled(True)
         self.people_search_inp.textChanged.connect(lambda: self._refresh_people_split_list())
-        lp_lay.addWidget(self.people_search_inp)
+        lp_top.addWidget(self.people_search_inp, 1)
+
+        self.cmb_people_sort = QComboBox()
+        self.cmb_people_sort.addItem('Most Photos', 'count')
+        self.cmb_people_sort.addItem('A–Z Name', 'name')
+        self.cmb_people_sort.setToolTip('Sort people sidebar by photo count or alphabetical name')
+        self.cmb_people_sort.currentIndexChanged.connect(self._on_people_sort_changed)
+        lp_top.addWidget(self.cmb_people_sort)
+        lp_lay.addLayout(lp_top)
 
         self.people_chip_wrap = QWidget()
         self.people_chip_wrap.setStyleSheet('background: transparent;')
@@ -7037,6 +7048,7 @@ class PhotoShelfWindow(QMainWindow):
             'created_pids': list(created_pids or []),
             'selected_pid': self.selected_people_pid,
             'people_filter': self.people_filter,
+            'people_sort_by': self.people_sort_by,
             'people_right_filter': self.people_right_filter,
             'lock_before': lock_before,
         })
@@ -7134,6 +7146,7 @@ class PhotoShelfWindow(QMainWindow):
 
         self._reload_people_from_db()
         self.people_filter = entry['people_filter']
+        self.people_sort_by = entry.get('people_sort_by', 'count')
         self.people_right_filter = entry.get('people_right_filter', 'all')
         self.selected_people_pid = entry['selected_pid']
         self._people_face_lock = entry['lock_before']
@@ -7355,7 +7368,10 @@ class PhotoShelfWindow(QMainWindow):
                 'avatar': face_thumb_path_for(cov.get('faceId'), cov.get('thumbPath') or ''), 'centroid': centroid,
                 'ignored': ignored
             })
-        entries.sort(key=lambda e: (0 if e['named'] else 1, -e['photo_count'], e['person']['name'].lower()))
+        if getattr(self, 'people_sort_by', 'count') == 'name':
+            entries.sort(key=lambda e: (0 if e['named'] else 1, e['person']['name'].lower(), -e['photo_count']))
+        else:
+            entries.sort(key=lambda e: (0 if e['named'] else 1, -e['photo_count'], e['person']['name'].lower()))
         return entries
 
     def _active_people_entries(self, with_centroids=False):
@@ -8057,9 +8073,98 @@ class PhotoShelfWindow(QMainWindow):
 
         self._refresh_people_split_list(reset_right_scroll=reset_scroll)
 
+    def _on_people_sort_changed(self):
+        val = self.cmb_people_sort.currentData() or 'count'
+        if val == self.people_sort_by:
+            return
+        self.people_sort_by = val
+        self._people_act_cache = None
+        self._people_ign_cache = None
+        self._refresh_people_split_list(reset_right_scroll=False)
+
+    def _compute_entry_for_pid(self, pid, is_ign=False):
+        pmap = self.ignored_people_by_id if is_ign else self.people_by_id
+        fby_p = self.ignored_faces_by_person if is_ign else self.faces_by_person
+        fmap = self.ignored_faces_by_id if is_ign else self.faces_by_id
+        p = pmap.get(pid)
+        if not p:
+            return None
+        flist = []
+        seen_files = set()
+        cov = None
+        cov_id = p.get('coverFaceId')
+        for fid in fby_p.get(pid, ()):
+            fc = fmap.get(fid)
+            if not fc:
+                continue
+            rec = self.files_by_id.get(fc['fileId'])
+            if not rec or rec['trashed']:
+                continue
+            flist.append(fc)
+            seen_files.add(file_id if (file_id := fc['fileId']) else '')
+            if fid == cov_id:
+                cov = fc
+        if not flist:
+            return None
+        if cov is None:
+            cov = flist[0]
+        nm = p['name']
+        named = not (nm.startswith('Person ') and nm[7:].isdigit())
+        conf_cnt = sum(1 for fc in flist if fc.get('confirmed', True))
+        sug_cnt = len(flist) - conf_cnt
+        return {
+            'person': p, 'faces': flist, 'file_ids': list(seen_files),
+            'photo_count': len(seen_files), 'confirmed_count': conf_cnt, 'suggested_count': sug_cnt,
+            'cover_face_id': cov.get('faceId') or '',
+            'named': named,
+            'avatar': face_thumb_path_for(cov.get('faceId'), cov.get('thumbPath') or ''),
+            'centroid': None,
+            'ignored': is_ign,
+        }
+
+    def _refresh_people_after_face_action(self, pid):
+        '''Update the sidebar row & right panel in-place WITHOUT resetting the left sidebar scroll position.'''
+        is_ign = pid in self.ignored_people_by_id
+        left_sb = self.people_list_view.verticalScrollBar()
+        prev_left_scroll = left_sb.value()
+        row = self.people_list_model.id_to_row.get(pid)
+        if row is not None and 0 <= row < len(self.people_list_model.entries):
+            new_entry = self._compute_entry_for_pid(pid, is_ign=is_ign)
+            if new_entry is not None:
+                self.people_list_model.entries[row] = new_entry
+                if hasattr(self, '_people_act_cache') and self._people_act_cache is not None:
+                    for i, ce in enumerate(self._people_act_cache):
+                        if ce['person']['personId'] == pid:
+                            self._people_act_cache[i] = new_entry
+                            break
+                m_idx = self.people_list_model.index(row, 0)
+                self.people_list_model.dataChanged.emit(m_idx, m_idx)
+                self.people_list_view.setCurrentIndex(m_idx)
+            else:
+                self._people_act_cache = None
+                self._people_ign_cache = None
+                self._refresh_people_split_list(reset_right_scroll=False)
+                return
+        self._refresh_nav_badges()
+        self._render_people_right_panel(pid, reset_scroll=False)
+        left_sb.setValue(min(prev_left_scroll, left_sb.maximum()))
+
     def _refresh_people_split_list(self, reset_right_scroll=False):
+        if hasattr(self, 'cmb_people_sort'):
+            want_idx = self.cmb_people_sort.findData(self.people_sort_by)
+            if want_idx >= 0 and self.cmb_people_sort.currentIndex() != want_idx:
+                self.cmb_people_sort.blockSignals(True)
+                self.cmb_people_sort.setCurrentIndex(want_idx)
+                self.cmb_people_sort.blockSignals(False)
+
         viewing_ignored = (self.people_filter == 'ignored')
-        base_entries = (self._ignored_people_entries() if self._people_ign_cache is None else self._people_ign_cache) if viewing_ignored else getattr(self, '_people_act_cache', self._active_people_entries())
+        base_entries = (self._ignored_people_entries() if self._people_ign_cache is None else self._people_ign_cache) if viewing_ignored else getattr(self, '_people_act_cache', None)
+        if base_entries is None:
+            base_entries = self._ignored_people_entries() if viewing_ignored else self._active_people_entries()
+            if viewing_ignored:
+                self._people_ign_cache = base_entries
+            else:
+                self._people_act_cache = base_entries
         q = self.people_search_inp.text().strip().lower()
 
         vis = []
@@ -8100,8 +8205,7 @@ class PhotoShelfWindow(QMainWindow):
         row = self.people_list_model.id_to_row[self.selected_people_pid]
         idx = self.people_list_model.index(row, 0)
         self.people_list_view.setCurrentIndex(idx)
-        if not reset_right_scroll:
-            left_sb.setValue(min(prev_left_scroll, left_sb.maximum()))
+        left_sb.setValue(min(prev_left_scroll, left_sb.maximum()))
         self._render_people_right_panel(self.selected_people_pid, reset_scroll=reset_right_scroll)
 
     def _on_people_list_clicked(self, index):
@@ -8284,7 +8388,10 @@ class PhotoShelfWindow(QMainWindow):
         lbl = f'Confirmed {fmt_num(len(fids))} face(s)'
         self._push_people_undo(lbl, faces_before=faces_before, lock_before=lock_before)
         self.people_faces_view.clear_selection()
-        self._render_people_page(reset_scroll=False)
+        if self.selected_people_pid:
+            self._refresh_people_after_face_action(self.selected_people_pid)
+        else:
+            self._render_people_page(reset_scroll=False)
         self.statusBar().showMessage(f'{lbl}.', 3000)
 
     def _reject_selected_faces(self, items):
@@ -8301,8 +8408,11 @@ class PhotoShelfWindow(QMainWindow):
         lbl = f'Removed {fmt_num(len(lst))} face(s)'
         self._push_people_undo(lbl, faces_before=faces_before, created_pids=created_pids, lock_before=lock_before)
         self.people_faces_view.clear_selection()
-        self._refresh_nav_badges()
-        self._render_people_page(reset_scroll=False)
+        if self.selected_people_pid:
+            self._refresh_people_after_face_action(self.selected_people_pid)
+        else:
+            self._refresh_nav_badges()
+            self._render_people_page(reset_scroll=False)
         self.statusBar().showMessage(f'{lbl}.', 3500)
 
     def _set_people_right_filter(self, mode):
@@ -8418,7 +8528,7 @@ class PhotoShelfWindow(QMainWindow):
             conn.execute('UPDATE faces SET confirmed = 1 WHERE faceId = ?', (fid,))
         p_nm = self.people_by_id.get(pid, {}).get('name', 'Person')
         self._push_people_undo(f'Confirmed face for "{p_nm}"', faces_before=faces_before, lock_before=lock_before)
-        self._render_people_page(reset_scroll=False)
+        self._refresh_people_after_face_action(pid)
         self.statusBar().showMessage(f'Confirmed face for "{p_nm}".', 2500)
 
     def _on_people_face_reject(self, item, refresh=True, record_undo=True):
@@ -8474,8 +8584,7 @@ class PhotoShelfWindow(QMainWindow):
                 lock_before=lock_before
             )
         if refresh:
-            self._refresh_nav_badges()
-            self._render_people_page(reset_scroll=False)
+            self._refresh_people_after_face_action(pid)
             self.statusBar().showMessage(f'Removed face from "{old_nm}" (moved to "{new_name}").', 3500)
         return new_pid
 
@@ -8494,7 +8603,7 @@ class PhotoShelfWindow(QMainWindow):
             self.faces_by_id[fid]['confirmed'] = True
         p_nm = self.people_by_id.get(pid, {}).get('name', 'Person')
         self._push_people_undo(f'Confirmed {fmt_num(len(fids))} face(s) for "{p_nm}"', faces_before=faces_before, lock_before=lock_before)
-        self._render_people_page(reset_scroll=False)
+        self._refresh_people_after_face_action(pid)
         self.statusBar().showMessage(f'Confirmed {fmt_num(len(fids))} face(s) for "{p_nm}".', 4000)
 
     def _reject_all_for_person(self, pid):
@@ -8558,8 +8667,7 @@ class PhotoShelfWindow(QMainWindow):
             created_pids=created_pids,
             lock_before=lock_before
         )
-        self._refresh_nav_badges()
-        self._render_people_page(reset_scroll=False)
+        self._refresh_people_after_face_action(pid)
         self.statusBar().showMessage(f'Rejected {fmt_num(len(fids))} suggestion(s) from "{p_nm}".', 4000)
 
     def _on_people_face_dropdown_requested(self, global_pos, item):
@@ -8671,8 +8779,11 @@ class PhotoShelfWindow(QMainWindow):
         lbl = f'Reassigned {fmt_num(len(targets))} face(s) to "{target_name}"'
         self._push_people_undo(lbl, faces_before=faces_before, lock_before=lock_before)
         self.people_faces_view.clear_selection()
-        self._refresh_nav_badges()
-        self._render_people_page(reset_scroll=False)
+        if self.selected_people_pid:
+            self._refresh_people_after_face_action(self.selected_people_pid)
+        else:
+            self._refresh_nav_badges()
+            self._render_people_page(reset_scroll=False)
         self.statusBar().showMessage(f'{lbl}.', 4000)
 
     def _ignore_single_face(self, item):
@@ -8707,8 +8818,11 @@ class PhotoShelfWindow(QMainWindow):
         lbl = f'Ignored {fmt_num(len(targets))} face(s)'
         self._push_people_undo(lbl, faces_before=faces_before, lock_before=lock_before)
         self.people_faces_view.clear_selection()
-        self._refresh_nav_badges()
-        self._render_people_page(reset_scroll=False)
+        if self.selected_people_pid:
+            self._refresh_people_after_face_action(self.selected_people_pid)
+        else:
+            self._refresh_nav_badges()
+            self._render_people_page(reset_scroll=False)
         self.statusBar().showMessage(f'{lbl}.', 3000)
 
     def _set_people_filter(self, k):
