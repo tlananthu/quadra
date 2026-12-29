@@ -175,7 +175,7 @@ except ImportError:
     pdfium = None
     HAS_PDFIUM = False
 
-APP_VERSION = 'v28 Qt'
+APP_VERSION = 'v29 Qt'
 IMAGE_EXTS = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif', 'tif', 'tiff'}
 VIDEO_EXTS = {'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', '3gp', 'mts', 'm2ts'}
 PDF_EXTS = {'pdf'}
@@ -622,6 +622,100 @@ def is_photo_before_dob(date_taken_ms, dob_str):
     if photo_ymd is None:
         return False
     return photo_ymd < dob_ymd
+
+
+DEFAULT_EDIT_RECIPE = {
+    'brightness': 0,   # -100..+100
+    'contrast': 0,     # -100..+100
+    'saturation': 0,   # -100..+100
+    'warmth': 0,       # -100..+100
+    'rotate': 0,       # 0, 90, 180, 270
+    'flipH': False,
+}
+
+
+def parse_edit_recipe(val):
+    d = dict(DEFAULT_EDIT_RECIPE)
+    if not val:
+        return d
+    try:
+        raw = json.loads(val) if isinstance(val, str) else val
+        if isinstance(raw, dict):
+            for k in ('brightness', 'contrast', 'saturation', 'warmth'):
+                if k in raw:
+                    d[k] = max(-100, min(100, int(raw[k] or 0)))
+            if 'rotate' in raw:
+                r = int(raw['rotate'] or 0) % 360
+                d['rotate'] = r if r in (0, 90, 180, 270) else 0
+            if 'flipH' in raw:
+                d['flipH'] = bool(raw['flipH'])
+    except Exception:
+        pass
+    return d
+
+
+def has_edit_recipe(recipe):
+    if not recipe:
+        return False
+    return (
+        int(recipe.get('brightness') or 0) != 0
+        or int(recipe.get('contrast') or 0) != 0
+        or int(recipe.get('saturation') or 0) != 0
+        or int(recipe.get('warmth') or 0) != 0
+        or int(recipe.get('rotate') or 0) != 0
+        or bool(recipe.get('flipH'))
+    )
+
+
+def apply_edit_recipe_to_qimage(qimg, recipe):
+    '''Apply non-destructive Picasa-style edits to a QImage in memory (original file untouched).'''
+    if qimg is None or qimg.isNull() or not has_edit_recipe(recipe):
+        return qimg
+    img = qimg.copy()
+    rot = int(recipe.get('rotate') or 0) % 360
+    flip_h = bool(recipe.get('flipH'))
+    if rot or flip_h:
+        from PySide6.QtGui import QTransform
+        tr = QTransform()
+        if rot:
+            tr.rotate(rot)
+        if flip_h:
+            tr.scale(-1.0, 1.0)
+        img = img.transformed(tr, Qt.TransformationMode.SmoothTransformation)
+
+    br = int(recipe.get('brightness') or 0) / 100.0
+    ct = int(recipe.get('contrast') or 0) / 100.0
+    sa = int(recipe.get('saturation') or 0) / 100.0
+    wm = int(recipe.get('warmth') or 0) / 100.0
+    if br == 0 and ct == 0 and sa == 0 and wm == 0:
+        return img
+
+    if np is not None:
+        try:
+            argb = img.convertToFormat(QImage.Format.Format_ARGB32)
+            h, w = argb.height(), argb.width()
+            ptr = argb.constBits()
+            arr = np.frombuffer(ptr, dtype=np.uint8).reshape((h, w, 4)).copy()
+            rgb = arr[:, :, :3].astype(np.float32)
+            # In ARGB32 little-endian, channels are B, G, R
+            if br != 0:
+                rgb += br * 95.0
+            if ct != 0:
+                factor = (1.0 + ct * 0.85) if ct >= 0 else max(0.25, 1.0 + ct * 0.75)
+                rgb = (rgb - 127.5) * factor + 127.5
+            if sa != 0:
+                lum = 0.114 * rgb[:, :, 0] + 0.587 * rgb[:, :, 1] + 0.299 * rgb[:, :, 2]
+                s_fac = max(0.0, 1.0 + sa * 1.2)
+                rgb = lum[:, :, None] + (rgb - lum[:, :, None]) * s_fac
+            if wm != 0:
+                rgb[:, :, 2] += wm * 28.0   # R
+                rgb[:, :, 0] -= wm * 28.0   # B
+            arr[:, :, :3] = np.clip(rgb, 0, 255).astype(np.uint8)
+            out = QImage(arr.tobytes(), w, h, w * 4, QImage.Format.Format_ARGB32).copy()
+            return out
+        except Exception:
+            pass
+    return img
 
 
 def parse_json_list(val):
@@ -1383,6 +1477,9 @@ def init_db():
             conn.execute("ALTER TABLE faces ADD COLUMN confirmed INTEGER DEFAULT 1")
         if 'rejectedPids' not in fcols:
             conn.execute("ALTER TABLE faces ADD COLUMN rejectedPids TEXT DEFAULT '[]'")
+        f_cols_check = {r['name'] for r in conn.execute('PRAGMA table_info(files)').fetchall()}
+        if 'editRecipe' not in f_cols_check:
+            conn.execute("ALTER TABLE files ADD COLUMN editRecipe TEXT DEFAULT '{}'")
 
 
 # ==================== FAST ASYNC THUMBNAIL CACHE ====================
@@ -2177,13 +2274,21 @@ class FaceScanWorker(QThread):
             if self._cancel:
                 break
             fp = os.path.normpath(os.path.join(r['rootPath'], r['relPath']))
-            if not os.path.isfile(fp):
-                continue
+            used_offline_thumb = False
+            if os.path.isfile(fp):
+                decode_src = fp
+            else:
+                tp_fb = thumb_path_for(r['id'])
+                if os.path.isfile(tp_fb):
+                    decode_src = tp_fb
+                    used_offline_thumb = True
+                else:
+                    continue
             if self.max_mb > 0 and (r['size'] or 0) > self.max_mb * 1024 * 1024:
                 done_files_buf.append((r['id'],))
                 continue
             try:
-                with Image.open(fp) as pil_im:
+                with Image.open(decode_src) as pil_im:
                     pil_im = ImageOps.exif_transpose(pil_im)
                     if pil_im.mode != 'RGB':
                         pil_im = pil_im.convert('RGB')
@@ -2280,9 +2385,10 @@ class FaceScanWorker(QThread):
             if idx == 1 or idx == total or (now - last_emit) >= 0.2:
                 last_emit = now
                 tpath = thumb_path_for(r['id'])
+                off_lbl = ' · offline thumb' if used_offline_thumb else ''
                 self.progress.emit(
                     'Scanning Faces (AI)',
-                    f'{fmt_num(idx)} / {fmt_num(total)} · +{fmt_num(found_faces)} faces · {r["name"]}',
+                    f'{fmt_num(idx)} / {fmt_num(total)} · +{fmt_num(found_faces)} faces{off_lbl} · {r["name"]}',
                     idx, total, tpath if os.path.exists(tpath) else ''
                 )
 
@@ -5776,6 +5882,7 @@ class InlinePhotoViewer(QWidget):
         self.idx = 0
         self.zoom = 1.0
         self.orig_pm = None
+        self.edit_recipe = dict(DEFAULT_EDIT_RECIPE)
         self.dirty = False
         self._full_cache = OrderedDict()
         self._pending_decode = set()
@@ -5816,6 +5923,10 @@ class InlinePhotoViewer(QWidget):
         self.btn_loc = QPushButton('📍 Location')
         self.btn_loc.setToolTip('Edit photo location metadata (keeps original file dates untouched)')
         self.btn_loc.clicked.connect(self._edit_location)
+        self.btn_edit = QPushButton('🎛 Edit')
+        self.btn_edit.setCheckable(True)
+        self.btn_edit.setToolTip('Non-destructive Picasa-style edits (Brightness, Contrast, Saturation, Warmth, Rotate)')
+        self.btn_edit.toggled.connect(self._on_edit_panel_toggled)
         self.btn_hide = QPushButton('Hide')
         self.btn_hide.clicked.connect(self._toggle_hide)
         self.btn_zout = QPushButton('−')
@@ -5837,7 +5948,7 @@ class InlinePhotoViewer(QWidget):
         self.btn_trash.setObjectName('dangerBtn')
         self.btn_trash.clicked.connect(self._trash_current)
 
-        for w in (self.btn_fav, self.btn_tags, self.btn_albums, self.btn_loc, self.btn_hide, self.btn_zout,
+        for w in (self.btn_fav, self.btn_tags, self.btn_albums, self.btn_loc, self.btn_edit, self.btn_hide, self.btn_zout,
                   self.btn_zreset, self.btn_zin, self.btn_explorer, self.btn_info, self.btn_trash):
             bar_lay.addWidget(w)
         root_lay.addWidget(bar)
@@ -5920,6 +6031,65 @@ class InlinePhotoViewer(QWidget):
 
         info_lay.addStretch(1)
         body.addWidget(self.info_panel)
+
+        # Non-destructive Picasa-style Edit Panel (right edge, hidden until toggled)
+        self.edit_panel = QFrame()
+        self.edit_panel.setObjectName('lbInfoPanel')
+        self.edit_panel.setFixedWidth(300)
+        self.edit_panel.setVisible(False)
+        el = QVBoxLayout(self.edit_panel)
+        el.setContentsMargins(14, 14, 14, 14)
+        el.setSpacing(10)
+        el.addWidget(QLabel('<b style="font-size:14px;">🎛 Non-Destructive Edits</b>'))
+        el.addWidget(QLabel('<span style="color:#98a2b3;font-size:11.5px;">Saved as a recipe in SQLite — original file & dates stay untouched.</span>'))
+
+        self._edit_sliders = {}
+        self._edit_val_labels = {}
+        for key, lbl_txt in [
+            ('brightness', 'Brightness'),
+            ('contrast', 'Contrast'),
+            ('saturation', 'Saturation'),
+            ('warmth', 'Warmth'),
+        ]:
+            top_r = QHBoxLayout()
+            top_r.addWidget(QLabel(lbl_txt), 1)
+            vlbl = QLabel('0')
+            vlbl.setStyleSheet('color:#98a2b3;font-size:11.5px;')
+            top_r.addWidget(vlbl)
+            el.addLayout(top_r)
+            sl = QSlider(Qt.Orientation.Horizontal)
+            sl.setRange(-100, 100)
+            sl.setValue(0)
+            sl.valueChanged.connect(lambda val, k=key: self._on_edit_slider_changed(k, val))
+            el.addWidget(sl)
+            self._edit_sliders[key] = sl
+            self._edit_val_labels[key] = vlbl
+
+        rot_row = QHBoxLayout()
+        rot_row.setSpacing(6)
+        b_rot_l = QPushButton('↺ -90°')
+        b_rot_l.clicked.connect(lambda: self._rotate_recipe(-90))
+        b_rot_r = QPushButton('↻ +90°')
+        b_rot_r.clicked.connect(lambda: self._rotate_recipe(90))
+        b_flip = QPushButton('⇄ Flip H')
+        b_flip.clicked.connect(self._toggle_flip_h)
+        rot_row.addWidget(b_rot_l)
+        rot_row.addWidget(b_rot_r)
+        rot_row.addWidget(b_flip)
+        el.addLayout(rot_row)
+
+        act_row = QHBoxLayout()
+        act_row.setSpacing(6)
+        b_reset = QPushButton('Reset')
+        b_reset.clicked.connect(self._reset_edit_recipe)
+        b_save_ed = QPushButton('Save Recipe')
+        b_save_ed.setObjectName('primaryBtn')
+        b_save_ed.clicked.connect(self._save_edit_recipe)
+        act_row.addWidget(b_reset)
+        act_row.addWidget(b_save_ed, 1)
+        el.addLayout(act_row)
+        el.addStretch(1)
+        body.addWidget(self.edit_panel)
         root_lay.addLayout(body, 1)
 
         # Scoped shortcuts so they only trigger while the inline photo viewer is active
@@ -5988,12 +6158,63 @@ class InlinePhotoViewer(QWidget):
         if vp.width() < 20 or vp.height() < 20:
             QTimer.singleShot(20, self._render_pixmap)
             return
+        base_qimg = self.orig_pm.toImage()
+        edited_qimg = apply_edit_recipe_to_qimage(base_qimg, self.edit_recipe)
+        pm = QPixmap.fromImage(edited_qimg)
         if abs(self.zoom - 1.0) < 0.01:
-            scaled = self.orig_pm.scaled(vp - QSize(16, 16), Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            scaled = pm.scaled(vp - QSize(16, 16), Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
         else:
-            target = QSize(int(self.orig_pm.width() * self.zoom), int(self.orig_pm.height() * self.zoom))
-            scaled = self.orig_pm.scaled(target, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            target = QSize(int(pm.width() * self.zoom), int(pm.height() * self.zoom))
+            scaled = pm.scaled(target, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
         self.lbl_img.setPixmap(scaled)
+
+    def _sync_edit_controls(self):
+        for k, sl in self._edit_sliders.items():
+            val = int(self.edit_recipe.get(k) or 0)
+            sl.blockSignals(True)
+            sl.setValue(val)
+            sl.blockSignals(False)
+            self._edit_val_labels[k].setText(f'{val:+d}' if val else '0')
+        self.btn_edit.setText('🎛 Edit*' if has_edit_recipe(self.edit_recipe) else '🎛 Edit')
+
+    def _on_edit_panel_toggled(self, on):
+        self.edit_panel.setVisible(on)
+        if on:
+            self.info_panel.setVisible(False)
+            self.btn_info.setChecked(False)
+
+    def _on_edit_slider_changed(self, key, val):
+        self.edit_recipe[key] = int(val)
+        self._edit_val_labels[key].setText(f'{val:+d}' if val else '0')
+        self.btn_edit.setText('🎛 Edit*' if has_edit_recipe(self.edit_recipe) else '🎛 Edit')
+        self._render_pixmap()
+
+    def _rotate_recipe(self, delta_deg):
+        cur = int(self.edit_recipe.get('rotate') or 0)
+        self.edit_recipe['rotate'] = (cur + delta_deg) % 360
+        self.btn_edit.setText('🎛 Edit*' if has_edit_recipe(self.edit_recipe) else '🎛 Edit')
+        self._render_pixmap()
+
+    def _toggle_flip_h(self):
+        self.edit_recipe['flipH'] = not bool(self.edit_recipe.get('flipH'))
+        self.btn_edit.setText('🎛 Edit*' if has_edit_recipe(self.edit_recipe) else '🎛 Edit')
+        self._render_pixmap()
+
+    def _reset_edit_recipe(self):
+        self.edit_recipe = dict(DEFAULT_EDIT_RECIPE)
+        self._sync_edit_controls()
+        self._render_pixmap()
+
+    def _save_edit_recipe(self):
+        rec = self._current()
+        if not rec:
+            return
+        recipe_json = json.dumps(self.edit_recipe)
+        rec['editRecipe'] = recipe_json
+        with get_db() as conn:
+            conn.execute('UPDATE files SET editRecipe = ? WHERE id = ?', (recipe_json, rec['id']))
+        self.dirty = True
+        self.main_win.statusBar().showMessage('Saved non-destructive edit recipe (original file untouched).', 3500)
 
     def _load_current(self):
         rec = self._current()
@@ -6049,6 +6270,10 @@ class InlinePhotoViewer(QWidget):
                 self.lbl_img.setPixmap(QPixmap())
                 self.lbl_img.setText('Original drive is offline.')
 
+        self.edit_recipe = parse_edit_recipe(rec.get('editRecipe'))
+        self._sync_edit_controls()
+        if self.orig_pm is not None and not self.orig_pm.isNull():
+            self._render_pixmap()
         self._refresh_info(rec)
 
     def _request_decode(self, file_id, full_path):
@@ -7144,7 +7369,11 @@ class PhotoShelfWindow(QMainWindow):
             if entry['created_pids']:
                 conn.executemany('DELETE FROM people WHERE personId = ?', [(pid,) for pid in entry['created_pids']])
 
+        left_sb = self.people_list_view.verticalScrollBar()
+        prev_left_scroll = left_sb.value()
         self._reload_people_from_db()
+        self._people_act_cache = None
+        self._people_ign_cache = None
         self.people_filter = entry['people_filter']
         self.people_sort_by = entry.get('people_sort_by', 'count')
         self.people_right_filter = entry.get('people_right_filter', 'all')
@@ -7153,7 +7382,8 @@ class PhotoShelfWindow(QMainWindow):
         self.people_faces_view.clear_selection()
         self._refresh_nav_badges()
         if self.current_view == 'people':
-            self._render_people_page(reset_scroll=False)
+            self._refresh_people_split_list(reset_right_scroll=False)
+            left_sb.setValue(min(prev_left_scroll, left_sb.maximum()))
         else:
             self.refresh_view(reset_scroll=False)
         self._sync_undo_toast(show=bool(self._people_undo_stack))
@@ -8977,9 +9207,9 @@ class PhotoShelfWindow(QMainWindow):
         source_ids = [p for p in source_ids if p in self.people_by_id]
         if not source_ids:
             return
-        entries = self._active_people_entries(with_centroids=True)
-        src_entry = next((e for e in entries if e['person']['personId'] == source_ids[0]), None)
-        src_vec = src_entry.get('centroid') if src_entry else None
+        # Fast open: reuse cached active people entries without N separate SQLite embedding queries
+        entries = getattr(self, '_people_act_cache', None) or self._active_people_entries(with_centroids=False)
+        src_vec = None
         if len(source_ids) == 1:
             title = f'Merge "{self.people_by_id[source_ids[0]]["name"]}" Into...'
         else:
