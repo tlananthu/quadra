@@ -125,6 +125,7 @@ class PhotoShelfBackend:
         self.sessions = set()
         self.undo_stack = []
         self.lock = threading.RLock()
+        self.write_lock = threading.Lock()
 
         self.job_lock = threading.Lock()
         self.job = {
@@ -604,6 +605,39 @@ class PhotoShelfBackend:
                 conn.executemany('DELETE FROM people WHERE personId = ?', [(pid,) for pid in entry['created_pids']])
         return {'ok': True, 'undid': entry['label']}
 
+    def execute_action(self, op, payload):
+        p = payload or {}
+        if op == 'confirm':
+            return self.confirm_faces(p.get('faceIds') or [])
+        if op == 'reject':
+            return self.reject_faces(p.get('faceIds') or [], from_pid=p.get('fromPid'))
+        if op == 'reassign':
+            return self.reassign_faces(
+                p.get('faceIds') or [],
+                target_pid=p.get('targetPid'),
+                new_person_name=p.get('newPersonName') or '',
+            )
+        if op == 'rename':
+            return self.rename_person(p.get('personId'), p.get('name'), p.get('dob'))
+        if op == 'merge':
+            return self.merge_people(p.get('sourcePid'), p.get('targetPid'))
+        if op == 'ignore':
+            return self.set_person_ignored(p.get('personId'), ignored=bool(p.get('ignored', True)))
+        return {'ok': False, 'error': f'Unknown action op: {op}'}
+
+    def execute_action_batch(self, actions):
+        results = []
+        with self.write_lock:
+            for act in (actions or []):
+                op = (act or {}).get('op') or ''
+                payload = (act or {}).get('payload') or {}
+                try:
+                    res = self.execute_action(op, payload)
+                except Exception as e:
+                    res = {'ok': False, 'error': str(e)}
+                results.append({'id': (act or {}).get('id'), 'op': op, **res})
+        return {'ok': True, 'results': results, 'stats': self.get_stats()}
+
     def start_suggest_job(self, target_pid=None, threshold=0.38):
         if np is None:
             return {'ok': False, 'error': 'numpy is required for face suggestions'}
@@ -855,24 +889,33 @@ def make_handler(backend):
             if not self._is_authed():
                 return self._send_json({'ok': False, 'error': 'Unauthorized'}, status=401)
 
+            if path == '/api/actions/batch':
+                return self._send_json(backend.execute_action_batch(body.get('actions') or []))
             if path == '/api/faces/confirm':
-                return self._send_json(backend.confirm_faces(body.get('faceIds') or []))
+                with backend.write_lock:
+                    return self._send_json(backend.confirm_faces(body.get('faceIds') or []))
             if path == '/api/faces/reject':
-                return self._send_json(backend.reject_faces(body.get('faceIds') or [], from_pid=body.get('fromPid')))
+                with backend.write_lock:
+                    return self._send_json(backend.reject_faces(body.get('faceIds') or [], from_pid=body.get('fromPid')))
             if path == '/api/faces/reassign':
-                return self._send_json(backend.reassign_faces(
-                    body.get('faceIds') or [],
-                    target_pid=body.get('targetPid'),
-                    new_person_name=body.get('newPersonName') or '',
-                ))
+                with backend.write_lock:
+                    return self._send_json(backend.reassign_faces(
+                        body.get('faceIds') or [],
+                        target_pid=body.get('targetPid'),
+                        new_person_name=body.get('newPersonName') or '',
+                    ))
             if path == '/api/people/rename':
-                return self._send_json(backend.rename_person(body.get('personId'), body.get('name'), body.get('dob')))
+                with backend.write_lock:
+                    return self._send_json(backend.rename_person(body.get('personId'), body.get('name'), body.get('dob')))
             if path == '/api/people/merge':
-                return self._send_json(backend.merge_people(body.get('sourcePid'), body.get('targetPid')))
+                with backend.write_lock:
+                    return self._send_json(backend.merge_people(body.get('sourcePid'), body.get('targetPid')))
             if path == '/api/people/ignore':
-                return self._send_json(backend.set_person_ignored(body.get('personId'), ignored=bool(body.get('ignored', True))))
+                with backend.write_lock:
+                    return self._send_json(backend.set_person_ignored(body.get('personId'), ignored=bool(body.get('ignored', True))))
             if path == '/api/undo':
-                return self._send_json(backend.undo())
+                with backend.write_lock:
+                    return self._send_json(backend.undo())
             if path == '/api/jobs/suggest':
                 return self._send_json(backend.start_suggest_job(target_pid=body.get('targetPid')))
             if path == '/api/jobs/cancel':

@@ -75,6 +75,13 @@
   }
   .brand { font-weight: 700; font-size: 15.5px; display: flex; align-items: center; gap: 8px; }
   .pill { font-size: 11px; padding: 2px 8px; border-radius: 10px; background: var(--accent-bg); color: var(--accent); font-weight: 600; }
+  .sync-pill {
+    font-size: 11.5px; padding: 3px 10px; border-radius: 12px; font-weight: 600;
+    border: 1px solid var(--border); background: var(--card); color: var(--green);
+    cursor: default; white-space: nowrap;
+  }
+  .sync-pill.syncing { color: var(--accent); border-color: var(--accent); background: var(--accent-bg); }
+  .sync-pill.error { color: var(--amber); border-color: var(--amber); background: var(--amber-bg); cursor: pointer; }
   .topbar .stats { color: var(--sub); font-size: 12px; margin-left: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .topbar .spacer { flex: 1; }
   #btnMenu { display: none; }
@@ -233,6 +240,7 @@
     <div class="brand">🖼 PhotoShelf <span class="pill">LAN</span></div>
     <div class="stats" id="topStats">Loading...</div>
     <div class="spacer"></div>
+    <span id="syncPill" class="sync-pill" onclick="retryQueueIfError()" title="Server sync queue status">● Synced</span>
     <button class="tonal" onclick="runSuggestJob(null)" title="Find face suggestions across all named people">? Find Suggestions</button>
   </div>
 
@@ -336,6 +344,14 @@ const state = {
   pickerCallback: null,
   pickerExclude: null,
   jobTimer: null,
+  // Async Action Queue & Prefetch Cache
+  actionQueue: [],
+  inFlightCount: 0,
+  draining: false,
+  queueError: false,
+  nextActionId: 1,
+  facesCache: new Map(), // key: `${pid}|${mode}` -> response payload
+  lastStats: null,
 };
 
 async function api(url, opts = {}) {
@@ -353,6 +369,117 @@ async function api(url, opts = {}) {
 }
 
 function fmtNum(n) { return Number(n || 0).toLocaleString('en-IN'); }
+
+function updateSyncPill() {
+  const el = document.getElementById('syncPill');
+  if (!el) return;
+  const totalPending = state.actionQueue.length + state.inFlightCount;
+  el.classList.remove('syncing', 'error');
+  if (state.queueError && totalPending > 0) {
+    el.classList.add('error');
+    el.textContent = `⚠ ${totalPending} pending · Retry`;
+  } else if (totalPending > 0) {
+    el.classList.add('syncing');
+    el.textContent = `↻ Syncing ${totalPending}...`;
+  } else {
+    el.textContent = '● Synced';
+  }
+}
+
+function enqueueAction(op, payload, label) {
+  state.actionQueue.push({
+    id: state.nextActionId++,
+    op,
+    payload,
+    label: label || op,
+  });
+  state.queueError = false;
+  // Show optimistic undo toast immediately
+  const toast = document.getElementById('undoToast');
+  document.getElementById('undoMsg').textContent = label || op;
+  toast.style.display = 'flex';
+  updateSyncPill();
+  drainQueue();
+}
+
+async function drainQueue() {
+  if (state.draining) return;
+  if (!state.actionQueue.length) {
+    updateSyncPill();
+    return;
+  }
+  state.draining = true;
+  state.queueError = false;
+  while (state.actionQueue.length > 0) {
+    // Batch up to 12 queued actions in a single round-trip
+    const batch = state.actionQueue.splice(0, 12);
+    state.inFlightCount = batch.length;
+    updateSyncPill();
+    try {
+      const res = await api('/api/actions/batch', {
+        method: 'POST',
+        body: JSON.stringify({ actions: batch.map(a => ({ id: a.id, op: a.op, payload: a.payload })) }),
+      });
+      state.inFlightCount = 0;
+      if (res && res.stats) applyStatsToUI(res.stats);
+      updateSyncPill();
+    } catch (err) {
+      // Put batch back at the front in FIFO order and retry shortly
+      state.inFlightCount = 0;
+      state.actionQueue.unshift(...batch);
+      state.queueError = true;
+      updateSyncPill();
+      state.draining = false;
+      setTimeout(() => { if (state.actionQueue.length) drainQueue(); }, 3500);
+      return;
+    }
+  }
+  state.draining = false;
+  updateSyncPill();
+}
+
+function retryQueueIfError() {
+  if (state.actionQueue.length && !state.draining) drainQueue();
+}
+
+async function waitForQueueEmpty() {
+  if (!state.draining && state.actionQueue.length) drainQueue();
+  let guard = 0;
+  while ((state.draining || state.actionQueue.length > 0) && guard < 120) {
+    await new Promise(r => setTimeout(r, 50));
+    guard++;
+  }
+}
+
+window.addEventListener('beforeunload', e => {
+  if (state.actionQueue.length > 0 || state.inFlightCount > 0) {
+    e.preventDefault();
+    e.returnValue = '';
+  }
+});
+
+function invalidateFaceCache(pid = null) {
+  if (!pid) { state.facesCache.clear(); return; }
+  for (const k of [...state.facesCache.keys()]) {
+    if (k.startsWith(pid + '|')) state.facesCache.delete(k);
+  }
+}
+
+async function prefetchNextPerson(curPid) {
+  const nxt = _nextPidAfter(curPid);
+  if (!nxt) return;
+  const key = `${nxt}|${state.rightMode}`;
+  if (state.facesCache.has(key)) return;
+  try {
+    const qs = new URLSearchParams({ mode: state.rightMode, page: '1', limit: '120' });
+    const data = await api(`/api/people/${encodeURIComponent(nxt)}/faces?${qs}`);
+    state.facesCache.set(key, data);
+    if (state.facesCache.size > 12) {
+      const firstKey = state.facesCache.keys().next().value;
+      state.facesCache.delete(firstKey);
+    }
+  } catch (_) {}
+}
 
 async function checkAuth() {
   const st = await fetch('/api/auth/status', { credentials: 'same-origin' }).then(r => r.json());
@@ -391,8 +518,8 @@ async function initApp() {
   await loadPeople(true);
 }
 
-async function refreshStats() {
-  const st = await api('/api/stats');
+function applyStatsToUI(st) {
+  state.lastStats = st;
   document.getElementById('topStats').textContent =
     `${fmtNum(st.totalFiles)} items · ${fmtNum(st.peopleCount)} people · ${fmtNum(st.totalFaces)} faces` +
     (st.suggestedFaces ? ` · ?${fmtNum(st.suggestedFaces)} to review` : '');
@@ -400,7 +527,7 @@ async function refreshStats() {
   if (st.undoDepth > 0) {
     document.getElementById('undoMsg').textContent = st.undoLabel;
     toast.style.display = 'flex';
-  } else {
+  } else if (state.actionQueue.length === 0 && state.inFlightCount === 0) {
     toast.style.display = 'none';
   }
   const jb = document.getElementById('jobBanner');
@@ -415,6 +542,11 @@ async function refreshStats() {
   }
 }
 
+async function refreshStats() {
+  const st = await api('/api/stats');
+  applyStatsToUI(st);
+}
+
 async function pollJob() {
   const st = await api('/api/stats');
   const jb = document.getElementById('jobBanner');
@@ -425,6 +557,7 @@ async function pollJob() {
   } else {
     jb.style.display = 'none';
     if (state.jobTimer) { clearInterval(state.jobTimer); state.jobTimer = null; }
+    invalidateFaceCache();
     await loadPeople(true);
     if (state.selectedPid) await loadPersonFaces(state.selectedPid, true);
   }
@@ -480,7 +613,23 @@ async function loadPeople(reset = false) {
   renderPeopleList();
   if (reset && state.people.length > 0 && (!state.selectedPid || !state.people.some(p => p.personId === state.selectedPid))) {
     selectPerson(state.people[0].personId);
+  } else if (reset && state.people.length === 0) {
+    _renderEmptyRight();
   }
+}
+
+function _renderEmptyRight() {
+  state.selectedPid = null;
+  state.currentPerson = null;
+  state.faces = [];
+  document.getElementById('prName').textContent = state.filter === 'suggested' ? 'All caught up!' : 'No people found';
+  document.getElementById('prSub').textContent = state.filter === 'suggested'
+    ? 'No more people waiting for review.'
+    : 'Adjust your filter or search on the left.';
+  document.getElementById('rhActions').innerHTML = '';
+  document.getElementById('sugToggle').style.display = 'none';
+  document.getElementById('facesGrid').innerHTML = '';
+  document.getElementById('facesMore').innerHTML = '';
 }
 
 function renderPeopleList() {
@@ -511,6 +660,7 @@ async function selectPerson(pid) {
   document.getElementById('sidebar').classList.remove('open');
   renderPeopleList();
   await loadPersonFaces(pid, true);
+  prefetchNextPerson(pid);
 }
 
 function setRightMode(m) {
@@ -521,9 +671,23 @@ function setRightMode(m) {
 
 async function loadPersonFaces(pid, reset = false) {
   if (!pid) return;
+  const cacheKey = `${pid}|${state.rightMode}`;
+  if (reset && state.facesCache.has(cacheKey)) {
+    const cached = state.facesCache.get(cacheKey);
+    state.facesPage = 1;
+    state.currentPerson = cached.person;
+    state.faces = cached.items.slice();
+    state.facesHasMore = cached.hasMore;
+    renderRightHeader();
+    renderFacesGrid();
+    document.getElementById('facesScroll').scrollTop = 0;
+    return;
+  }
   if (reset) { state.facesPage = 1; state.faces = []; }
   const qs = new URLSearchParams({ mode: state.rightMode, page: String(state.facesPage), limit: '120' });
   const data = await api(`/api/people/${encodeURIComponent(pid)}/faces?${qs}`);
+  if (pid !== state.selectedPid) return; // user already switched away
+  if (reset) state.facesCache.set(cacheKey, data);
   state.currentPerson = data.person;
   state.faces = reset ? data.items : state.faces.concat(data.items);
   state.facesHasMore = data.hasMore;
@@ -660,85 +824,191 @@ function _nextPidAfter(curPid) {
   return null;
 }
 
-async function _advanceToNextPerson(prevPid) {
-  const preferredNext = _nextPidAfter(prevPid);
-  await refreshStats();
-  await loadPeople(true);
+function _optimisticAdvancePerson(prevPid, removeFromSidebar = false) {
+  const nextPid = _nextPidAfter(prevPid);
+  if (removeFromSidebar) {
+    state.people = state.people.filter(p => p.personId !== prevPid);
+    if (state.filter === 'suggested' && state.peopleCounts.suggested > 0) {
+      state.peopleCounts.suggested--;
+    }
+    renderChips();
+  }
+  renderPeopleList();
   if (!state.people.length) {
-    state.selectedPid = null;
-    state.currentPerson = null;
-    state.faces = [];
-    document.getElementById('prName').textContent = 'All caught up!';
-    document.getElementById('prSub').textContent = 'No more people waiting for review.';
-    document.getElementById('rhActions').innerHTML = '';
-    document.getElementById('sugToggle').style.display = 'none';
-    document.getElementById('facesGrid').innerHTML = '';
-    document.getElementById('facesMore').innerHTML = '';
+    _renderEmptyRight();
     return;
   }
-  const target = (preferredNext && state.people.some(p => p.personId === preferredNext))
-    ? preferredNext
+  const target = (nextPid && state.people.some(p => p.personId === nextPid))
+    ? nextPid
     : state.people[0].personId;
-  await selectPerson(target);
+  selectPerson(target);
 }
 
-async function confirmFaces(fids, advancePerson = false) {
+// ---------- OPTIMISTIC INSTANT MUTATIONS (DECOUPLED FROM SERVER) ----------
+function confirmFaces(fids, advancePerson = false) {
   const prevPid = state.selectedPid;
-  await api('/api/faces/confirm', { method: 'POST', body: JSON.stringify({ faceIds: fids }) });
+  const fidSet = new Set(fids);
+  if (!fidSet.size) return;
+
+  // 1. Enqueue async server call (non-blocking)
+  enqueueAction('confirm', { faceIds: fids }, `Confirmed ${fids.length} face(s)`);
+  invalidateFaceCache(prevPid);
+
+  // 2. Apply optimistic local state update immediately (0ms)
   state.selectedFaces.clear();
-  const remainingSug = state.faces.filter(f => !f.confirmed && !fids.includes(f.faceId)).length;
-  if (advancePerson || (state.filter === 'suggested' && remainingSug === 0 && !state.facesHasMore)) {
-    await _advanceToNextPerson(prevPid);
+  let newlyConfirmed = 0;
+  for (const f of state.faces) {
+    if (fidSet.has(f.faceId) && !f.confirmed) {
+      f.confirmed = true;
+      newlyConfirmed++;
+    }
+  }
+  if (state.rightMode === 'suggested') {
+    state.faces = state.faces.filter(f => !fidSet.has(f.faceId));
+  }
+  if (state.currentPerson) {
+    state.currentPerson.confirmedCount += newlyConfirmed;
+    state.currentPerson.suggestedCount = Math.max(0, state.currentPerson.suggestedCount - newlyConfirmed);
+  }
+  const pRow = state.people.find(p => p.personId === prevPid);
+  if (pRow) {
+    pRow.confirmedCount += newlyConfirmed;
+    pRow.suggestedCount = Math.max(0, pRow.suggestedCount - newlyConfirmed);
+  }
+
+  const remainingSug = state.currentPerson ? state.currentPerson.suggestedCount : 0;
+  if (advancePerson || (state.filter === 'suggested' && remainingSug === 0)) {
+    _optimisticAdvancePerson(prevPid, state.filter === 'suggested');
   } else {
-    await afterMutation(true);
+    renderPeopleList();
+    renderRightHeader();
+    renderFacesGrid();
   }
 }
 
-async function confirmAllSuggested() {
+function confirmAllSuggested() {
   const fids = state.faces.filter(f => !f.confirmed).map(f => f.faceId);
-  if (fids.length) await confirmFaces(fids, true);
+  if (fids.length) confirmFaces(fids, true);
 }
 
-async function rejectFaces(fids, advancePerson = false) {
+function rejectFaces(fids, advancePerson = false) {
   const prevPid = state.selectedPid;
-  await api('/api/faces/reject', { method: 'POST', body: JSON.stringify({ faceIds: fids, fromPid: state.selectedPid }) });
+  const fidSet = new Set(fids);
+  if (!fidSet.size) return;
+
+  enqueueAction('reject', { faceIds: fids, fromPid: prevPid }, `Removed ${fids.length} face(s)`);
+  invalidateFaceCache(prevPid);
+
   state.selectedFaces.clear();
-  const remainingSug = state.faces.filter(f => !f.confirmed && !fids.includes(f.faceId)).length;
-  if (advancePerson || (state.filter === 'suggested' && remainingSug === 0 && !state.facesHasMore)) {
-    await _advanceToNextPerson(prevPid);
+  let remConf = 0, remSug = 0;
+  for (const f of state.faces) {
+    if (fidSet.has(f.faceId)) {
+      if (f.confirmed) remConf++;
+      else remSug++;
+    }
+  }
+  state.faces = state.faces.filter(f => !fidSet.has(f.faceId));
+  if (state.currentPerson) {
+    state.currentPerson.confirmedCount = Math.max(0, state.currentPerson.confirmedCount - remConf);
+    state.currentPerson.suggestedCount = Math.max(0, state.currentPerson.suggestedCount - remSug);
+    state.currentPerson.totalFaces = Math.max(0, state.currentPerson.totalFaces - (remConf + remSug));
+  }
+  const pRow = state.people.find(p => p.personId === prevPid);
+  if (pRow) {
+    pRow.confirmedCount = Math.max(0, pRow.confirmedCount - remConf);
+    pRow.suggestedCount = Math.max(0, pRow.suggestedCount - remSug);
+    pRow.faceCount = Math.max(0, pRow.faceCount - (remConf + remSug));
+  }
+
+  const remainingSug = state.currentPerson ? state.currentPerson.suggestedCount : 0;
+  if (advancePerson || (state.filter === 'suggested' && remainingSug === 0)) {
+    _optimisticAdvancePerson(prevPid, state.filter === 'suggested');
   } else {
-    await afterMutation(true);
+    renderPeopleList();
+    renderRightHeader();
+    renderFacesGrid();
   }
 }
 
-async function rejectAllSuggested() {
+function rejectAllSuggested() {
   const fids = state.faces.filter(f => !f.confirmed).map(f => f.faceId);
-  if (fids.length) await rejectFaces(fids, true);
+  if (fids.length) rejectFaces(fids, true);
 }
 
-async function renamePerson() {
+function _applyOptimisticReassign(fids, targetPid, newPersonName) {
+  const prevPid = state.selectedPid;
+  const fidSet = new Set(fids);
+  if (!fidSet.size) return;
+
+  const lbl = newPersonName ? `Assigned ${fids.length} face(s) to "${newPersonName}"` : `Reassigned ${fids.length} face(s)`;
+  enqueueAction('reassign', { faceIds: fids, targetPid, newPersonName }, lbl);
+  invalidateFaceCache(prevPid);
+  if (targetPid) invalidateFaceCache(targetPid);
+
+  state.selectedFaces.clear();
+  let remConf = 0, remSug = 0;
+  for (const f of state.faces) {
+    if (fidSet.has(f.faceId)) {
+      if (f.confirmed) remConf++;
+      else remSug++;
+    }
+  }
+  state.faces = state.faces.filter(f => !fidSet.has(f.faceId));
+  if (state.currentPerson) {
+    state.currentPerson.confirmedCount = Math.max(0, state.currentPerson.confirmedCount - remConf);
+    state.currentPerson.suggestedCount = Math.max(0, state.currentPerson.suggestedCount - remSug);
+    state.currentPerson.totalFaces = Math.max(0, state.currentPerson.totalFaces - (remConf + remSug));
+  }
+  const pRow = state.people.find(p => p.personId === prevPid);
+  if (pRow) {
+    pRow.confirmedCount = Math.max(0, pRow.confirmedCount - remConf);
+    pRow.suggestedCount = Math.max(0, pRow.suggestedCount - remSug);
+  }
+  const remainingSug = state.currentPerson ? state.currentPerson.suggestedCount : 0;
+  if (state.filter === 'suggested' && remainingSug === 0) {
+    _optimisticAdvancePerson(prevPid, true);
+  } else {
+    renderPeopleList();
+    renderRightHeader();
+    renderFacesGrid();
+  }
+}
+
+function renamePerson() {
   const p = state.currentPerson;
   if (!p) return;
   const nm = prompt('Enter person name:', p.name);
   if (!nm || !nm.trim()) return;
-  await api('/api/people/rename', { method: 'POST', body: JSON.stringify({ personId: p.personId, name: nm.trim() }) });
-  await afterMutation(true);
+  const clean = nm.trim();
+  enqueueAction('rename', { personId: p.personId, name: clean }, `Renamed → "${clean}"`);
+  invalidateFaceCache(p.personId);
+  p.name = clean;
+  const pRow = state.people.find(x => x.personId === p.personId);
+  if (pRow) { pRow.name = clean; pRow.named = true; }
+  renderPeopleList();
+  renderRightHeader();
 }
 
-async function ignorePerson(ignored) {
+function ignorePerson(ignored) {
   const p = state.currentPerson;
   if (!p) return;
-  await api('/api/people/ignore', { method: 'POST', body: JSON.stringify({ personId: p.personId, ignored }) });
-  state.selectedPid = null;
-  await afterMutation(true);
+  const pid = p.personId;
+  enqueueAction('ignore', { personId: pid, ignored }, `${ignored ? 'Ignored' : 'Restored'} "${p.name}"`);
+  invalidateFaceCache(pid);
+  _optimisticAdvancePerson(pid, true);
 }
 
 async function doUndo() {
+  await waitForQueueEmpty();
   await api('/api/undo', { method: 'POST' });
-  await afterMutation(true);
+  invalidateFaceCache();
+  await refreshStats();
+  await loadPeople(true);
+  if (state.selectedPid) await loadPersonFaces(state.selectedPid, true);
 }
 
 async function runSuggestJob(targetPid) {
+  await waitForQueueEmpty();
   const res = await api('/api/jobs/suggest', { method: 'POST', body: JSON.stringify({ targetPid }) });
   if (!res.ok) { alert(res.error || 'Could not start job'); return; }
   await refreshStats();
@@ -746,12 +1016,6 @@ async function runSuggestJob(targetPid) {
 
 async function cancelJob() {
   await api('/api/jobs/cancel', { method: 'POST' });
-}
-
-async function afterMutation(reloadSidebar = false) {
-  await refreshStats();
-  if (reloadSidebar) await loadPeople(true);
-  if (state.selectedPid) await loadPersonFaces(state.selectedPid, true);
 }
 
 // Reassign / Merge Picker Modal
@@ -794,29 +1058,27 @@ async function pickerCreateNew() {
 
 function openSingleReassign(fid) {
   openPicker(async ({ targetPid, newPersonName }) => {
-    await api('/api/faces/reassign', { method: 'POST', body: JSON.stringify({ faceIds: [fid], targetPid, newPersonName }) });
-    await afterMutation(true);
+    _applyOptimisticReassign([fid], targetPid, newPersonName);
   }, state.selectedPid, 'Reassign Face To...');
 }
 
-async function selReassign({ targetPid, newPersonName }) {
-  const fids = [...state.selectedFaces];
-  await api('/api/faces/reassign', { method: 'POST', body: JSON.stringify({ faceIds: fids, targetPid, newPersonName }) });
-  state.selectedFaces.clear();
-  await afterMutation(true);
+function selReassign({ targetPid, newPersonName }) {
+  _applyOptimisticReassign([...state.selectedFaces], targetPid, newPersonName);
 }
 
-async function createNewPersonForSelected() {
+function createNewPersonForSelected() {
   const nm = prompt('Enter name for the new person:');
   if (!nm || !nm.trim()) return;
-  await selReassign({ newPersonName: nm.trim() });
+  selReassign({ newPersonName: nm.trim() });
 }
 
-async function mergeIntoSelected({ targetPid }) {
+function mergeIntoSelected({ targetPid }) {
   if (!targetPid || !state.selectedPid) return;
-  await api('/api/people/merge', { method: 'POST', body: JSON.stringify({ sourcePid: state.selectedPid, targetPid }) });
-  state.selectedPid = targetPid;
-  await afterMutation(true);
+  const srcPid = state.selectedPid;
+  enqueueAction('merge', { sourcePid: srcPid, targetPid }, 'Merged person');
+  invalidateFaceCache(srcPid);
+  invalidateFaceCache(targetPid);
+  _optimisticAdvancePerson(srcPid, true);
 }
 
 // Lightbox
@@ -844,16 +1106,16 @@ function closeLightbox() { document.getElementById('lightbox').style.display = '
 
 function openLightboxReassign(faceId, oldPid, encodedFileId) {
   openPicker(async ({ targetPid, newPersonName }) => {
-    await api('/api/faces/reassign', { method: 'POST', body: JSON.stringify({ faceIds: [faceId], targetPid, newPersonName }) });
+    _applyOptimisticReassign([faceId], targetPid, newPersonName);
+    await waitForQueueEmpty();
     await openLightbox(encodedFileId);
-    await afterMutation(true);
   }, oldPid, 'Correct Person On Photo');
 }
 
 async function rejectFromLightbox(faceId, oldPid, encodedFileId) {
-  await api('/api/faces/reject', { method: 'POST', body: JSON.stringify({ faceIds: [faceId], fromPid: oldPid }) });
+  rejectFaces([faceId], false);
+  await waitForQueueEmpty();
   await openLightbox(encodedFileId);
-  await afterMutation(true);
 }
 
 document.addEventListener('keydown', e => {
