@@ -514,8 +514,7 @@ document.getElementById('pinInput').addEventListener('keydown', e => {
 });
 
 async function initApp() {
-  await refreshStats();
-  await loadPeople(true);
+  await Promise.all([loadPeople(true), refreshStats()]);
 }
 
 function applyStatsToUI(st) {

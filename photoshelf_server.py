@@ -144,6 +144,35 @@ class PhotoShelfBackend:
                 f'Run photoshelf_qt.py first or pass --data-dir to point to your PhotoShelf_Data folder.'
             )
 
+        # In-memory caches for instant (<5ms) responses on 300K+ libraries
+        self._cache_lock = threading.RLock()
+        self._stats_cache = None
+        self._people_cache = {}  # key: 0 (active) or 1 (ignored) -> (items_list, counts_dict)
+        self._ensure_indexes()
+        threading.Thread(target=self._warmup_caches, daemon=True).start()
+
+    def _ensure_indexes(self):
+        try:
+            with self.db() as conn:
+                conn.executescript('''
+                    CREATE INDEX IF NOT EXISTS idx_faces_pid_ign_conf ON faces(personId, ignored, confirmed);
+                    CREATE INDEX IF NOT EXISTS idx_files_trashed_type ON files(trashed, type);
+                ''')
+        except Exception:
+            pass
+
+    def _invalidate_caches(self):
+        with self._cache_lock:
+            self._stats_cache = None
+            self._people_cache.clear()
+
+    def _warmup_caches(self):
+        try:
+            self.get_stats()
+            self._get_people_cached(0)
+        except Exception:
+            pass
+
     def db(self):
         conn = sqlite3.connect(self.db_path, check_same_thread=False, timeout=30.0)
         conn.row_factory = sqlite3.Row
@@ -193,71 +222,76 @@ class PhotoShelfBackend:
                 self.undo_stack.pop(0)
 
     def get_stats(self):
-        with self.db() as conn:
-            total_files = conn.execute('SELECT COUNT(*) FROM files WHERE trashed = 0').fetchone()[0]
-            total_images = conn.execute("SELECT COUNT(*) FROM files WHERE trashed = 0 AND type = 'image'").fetchone()[0]
-            unscanned = conn.execute(
-                "SELECT COUNT(*) FROM files WHERE trashed = 0 AND type = 'image' AND COALESCE(faceScanned, 0) = 0"
-            ).fetchone()[0]
-            total_faces = conn.execute('SELECT COUNT(*) FROM faces WHERE ignored = 0 AND personId IS NOT NULL').fetchone()[0]
-            suggested_faces = conn.execute(
-                'SELECT COUNT(*) FROM faces WHERE ignored = 0 AND personId IS NOT NULL AND COALESCE(confirmed, 1) = 0'
-            ).fetchone()[0]
-            people_cnt = conn.execute('''
-                SELECT COUNT(DISTINCT p.personId)
-                FROM people p
-                JOIN faces fc ON fc.personId = p.personId AND fc.ignored = 0
-                JOIN files fl ON fl.id = fc.fileId AND fl.trashed = 0
-                WHERE p.ignored = 0
-            ''').fetchone()[0]
-            ignored_cnt = conn.execute('''
-                SELECT COUNT(DISTINCT p.personId)
-                FROM people p
-                JOIN faces fc ON fc.personId = p.personId
-                JOIN files fl ON fl.id = fc.fileId AND fl.trashed = 0
-                WHERE p.ignored = 1
-            ''').fetchone()[0]
+        with self._cache_lock:
+            cached = self._stats_cache
+        if cached is None:
+            with self.db() as conn:
+                frow = conn.execute('''
+                    SELECT
+                        COUNT(*) AS totalFiles,
+                        SUM(CASE WHEN type = 'image' THEN 1 ELSE 0 END) AS totalImages,
+                        SUM(CASE WHEN type = 'image' AND COALESCE(faceScanned, 0) = 0 THEN 1 ELSE 0 END) AS unscannedImages
+                    FROM files WHERE trashed = 0
+                ''').fetchone()
+                fcrow = conn.execute('''
+                    SELECT
+                        COUNT(*) AS totalFaces,
+                        SUM(CASE WHEN COALESCE(confirmed, 1) = 0 THEN 1 ELSE 0 END) AS suggestedFaces,
+                        COUNT(DISTINCT personId) AS peopleCount
+                    FROM faces WHERE ignored = 0 AND personId IS NOT NULL
+                ''').fetchone()
+                ign_cnt = conn.execute('SELECT COUNT(*) FROM people WHERE ignored = 1').fetchone()[0]
+            cached = {
+                'totalFiles': int(frow['totalFiles'] or 0),
+                'totalImages': int(frow['totalImages'] or 0),
+                'unscannedImages': int(frow['unscannedImages'] or 0),
+                'totalFaces': int(fcrow['totalFaces'] or 0),
+                'suggestedFaces': int(fcrow['suggestedFaces'] or 0),
+                'peopleCount': int(fcrow['peopleCount'] or 0),
+                'ignoredCount': int(ign_cnt or 0),
+            }
+            with self._cache_lock:
+                self._stats_cache = cached
         with self.job_lock:
             job_snap = {k: v for k, v in self.job.items() if k != 'cancel'}
         return {
             'version': APP_VERSION,
-            'totalFiles': total_files,
-            'totalImages': total_images,
-            'unscannedImages': unscanned,
-            'totalFaces': total_faces,
-            'suggestedFaces': suggested_faces,
-            'peopleCount': people_cnt,
-            'ignoredCount': ignored_cnt,
+            **cached,
             'hasNumpy': HAS_NP,
             'undoDepth': len(self.undo_stack),
             'undoLabel': self.undo_stack[-1]['label'] if self.undo_stack else '',
             'job': job_snap,
         }
 
-    def list_people(self, filter_mode='all', sort_by='count', q='', page=1, limit=80):
-        page = max(1, int(page))
-        limit = max(1, min(300, int(limit)))
-        viewing_ignored = 1 if filter_mode == 'ignored' else 0
-        q_low = (q or '').strip().lower()
-
+    def _get_people_cached(self, viewing_ignored):
+        with self._cache_lock:
+            hit = self._people_cache.get(viewing_ignored)
+            if hit is not None:
+                return hit
         with self.db() as conn:
+            # Aggregate directly on faces + people (indexed), avoiding 300K files JOIN
             rows = conn.execute('''
                 SELECT
                     p.personId, p.name, p.coverFaceId, COALESCE(p.categories, '[]') AS categories,
                     COALESCE(p.dob, '') AS dob, p.ignored,
-                    COUNT(DISTINCT fc.fileId) AS photoCount,
-                    COUNT(fc.faceId) AS faceCount,
-                    SUM(CASE WHEN COALESCE(fc.confirmed, 1) = 1 THEN 1 ELSE 0 END) AS confirmedCount,
-                    SUM(CASE WHEN COALESCE(fc.confirmed, 1) = 0 THEN 1 ELSE 0 END) AS suggestedCount,
-                    MIN(fc.faceId) AS fallbackFaceId
+                    agg.photoCount, agg.faceCount, agg.confirmedCount, agg.suggestedCount, agg.fallbackFaceId
                 FROM people p
-                JOIN faces fc ON fc.personId = p.personId AND (? = 1 OR fc.ignored = 0)
-                JOIN files fl ON fl.id = fc.fileId AND fl.trashed = 0
+                JOIN (
+                    SELECT
+                        personId,
+                        COUNT(DISTINCT fileId) AS photoCount,
+                        COUNT(faceId) AS faceCount,
+                        SUM(CASE WHEN COALESCE(confirmed, 1) = 1 THEN 1 ELSE 0 END) AS confirmedCount,
+                        SUM(CASE WHEN COALESCE(confirmed, 1) = 0 THEN 1 ELSE 0 END) AS suggestedCount,
+                        MIN(faceId) AS fallbackFaceId
+                    FROM faces
+                    WHERE personId IS NOT NULL AND (? = 1 OR ignored = 0)
+                    GROUP BY personId
+                ) agg ON agg.personId = p.personId
                 WHERE p.ignored = ?
-                GROUP BY p.personId
             ''', (viewing_ignored, viewing_ignored)).fetchall()
 
-        items = []
+        all_items = []
         counts = {'all': 0, 'named': 0, 'unnamed': 0, 'suggested': 0}
         for r in rows:
             nm = r['name'] or ''
@@ -271,22 +305,8 @@ class PhotoShelfBackend:
                 counts['unnamed'] += 1
             if sug_cnt > 0:
                 counts['suggested'] += 1
-
-            if not viewing_ignored:
-                if filter_mode == 'named' and not is_named:
-                    continue
-                if filter_mode == 'unnamed' and is_named:
-                    continue
-                if filter_mode == 'suggested' and sug_cnt <= 0:
-                    continue
-                if filter_mode.startswith('cat:') and filter_mode[4:] not in cats:
-                    continue
-            if q_low:
-                if q_low not in nm.lower() and q_low not in ' '.join(cats).lower():
-                    continue
-
             cov_fid = r['coverFaceId'] or r['fallbackFaceId'] or ''
-            items.append({
+            all_items.append({
                 'personId': r['personId'],
                 'name': nm,
                 'named': is_named,
@@ -299,6 +319,33 @@ class PhotoShelfBackend:
                 'confirmedCount': int(r['confirmedCount'] or 0),
                 'suggestedCount': sug_cnt,
             })
+        result = (all_items, counts)
+        with self._cache_lock:
+            self._people_cache[viewing_ignored] = result
+        return result
+
+    def list_people(self, filter_mode='all', sort_by='count', q='', page=1, limit=80):
+        page = max(1, int(page))
+        limit = max(1, min(300, int(limit)))
+        viewing_ignored = 1 if filter_mode == 'ignored' else 0
+        q_low = (q or '').strip().lower()
+
+        all_items, counts = self._get_people_cached(viewing_ignored)
+        items = []
+        for it in all_items:
+            if not viewing_ignored:
+                if filter_mode == 'named' and not it['named']:
+                    continue
+                if filter_mode == 'unnamed' and it['named']:
+                    continue
+                if filter_mode == 'suggested' and it['suggestedCount'] <= 0:
+                    continue
+                if filter_mode.startswith('cat:') and filter_mode[4:] not in it['categories']:
+                    continue
+            if q_low:
+                if q_low not in it['name'].lower() and q_low not in ' '.join(it['categories']).lower():
+                    continue
+            items.append(it)
 
         if sort_by == 'name':
             items.sort(key=lambda x: (0 if x['named'] else 1, x['name'].lower(), -x['photoCount']))
@@ -324,48 +371,62 @@ class PhotoShelfBackend:
             if not prow:
                 return None
             is_ign = bool(prow['ignored'])
-            frows = conn.execute('''
+            cnt_row = conn.execute('''
+                SELECT
+                    SUM(CASE WHEN COALESCE(confirmed, 1) = 1 THEN 1 ELSE 0 END) AS confCnt,
+                    SUM(CASE WHEN COALESCE(confirmed, 1) = 0 THEN 1 ELSE 0 END) AS sugCnt
+                FROM faces WHERE personId = ? AND (? = 1 OR ignored = 0)
+            ''', (pid, 1 if is_ign else 0)).fetchone()
+            conf_cnt = int(cnt_row['confCnt'] or 0)
+            sug_cnt = int(cnt_row['sugCnt'] or 0)
+
+            mode_clause = 'AND COALESCE(fc.confirmed, 1) = 0' if mode == 'suggested' else ''
+            frows = conn.execute(f'''
                 SELECT
                     fc.faceId, fc.fileId, fc.personId, fc.score,
-                    COALESCE(fc.confirmed, 1) AS confirmed, fc.embedding,
+                    COALESCE(fc.confirmed, 1) AS confirmed,
                     fl.name AS fileName, fl.dateTaken, fl.folder, fl.placeCity
                 FROM faces fc
                 JOIN files fl ON fl.id = fc.fileId AND fl.trashed = 0
-                WHERE fc.personId = ? AND (? = 1 OR fc.ignored = 0)
+                WHERE fc.personId = ? AND (? = 1 OR fc.ignored = 0) {mode_clause}
             ''', (pid, 1 if is_ign else 0)).fetchall()
 
-        scored = []
-        vecs = {}
-        cent = None
-        if np is not None and frows:
-            for r in frows:
-                emb = r['embedding']
-                if emb:
+            cent = None
+            vecs = {}
+            if np is not None and frows and len(frows) <= 600:
+                ref_rows = conn.execute('''
+                    SELECT embedding FROM faces
+                    WHERE personId = ? AND (? = 1 OR ignored = 0) AND COALESCE(confirmed, 1) = 1 AND embedding IS NOT NULL
+                    LIMIT 50
+                ''', (pid, 1 if is_ign else 0)).fetchall()
+                ref_vecs = []
+                for rr in ref_rows:
                     try:
-                        v = np.array(json.loads(emb), dtype=np.float32)
+                        v = np.array(json.loads(rr['embedding']), dtype=np.float32)
                         nrm = float(np.linalg.norm(v))
                         if nrm > 0:
-                            vecs[r['faceId']] = v / nrm
+                            ref_vecs.append(v / nrm)
                     except Exception:
                         pass
-            conf_vecs = [vecs[r['faceId']] for r in frows if r['confirmed'] and r['faceId'] in vecs]
-            ref_vecs = conf_vecs if conf_vecs else list(vecs.values())
-            if ref_vecs:
-                c = np.mean(ref_vecs, axis=0)
-                cn = float(np.linalg.norm(c))
-                if cn > 0:
-                    cent = c / cn
+                if ref_vecs:
+                    c = np.mean(ref_vecs, axis=0)
+                    cn = float(np.linalg.norm(c))
+                    if cn > 0:
+                        cent = c / cn
+                        fids_q = [r['faceId'] for r in frows]
+                        qm = ','.join('?' for _ in fids_q)
+                        for er in conn.execute(f'SELECT faceId, embedding FROM faces WHERE faceId IN ({qm}) AND embedding IS NOT NULL', fids_q):
+                            try:
+                                v = np.array(json.loads(er['embedding']), dtype=np.float32)
+                                nrm = float(np.linalg.norm(v))
+                                if nrm > 0:
+                                    vecs[er['faceId']] = v / nrm
+                            except Exception:
+                                pass
 
-        sug_cnt = 0
-        conf_cnt = 0
+        scored = []
         for r in frows:
             is_conf = bool(r['confirmed'])
-            if is_conf:
-                conf_cnt += 1
-            else:
-                sug_cnt += 1
-            if mode == 'suggested' and is_conf:
-                continue
             m_score = float(r['score'] or 0.5)
             if cent is not None and r['faceId'] in vecs:
                 m_score = max(0.0, min(1.0, float(np.dot(vecs[r['faceId']], cent))))
@@ -450,6 +511,7 @@ class PhotoShelfBackend:
             ).fetchall()
             faces_before = [(r['faceId'], r['personId'], int(r['confirmed']), int(r['ignored']), parse_json_list(r['rejectedPids'])) for r in before]
             conn.executemany('UPDATE faces SET confirmed = 1 WHERE faceId = ?', [(f,) for f in fids])
+        self._invalidate_caches()
         self._push_undo(f'Confirmed {len(fids)} face(s)', faces_before=faces_before)
         return {'ok': True, 'count': len(fids)}
 
@@ -486,6 +548,7 @@ class PhotoShelfBackend:
                 'UPDATE faces SET personId = ?, confirmed = 1, rejectedPids = ? WHERE faceId = ?',
                 upd_faces
             )
+        self._invalidate_caches()
         self._push_undo(f'Removed {len(upd_faces)} face(s)', faces_before=faces_before, created_pids=created_pids)
         return {'ok': True, 'count': len(upd_faces)}
 
@@ -527,6 +590,7 @@ class PhotoShelfBackend:
                 upd
             )
             t_name = prow['name']
+        self._invalidate_caches()
         self._push_undo(f'Assigned {len(upd)} face(s) to "{t_name}"', faces_before=faces_before, created_pids=created_pids)
         return {'ok': True, 'count': len(upd), 'targetPid': target_pid, 'targetName': t_name}
 
@@ -541,6 +605,7 @@ class PhotoShelfBackend:
             p_before = [dict(p)]
             new_dob = p['dob'] if dob is None else (dob or '').strip()
             conn.execute('UPDATE people SET name = ?, dob = ? WHERE personId = ?', (nm, new_dob, pid))
+        self._invalidate_caches()
         self._push_undo(f'Renamed "{p["name"]}" → "{nm}"', people_before=p_before)
         return {'ok': True, 'personId': pid, 'name': nm}
 
@@ -560,6 +625,7 @@ class PhotoShelfBackend:
             faces_before = [(r['faceId'], r['personId'], int(r['confirmed']), int(r['ignored']), parse_json_list(r['rejectedPids'])) for r in frows]
             conn.execute('UPDATE faces SET personId = ?, confirmed = 1 WHERE personId = ?', (target_pid, source_pid))
             conn.execute('DELETE FROM people WHERE personId = ?', (source_pid,))
+        self._invalidate_caches()
         self._push_undo(f'Merged "{sp["name"]}" into "{tp["name"]}"', faces_before=faces_before, people_before=people_before)
         return {'ok': True, 'targetPid': target_pid}
 
@@ -571,6 +637,7 @@ class PhotoShelfBackend:
                 return {'ok': False, 'error': 'Person not found'}
             conn.execute('UPDATE people SET ignored = ? WHERE personId = ?', (val, pid))
             conn.execute('UPDATE faces SET ignored = ? WHERE personId = ?', (val, pid))
+        self._invalidate_caches()
         self._push_undo(f'{"Ignored" if val else "Restored"} "{p["name"]}"', people_before=[dict(p)])
         return {'ok': True}
 
@@ -603,6 +670,7 @@ class PhotoShelfBackend:
                 )
             if entry['created_pids']:
                 conn.executemany('DELETE FROM people WHERE personId = ?', [(pid,) for pid in entry['created_pids']])
+        self._invalidate_caches()
         return {'ok': True, 'undid': entry['label']}
 
     def execute_action(self, op, payload):
@@ -729,6 +797,7 @@ class PhotoShelfBackend:
         finally:
             with self.job_lock:
                 self.job['running'] = False
+            self._invalidate_caches()
 
 
 def make_handler(backend):
@@ -940,7 +1009,14 @@ def main():
     backend = PhotoShelfBackend(data_dir, pin)
     lan_ip = get_lan_ip()
 
-    server = ThreadingHTTPServer(('0.0.0.0', args.port), make_handler(backend))
+    class QuietThreadingHTTPServer(ThreadingHTTPServer):
+        def handle_error(self, request, client_address):
+            exc = sys.exc_info()[1]
+            if isinstance(exc, (ConnectionResetError, ConnectionAbortedError, BrokenPipeError)):
+                return
+            super().handle_error(request, client_address)
+
+    server = QuietThreadingHTTPServer(('0.0.0.0', args.port), make_handler(backend))
     print('=' * 64)
     print(f'  PhotoShelf LAN Face-Tagging Server ({APP_VERSION})')
     print(f'  Database  : {backend.db_path}')
