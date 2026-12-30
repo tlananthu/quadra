@@ -1023,10 +1023,11 @@ async function openPicker(cb, excludePid, title) {
   state.pickerCallback = cb;
   state.pickerExclude = excludePid;
   document.getElementById('pickerTitle').textContent = title || 'Select Person';
-  document.getElementById('pickerSearch').value = '';
+  const searchEl = document.getElementById('pickerSearch');
+  searchEl.value = '';
+  searchEl.blur();
   document.getElementById('pickerModal').style.display = 'flex';
   await refreshPickerList('');
-  document.getElementById('pickerSearch').focus();
 }
 function closePicker() { document.getElementById('pickerModal').style.display = 'none'; }
 
