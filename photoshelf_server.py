@@ -69,12 +69,17 @@ def get_lan_ip():
         return '127.0.0.1'
 
 
-def is_lan_ip(ip_str):
-    '''Allow only loopback or RFC1918 / RFC4193 / link-local private LAN addresses.'''
+TAILSCALE_NET = ipaddress.ip_network('100.64.0.0/10')
+
+
+def is_lan_or_vpn_ip(ip_str):
+    '''Allow loopback, private LAN (RFC1918/4193), link-local, and Tailscale VPN (100.64.0.0/10).'''
     try:
         ip_obj = ipaddress.ip_address(ip_str)
         if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped:
             ip_obj = ip_obj.ipv4_mapped
+        if isinstance(ip_obj, ipaddress.IPv4Address) and ip_obj in TAILSCALE_NET:
+            return True
         return bool(ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_link_local)
     except Exception:
         return False
@@ -115,14 +120,16 @@ def ts_ms_to_ymd(ts_ms):
 
 
 class PhotoShelfBackend:
-    def __init__(self, data_dir, pin):
+    def __init__(self, data_dir, pin, allow_remote=False):
         self.data_dir = os.path.normpath(data_dir)
         self.db_path = os.path.join(self.data_dir, 'photoshelf.db')
         self.thumb_dir = os.path.join(self.data_dir, 'thumbs')
         self.face_dir = os.path.join(self.data_dir, 'faces')
 
         self.pin = str(pin)
+        self.allow_remote = bool(allow_remote)
         self.sessions = set()
+        self.failed_logins = {}  # ip -> (count, lock_until_monotonic)
         self.undo_stack = []
         self.lock = threading.RLock()
         self.write_lock = threading.Lock()
@@ -838,10 +845,16 @@ def make_handler(backend):
             self.end_headers()
             self.wfile.write(data)
 
+        def _client_ip(self):
+            fwd = (self.headers.get('X-Forwarded-For') or '').split(',')[0].strip()
+            return fwd if (backend.allow_remote and fwd) else self.client_address[0]
+
         def _check_lan(self):
+            if backend.allow_remote:
+                return True
             client_ip = self.client_address[0]
-            if not is_lan_ip(client_ip):
-                self._send_json({'ok': False, 'error': 'Forbidden: LAN access only'}, status=403)
+            if not is_lan_or_vpn_ip(client_ip):
+                self._send_json({'ok': False, 'error': 'Forbidden: LAN or Tailscale VPN access only'}, status=403)
                 return False
             return True
 
@@ -945,15 +958,29 @@ def make_handler(backend):
             body = self._read_json_body()
 
             if path == '/api/auth/login':
+                cip = self._client_ip()
+                now_m = time.monotonic()
+                fails, lock_until = backend.failed_logins.get(cip, (0, 0.0))
+                if now_m < lock_until:
+                    wait_s = int(lock_until - now_m) + 1
+                    return self._send_json({'ok': False, 'error': f'Too many attempts. Try again in {wait_s}s.'}, status=429)
                 pin_in = str(body.get('pin') or '').strip()
                 if hmac.compare_digest(pin_in, backend.pin):
-                    tok = secrets.token_urlsafe(24)
+                    backend.failed_logins.pop(cip, None)
+                    tok = secrets.token_urlsafe(32)
                     backend.sessions.add(tok)
+                    is_https = (self.headers.get('X-Forwarded-Proto') or '').lower() == 'https'
+                    sec_flag = '; Secure' if is_https else ''
                     return self._send_json(
                         {'ok': True, 'token': tok},
-                        extra_headers={'Set-Cookie': f'ps_token={tok}; Path=/; HttpOnly; SameSite=Strict'}
+                        extra_headers={'Set-Cookie': f'ps_token={tok}; Path=/; HttpOnly; SameSite=Strict{sec_flag}'}
                     )
-                return self._send_json({'ok': False, 'error': 'Invalid PIN'}, status=401)
+                fails += 1
+                if fails >= 5:
+                    backend.failed_logins[cip] = (0, now_m + 300.0)
+                    return self._send_json({'ok': False, 'error': 'Too many failed attempts. Locked for 5 minutes.'}, status=429)
+                backend.failed_logins[cip] = (fails, 0.0)
+                return self._send_json({'ok': False, 'error': f'Invalid PIN ({5 - fails} attempt(s) left)'}, status=401)
 
             if not self._is_authed():
                 return self._send_json({'ok': False, 'error': 'Unauthorized'}, status=401)
@@ -1000,13 +1027,14 @@ def make_handler(backend):
 def main():
     parser = argparse.ArgumentParser(description='PhotoShelf LAN Face-Tagging Server')
     parser.add_argument('--port', type=int, default=8765, help='Port to listen on (default: 8765)')
-    parser.add_argument('--pin', type=str, default='', help='6-digit access PIN (random if omitted)')
+    parser.add_argument('--pin', type=str, default='', help='Access PIN or passphrase (random 6-digit if omitted)')
     parser.add_argument('--data-dir', type=str, default='', help='Path to PhotoShelf_Data folder')
+    parser.add_argument('--allow-remote', action='store_true', help='Allow non-LAN IPs (ONLY use behind HTTPS tunnel/proxy + strong passphrase)')
     args = parser.parse_args()
 
     data_dir = resolve_data_dir(args.data_dir)
     pin = args.pin.strip() or f'{secrets.randbelow(900000) + 100000}'
-    backend = PhotoShelfBackend(data_dir, pin)
+    backend = PhotoShelfBackend(data_dir, pin, allow_remote=args.allow_remote)
     lan_ip = get_lan_ip()
 
     class QuietThreadingHTTPServer(ThreadingHTTPServer):
@@ -1023,7 +1051,7 @@ def main():
     print(f'  Local URL : http://127.0.0.1:{args.port}/')
     print(f'  LAN URL   : http://{lan_ip}:{args.port}/')
     print(f'  Access PIN: {pin}')
-    print('  Security  : Strictly restricted to same-network private LAN IPs + PIN')
+    print('  Security  : Remote IPs allowed (use HTTPS + strong passphrase!)' if args.allow_remote else '  Security  : LAN + Tailscale VPN only + PIN (5-try rate limit)')
     print('=' * 64)
     try:
         server.serve_forever()

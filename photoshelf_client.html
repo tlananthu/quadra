@@ -34,6 +34,7 @@
     min-height: 40px; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   }
   button:active { transform: scale(0.97); }
+  button:disabled { opacity: 0.4; cursor: default; pointer-events: none; }
   button:hover { background: #252b37; border-color: #3d485e; }
   button.primary { background: var(--accent); color: #0b101b; border: none; }
   button.primary:hover { background: #7ea5ff; }
@@ -65,7 +66,7 @@
   }
   .login-box h2 { margin: 0 0 8px; font-size: 22px; }
   .login-box p { margin: 0 0 20px; color: var(--sub); font-size: 13.5px; line-height: 1.45; }
-  .login-box input { width: 100%; font-size: 24px; letter-spacing: 8px; text-align: center; padding: 12px; margin-bottom: 14px; }
+  .login-box input { width: 100%; font-size: 16px; text-align: center; padding: 12px; margin-bottom: 14px; }
   .login-box button { width: 100%; min-height: 46px; font-size: 15px; }
   #loginErr { color: var(--red); font-size: 13px; min-height: 20px; margin-top: 10px; }
 
@@ -274,8 +275,8 @@
 <div id="loginScreen">
   <div class="login-box">
     <h2>🖼 PhotoShelf LAN</h2>
-    <p>Same-network face tagging client.<br>Enter the 6-digit PIN shown in the server terminal.</p>
-    <input id="pinInput" type="password" inputmode="numeric" maxlength="12" placeholder="••••••" autofocus />
+    <p>PhotoShelf face tagging client.<br>Enter the PIN or passphrase shown in the server terminal.</p>
+    <input id="pinInput" type="password" autocomplete="current-password" placeholder="Enter PIN or passphrase" autofocus />
     <button class="primary" onclick="doLogin()">Unlock</button>
     <div id="loginErr"></div>
   </div>
@@ -322,6 +323,8 @@
             <h1 id="prName">Select a person</h1>
             <div class="sub" id="prSub">Tap ☰ to choose a person.</div>
           </div>
+          <button class="btn-icon" id="btnPrevPerson" onclick="stepPerson(-1)" title="Previous person" aria-label="Previous person">‹</button>
+          <button class="btn-icon" id="btnNextPerson" onclick="stepPerson(1)" title="Next person" aria-label="Next person">›</button>
           <button class="btn-icon" onclick="openPersonMenu()" title="More person actions" aria-label="More actions">⋯</button>
         </div>
         <div class="rh-bar" id="rhBar"></div>
@@ -765,11 +768,21 @@ function renderRightHeader() {
   if (p.dob) parts.push(`🎂 ${p.dob}`);
   document.getElementById('prSub').textContent = parts.join(' · ');
 
+  const curIdx = state.people.findIndex(x => x.personId === p.personId);
+  const hasPrev = curIdx > 0;
+  const hasNext = curIdx >= 0 && curIdx + 1 < state.people.length;
+  const bPrev = document.getElementById('btnPrevPerson');
+  const bNext = document.getElementById('btnNextPerson');
+  if (bPrev) bPrev.disabled = !hasPrev;
+  if (bNext) bNext.disabled = !hasNext;
+
   const bar = document.getElementById('rhBar');
   if (p.ignored) {
     bar.innerHTML = `
       <button class="primary" onclick="ignorePerson(false)">↺ Restore</button>
       <button onclick="renamePerson()">✎ Rename</button>
+      <button ${hasPrev ? '' : 'disabled'} onclick="stepPerson(-1)">← Prev</button>
+      <button ${hasNext ? '' : 'disabled'} onclick="stepPerson(1)">Next →</button>
     `;
     return;
   }
@@ -781,6 +794,8 @@ function renderRightHeader() {
   } else {
     html += `<button class="primary" onclick="renamePerson()">✎ Rename</button>`;
     html += `<button class="tonal" onclick="openPicker(mergeIntoSelected, '${p.personId}', 'Merge Into...')">⇄ Merge</button>`;
+    html += `<button ${hasPrev ? '' : 'disabled'} onclick="stepPerson(-1)">← Prev</button>`;
+    html += `<button class="primary" ${hasNext ? '' : 'disabled'} onclick="stepPerson(1)">Next →</button>`;
   }
   bar.innerHTML = html;
 }
@@ -907,6 +922,15 @@ function _nextPidAfter(curPid) {
   return null;
 }
 
+function stepPerson(delta) {
+  const idx = state.people.findIndex(p => p.personId === state.selectedPid);
+  if (idx < 0) return;
+  const nxt = idx + delta;
+  if (nxt >= 0 && nxt < state.people.length) {
+    selectPerson(state.people[nxt].personId);
+  }
+}
+
 function _optimisticAdvancePerson(prevPid, removeFromSidebar = false) {
   const nextPid = _nextPidAfter(prevPid);
   if (removeFromSidebar) {
@@ -952,15 +976,10 @@ function confirmFaces(fids, advancePerson = false) {
     pRow.suggestedCount = Math.max(0, pRow.suggestedCount - newlyConfirmed);
   }
 
-  const remainingSug = state.currentPerson ? state.currentPerson.suggestedCount : 0;
-  if (advancePerson || (state.filter === 'suggested' && remainingSug === 0)) {
-    _optimisticAdvancePerson(prevPid, state.filter === 'suggested');
-  } else {
-    renderPeopleList();
-    renderRightHeader();
-    renderFacesGrid();
-    renderSelectionBar();
-  }
+  renderPeopleList();
+  renderRightHeader();
+  renderFacesGrid();
+  renderSelectionBar();
 }
 
 function confirmAllSuggested() {
@@ -994,15 +1013,10 @@ function rejectFaces(fids, advancePerson = false) {
     pRow.faceCount = Math.max(0, pRow.faceCount - (remConf + remSug));
   }
 
-  const remainingSug = state.currentPerson ? state.currentPerson.suggestedCount : 0;
-  if (advancePerson || (state.filter === 'suggested' && remainingSug === 0)) {
-    _optimisticAdvancePerson(prevPid, state.filter === 'suggested');
-  } else {
-    renderPeopleList();
-    renderRightHeader();
-    renderFacesGrid();
-    renderSelectionBar();
-  }
+  renderPeopleList();
+  renderRightHeader();
+  renderFacesGrid();
+  renderSelectionBar();
 }
 
 function rejectAllSuggested() {
@@ -1036,15 +1050,10 @@ function _applyOptimisticReassign(fids, targetPid, newPersonName) {
     pRow.confirmedCount = Math.max(0, pRow.confirmedCount - remConf);
     pRow.suggestedCount = Math.max(0, pRow.suggestedCount - remSug);
   }
-  const remainingSug = state.currentPerson ? state.currentPerson.suggestedCount : 0;
-  if (state.filter === 'suggested' && remainingSug === 0) {
-    _optimisticAdvancePerson(prevPid, true);
-  } else {
-    renderPeopleList();
-    renderRightHeader();
-    renderFacesGrid();
-    renderSelectionBar();
-  }
+  renderPeopleList();
+  renderRightHeader();
+  renderFacesGrid();
+  renderSelectionBar();
 }
 
 function renamePerson() {
