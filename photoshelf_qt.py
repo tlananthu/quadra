@@ -6,6 +6,7 @@ import sys
 import json
 import math
 import time
+import bisect
 import queue
 import atexit
 import shutil
@@ -175,7 +176,7 @@ except ImportError:
     pdfium = None
     HAS_PDFIUM = False
 
-APP_VERSION = 'v33 Qt'
+APP_VERSION = 'v34 Qt'
 IMAGE_EXTS = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif', 'tif', 'tiff'}
 VIDEO_EXTS = {'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', '3gp', 'mts', 'm2ts'}
 PDF_EXTS = {'pdf'}
@@ -1345,6 +1346,8 @@ def get_db():
     conn.row_factory = sqlite3.Row
     conn.execute('PRAGMA journal_mode=WAL;')
     conn.execute('PRAGMA synchronous=NORMAL;')
+    conn.execute('PRAGMA cache_size=-65536;')
+    conn.execute('PRAGMA temp_store=MEMORY;')
     return conn
 
 
@@ -3090,6 +3093,7 @@ class GroupedPhotoView(QAbstractScrollArea):
         self.hovered_idx = -1
 
         self._rows = []
+        self._row_ys = []
         self._total_h = 0
         self._cols = 4
         self._gap = 6
@@ -3179,6 +3183,7 @@ class GroupedPhotoView(QAbstractScrollArea):
             y += 10
 
         self._rows = rows
+        self._row_ys = [r['y'] for r in rows]
         self._total_h = max(0, y + 60)
         stops = []
         for row in rows:
@@ -3207,10 +3212,14 @@ class GroupedPhotoView(QAbstractScrollArea):
         super().wheelEvent(event)
 
     def _hit_test(self, pos):
+        if not self._rows:
+            return (None, None, False)
         scroll_y = self.verticalScrollBar().value()
         mx, my = pos.x(), pos.y() + scroll_y
         vp_w = self.viewport().width()
-        for row in self._rows:
+        r_idx = bisect.bisect_right(self._row_ys, my) - 1
+        if 0 <= r_idx < len(self._rows):
+            row = self._rows[r_idx]
             if row['y'] <= my < row['y'] + row['h']:
                 if row['type'] == 'header':
                     btn_r = QRect(vp_w - self._pad - 86, row['y'] + 4, 86, 24)
@@ -3249,7 +3258,8 @@ class GroupedPhotoView(QAbstractScrollArea):
         vis_bot = scroll_y + vp_h + 40
         sel_mode = len(self.selected_ids) > 0
 
-        for row in self._rows:
+        start_r = max(0, bisect.bisect_right(self._row_ys, vis_top) - 1) if self._row_ys else 0
+        for row in self._rows[start_r:]:
             ry = row['y']
             if ry + row['h'] < vis_top:
                 continue
@@ -4020,6 +4030,7 @@ class PeopleFacesView(QAbstractScrollArea):
         self.dark_theme = True
 
         self._rows = []
+        self._row_ys = []
         self._total_h = 0
         self._cols = 4
         self._cell = 156
@@ -4120,6 +4131,7 @@ class PeopleFacesView(QAbstractScrollArea):
                 y += tile_h + self._gap
 
         self._rows = rows
+        self._row_ys = [r['y'] for r in rows]
         self._total_h = max(0, y + 40)
         sb = self.verticalScrollBar()
         sb.setRange(0, max(0, self._total_h - self.viewport().height()))
@@ -4163,12 +4175,14 @@ class PeopleFacesView(QAbstractScrollArea):
         return self.viewport().mapToGlobal(QPoint(0, 0))
 
     def _hit_test(self, pos):
+        if not self._rows:
+            return (-1, None, None)
         scroll_y = self.verticalScrollBar().value()
         mx, my = pos.x(), pos.y() + scroll_y
-        for row in self._rows:
-            if row['type'] != 'tiles':
-                continue
-            if row['y'] <= my < row['y'] + row['h']:
+        r_idx = bisect.bisect_right(self._row_ys, my) - 1
+        if 0 <= r_idx < len(self._rows):
+            row = self._rows[r_idx]
+            if row['type'] == 'tiles' and row['y'] <= my < row['y'] + row['h']:
                 col = int((mx - self._pad) // (self._cell + self._gap))
                 if 0 <= col < len(row['items']):
                     tx = self._pad + col * (self._cell + self._gap)
@@ -4214,7 +4228,8 @@ class PeopleFacesView(QAbstractScrollArea):
         vis_top = scroll_y - 40
         vis_bot = scroll_y + vp_h + 40
 
-        for row in self._rows:
+        start_r = max(0, bisect.bisect_right(self._row_ys, vis_top) - 1) if self._row_ys else 0
+        for row in self._rows[start_r:]:
             ry = row['y']
             if ry + row['h'] < vis_top:
                 continue
@@ -5413,8 +5428,9 @@ class PersonPickerDialog(QDialog):
 
 
 class PeopleQuickAssignPopup(QFrame):
-    '''Compact inline dropdown popup on face thumbnails: people sorted by most photos on top; clicking reassigns immediately.'''
+    '''Compact inline dropdown popup on face thumbnails: people sorted by most photos on top; clicking reassigns immediately or creates a new person.'''
     person_selected = Signal(str)
+    new_person_requested = Signal(str)
 
     def __init__(self, entries, exclude_pid=None, parent=None):
         super().__init__(parent, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint)
@@ -5450,9 +5466,14 @@ class PeopleQuickAssignPopup(QFrame):
         self.list_w = QListWidget()
         self.list_w.setIconSize(QSize(26, 26))
         self.list_w.setSpacing(1)
-        self.list_w.setFixedHeight(256)
+        self.list_w.setFixedHeight(236)
         self.list_w.itemClicked.connect(self._on_clicked)
         lay.addWidget(self.list_w)
+
+        self.btn_new_person = QPushButton('+ Create New Person...')
+        self.btn_new_person.setObjectName('tonalBtn')
+        self.btn_new_person.clicked.connect(self._on_create_new)
+        lay.addWidget(self.btn_new_person)
 
         self._rebuild()
 
@@ -5488,10 +5509,17 @@ class PeopleQuickAssignPopup(QFrame):
             self.close()
             self.person_selected.emit(pid)
 
+    def _on_create_new(self):
+        typed = self.search_inp.text().strip()
+        self.close()
+        self.new_person_requested.emit(typed)
+
     def _pick_current(self):
         it = self.list_w.currentItem()
         if it:
             self._on_clicked(it)
+        elif self.search_inp.text().strip():
+            self._on_create_new()
 
     def show_at(self, global_pos):
         self.adjustSize()
@@ -7883,20 +7911,39 @@ class PhotoShelfWindow(QMainWindow):
         return self._build_people_entries(ignored=True, with_centroids=False)
 
     def _refresh_nav_badges(self):
-        active = self.active_files()
-        trashed_cnt = sum(1 for f in self.files_by_id.values() if f['trashed'])
-        fav_cnt = sum(1 for f in active if f['fav'])
-        tag_set = {t for f in active for t in f['tags']}
-        place_set = {f['placeCity'] for f in active if f.get('placeCity')}
+        active_cnt = 0
+        trashed_cnt = 0
+        fav_cnt = 0
+        doc_cnt = 0
+        tag_set = set()
+        place_set = set()
+        doc_tags = {'document', 'id_document', 'screenshot', 'pdf'}
+        for f in self.files_by_id.values():
+            if f['trashed']:
+                trashed_cnt += 1
+                continue
+            active_cnt += 1
+            if f['fav']:
+                fav_cnt += 1
+            ftags = f['tags']
+            if ftags:
+                tag_set.update(ftags)
+                if f['type'] == 'pdf' or not doc_tags.isdisjoint(ftags):
+                    doc_cnt += 1
+            elif f['type'] == 'pdf':
+                doc_cnt += 1
+            pc = f.get('placeCity')
+            if pc:
+                place_set.add(pc)
         people_cnt = self._count_people_with_media(ignored=False)
 
         counts = {
-            'timeline': fmt_num(len(active)),
+            'timeline': fmt_num(active_cnt),
             'favourites': fmt_num(fav_cnt),
             'albums': fmt_num(len(self.albums_by_id) + len(self.date_albums_by_id)),
             'tags': fmt_num(len(tag_set)),
             'people': fmt_num(people_cnt),
-            'documents': fmt_num(sum(1 for f in active if f['type'] == 'pdf' or any(t in ('document', 'id_document', 'screenshot', 'pdf') for t in f['tags']))),
+            'documents': fmt_num(doc_cnt),
             'places': fmt_num(len(place_set)),
             'progress': fmt_num(sum(1 for t in self.tasks_state.values() if t.get('status') == 'running')) if any(t.get('status') == 'running' for t in self.tasks_state.values()) else '',
             'folders': fmt_num(len(self.roots_by_id)),
@@ -7983,7 +8030,12 @@ class PhotoShelfWindow(QMainWindow):
         sf, pf, cf = self.source_filter, self.place_filter, self.camera_filter
         self.btn_clear_filters.setVisible(self._has_active_filters())
 
+        if not q and tf == 'all' and sf == 'all' and pf == 'all' and cf == 'all':
+            # Fast path for unfiltered 300K+ timeline (already ordered by dateTaken DESC from SQLite)
+            return list(items)
+
         out = []
+        albs_map = self.albums_by_id
         for f in items:
             if tf != 'all' and f['type'] != tf:
                 continue
@@ -7994,13 +8046,22 @@ class PhotoShelfWindow(QMainWindow):
             if cf != 'all' and (f.get('camera') or '') != cf:
                 continue
             if q:
-                alb_names = ' '.join(self.albums_by_id[a]['name'] for a in f['albums'] if a in self.albums_by_id)
-                p_names = ' '.join(self.people_names_for_file(f['id']))
-                hay = f"{f['name']} {f['folder']} {f.get('camera') or ''} {f.get('placeCity') or ''} {f.get('placeState') or ''} {f.get('notes') or ''} {f.get('ocrText') or ''} {' '.join(f['tags'])} {alb_names} {p_names}".lower()
-                if q not in hay:
-                    continue
+                # Short-circuit on cheap fields before joining albums/people
+                if (
+                    q not in f['name'].lower()
+                    and q not in f['folder'].lower()
+                    and q not in (f.get('placeCity') or '').lower()
+                    and q not in (f.get('camera') or '').lower()
+                    and q not in (f.get('notes') or '').lower()
+                    and q not in (f.get('ocrText') or '').lower()
+                    and not any(q in t.lower() for t in f['tags'])
+                ):
+                    alb_names = ' '.join(albs_map[a]['name'] for a in f['albums'] if a in albs_map).lower()
+                    if q not in alb_names:
+                        p_names = ' '.join(self.people_names_for_file(f['id'])).lower()
+                        if q not in p_names:
+                            continue
             out.append(f)
-        out.sort(key=lambda x: x.get('dateTaken') or 0, reverse=True)
         return out
 
     def _clear_header_actions(self):
@@ -8281,13 +8342,15 @@ class PhotoShelfWindow(QMainWindow):
                 min(val, self.scroll_page.verticalScrollBar().maximum())
             ))
 
-    def _add_collage_card_grid(self, cards_spec):
+    def _add_collage_card_grid(self, cards_spec, max_cards=240):
+        total_cards = len(cards_spec)
+        shown = cards_spec[:max_cards]
         wrap = QWidget()
         grid = QGridLayout(wrap)
         grid.setContentsMargins(0, 0, 0, 0)
         grid.setSpacing(14)
         cols = max(2, (self.width() - 310) // 236)
-        for idx, (title, sub, fids, on_click) in enumerate(cards_spec):
+        for idx, (title, sub, fids, on_click) in enumerate(shown):
             card = ClickableCard()
             card.setFixedWidth(220)
             card.clicked.connect(on_click)
@@ -8308,6 +8371,10 @@ class PhotoShelfWindow(QMainWindow):
             grid.addWidget(card, idx // cols, idx % cols, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
         grid.setColumnStretch(cols, 1)
         self.page_layout.addWidget(wrap)
+        if total_cards > len(shown):
+            lbl_more = QLabel(f'Showing top {fmt_num(len(shown))} of {fmt_num(total_cards)} groups — use the top search bar to filter.')
+            lbl_more.setStyleSheet('color: #98a2b3; font-size: 12px; padding: 4px 0;')
+            self.page_layout.addWidget(lbl_more)
 
     def _all_people_categories(self):
         cats = set(DEFAULT_CATEGORIES)
@@ -8847,6 +8914,7 @@ class PhotoShelfWindow(QMainWindow):
                 btns.append((f'✕ Remove ({len(sel_items)})', lambda: self._reject_selected_faces(sel_items), 'dangerBtn'))
                 r_lbl = f'⇄ Reassign ({len(sel_items)})' if len(sel_items) > 1 else '⇄ Reassign'
                 btns.append((r_lbl, lambda: self._reassign_faces(sel_items), 'tonalBtn'))
+                btns.append(('+ New Person', lambda: self._create_new_person_for_faces(sel_items, ''), 'tonalBtn'))
                 btns.append(('Clear', self.people_faces_view.clear_selection, ''))
             else:
                 if sug_cnt:
@@ -9175,6 +9243,7 @@ class PhotoShelfWindow(QMainWindow):
                 pass
         popup = PeopleQuickAssignPopup(entries, exclude_pid=pid, parent=self)
         popup.person_selected.connect(lambda target_pid, it=item: self._reassign_faces_to_target([it], target_pid))
+        popup.new_person_requested.connect(lambda typed_name, it=item: self._create_new_person_for_faces([it], typed_name))
         self._quick_assign_popup = popup
         popup.show_at(global_pos)
 
@@ -9230,6 +9299,37 @@ class PhotoShelfWindow(QMainWindow):
         if pdlg.exec() != QDialog.DialogCode.Accepted or not pdlg.selected_pid:
             return
         self._reassign_faces_to_target(valid_items, pdlg.selected_pid)
+
+    def _create_new_person_for_faces(self, items, initial_name=''):
+        valid_items = [it for it in (items or []) if it['faceId'] in self.faces_by_id]
+        if not valid_items:
+            return
+        nm = (initial_name or '').strip()
+        if not nm:
+            nm, ok = QInputDialog.getText(self, 'Create New Person', 'Enter name for the new person:')
+            if not ok or not nm.strip():
+                return
+            nm = nm.strip()
+        # If a person with the exact same name already exists, reassign directly to them
+        for existing_pid, p in self.people_by_id.items():
+            if (p.get('name') or '').strip().lower() == nm.lower():
+                self._reassign_faces_to_target(valid_items, existing_pid)
+                return
+        now_ms = int(time.time() * 1000)
+        cover_fid = valid_items[0]['faceId']
+        new_pid = 'person_' + hashlib.md5(f'{cover_fid}_{nm}_{now_ms}'.encode('utf-8')).hexdigest()[:10]
+        with get_db() as conn:
+            conn.execute(
+                'INSERT INTO people (personId, name, coverFaceId, categories, dob, ignored, createdAt) VALUES (?, ?, ?, "[]", "", 0, ?)',
+                (new_pid, nm, cover_fid, now_ms)
+            )
+        self.people_by_id[new_pid] = {
+            'personId': new_pid, 'name': nm, 'coverFaceId': cover_fid,
+            'categories': [], 'dob': '', 'ignored': False, 'createdAt': now_ms
+        }
+        self.faces_by_person[new_pid] = []
+        self._people_act_cache = None
+        self._reassign_faces_to_target(valid_items, new_pid)
 
     def _reassign_faces_to_target(self, items, new_pid):
         if new_pid not in self.people_by_id:
