@@ -317,7 +317,7 @@
 
 <script>
 const state = {
-  filter: 'all',
+  filter: 'suggested',
   sort: 'count',
   q: '',
   peoplePage: 1,
@@ -326,7 +326,7 @@ const state = {
   peopleCounts: {},
   selectedPid: null,
   currentPerson: null,
-  rightMode: 'all',
+  rightMode: 'suggested',
   zoomFaces: true,
   facesPage: 1,
   faces: [],
@@ -653,26 +653,67 @@ function toggleZoomMode() {
   renderFacesGrid();
 }
 
-async function confirmFaces(fids) {
+function _nextPidAfter(curPid) {
+  const idx = state.people.findIndex(p => p.personId === curPid);
+  if (idx >= 0 && idx + 1 < state.people.length) return state.people[idx + 1].personId;
+  if (idx > 0) return state.people[idx - 1].personId;
+  return null;
+}
+
+async function _advanceToNextPerson(prevPid) {
+  const preferredNext = _nextPidAfter(prevPid);
+  await refreshStats();
+  await loadPeople(true);
+  if (!state.people.length) {
+    state.selectedPid = null;
+    state.currentPerson = null;
+    state.faces = [];
+    document.getElementById('prName').textContent = 'All caught up!';
+    document.getElementById('prSub').textContent = 'No more people waiting for review.';
+    document.getElementById('rhActions').innerHTML = '';
+    document.getElementById('sugToggle').style.display = 'none';
+    document.getElementById('facesGrid').innerHTML = '';
+    document.getElementById('facesMore').innerHTML = '';
+    return;
+  }
+  const target = (preferredNext && state.people.some(p => p.personId === preferredNext))
+    ? preferredNext
+    : state.people[0].personId;
+  await selectPerson(target);
+}
+
+async function confirmFaces(fids, advancePerson = false) {
+  const prevPid = state.selectedPid;
   await api('/api/faces/confirm', { method: 'POST', body: JSON.stringify({ faceIds: fids }) });
   state.selectedFaces.clear();
-  await afterMutation();
+  const remainingSug = state.faces.filter(f => !f.confirmed && !fids.includes(f.faceId)).length;
+  if (advancePerson || (state.filter === 'suggested' && remainingSug === 0 && !state.facesHasMore)) {
+    await _advanceToNextPerson(prevPid);
+  } else {
+    await afterMutation(true);
+  }
 }
 
 async function confirmAllSuggested() {
   const fids = state.faces.filter(f => !f.confirmed).map(f => f.faceId);
-  if (fids.length) await confirmFaces(fids);
+  if (fids.length) await confirmFaces(fids, true);
 }
 
-async function rejectFaces(fids) {
+async function rejectFaces(fids, advancePerson = false) {
+  const prevPid = state.selectedPid;
   await api('/api/faces/reject', { method: 'POST', body: JSON.stringify({ faceIds: fids, fromPid: state.selectedPid }) });
   state.selectedFaces.clear();
-  await afterMutation();
+  const remainingSug = state.faces.filter(f => !f.confirmed && !fids.includes(f.faceId)).length;
+  if (advancePerson || (state.filter === 'suggested' && remainingSug === 0 && !state.facesHasMore)) {
+    await _advanceToNextPerson(prevPid);
+  } else {
+    await afterMutation(true);
+  }
 }
 
 async function rejectAllSuggested() {
   const fids = state.faces.filter(f => !f.confirmed).map(f => f.faceId);
-  if (fids.length) await rejectFaces(fids);
+  if (fids.length) await rejectFaces(fids, true);
 }
 
 async function renamePerson() {
