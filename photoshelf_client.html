@@ -1,0 +1,835 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>PhotoShelf LAN — Face Tagging</title>
+<style>
+  :root {
+    --bg: #0f1115;
+    --panel: #171a21;
+    --card: #1f242e;
+    --border: #2a313f;
+    --text: #eef1f6;
+    --sub: #98a2b3;
+    --accent: #6391ff;
+    --accent-bg: rgba(99,145,255,0.16);
+    --green: #3ecf8e;
+    --green-bg: rgba(62,207,142,0.16);
+    --red: #f06565;
+    --red-bg: rgba(240,101,101,0.14);
+    --amber: #f5b041;
+    --amber-bg: rgba(245,176,65,0.16);
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; height: 100%; background: var(--bg); color: var(--text);
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif; font-size: 13.5px;
+    overflow: hidden;
+  }
+  button, input, select { font-family: inherit; font-size: 13px; color: var(--text); }
+  button {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
+    padding: 6px 12px; cursor: pointer; font-weight: 500; transition: 0.12s;
+  }
+  button:hover { background: #252b37; border-color: #3d485e; }
+  button.primary { background: var(--accent); color: #0b101b; border: none; font-weight: 600; }
+  button.primary:hover { background: #7ea5ff; }
+  button.tonal { background: var(--accent-bg); color: var(--accent); border: none; font-weight: 600; }
+  button.tonal:hover { background: rgba(99,145,255,0.25); }
+  button.success { background: var(--green-bg); color: var(--green); border: 1px solid var(--green); font-weight: 600; }
+  button.danger { background: var(--red-bg); color: var(--red); border: 1px solid var(--red); }
+  button.chip {
+    border-radius: 14px; padding: 4px 10px; font-size: 12px; color: var(--sub);
+    background: var(--panel); border: 1px solid var(--border);
+  }
+  button.chip.active { background: var(--accent-bg); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+  button.chip.amber { color: var(--amber); border-color: rgba(245,176,65,0.45); }
+  button.chip.amber.active { background: var(--amber-bg); border-color: var(--amber); color: var(--amber); }
+  input, select {
+    background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px;
+    outline: none;
+  }
+  input:focus, select:focus { border-color: var(--accent); }
+
+  /* Login Gate */
+  #loginScreen {
+    position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+    background: var(--bg); z-index: 100;
+  }
+  .login-box {
+    width: 340px; max-width: 92vw; background: var(--panel); border: 1px solid var(--border);
+    border-radius: 14px; padding: 24px; text-align: center;
+  }
+  .login-box h2 { margin: 0 0 6px; font-size: 20px; }
+  .login-box p { margin: 0 0 18px; color: var(--sub); font-size: 12.5px; }
+  .login-box input { width: 100%; font-size: 20px; letter-spacing: 6px; text-align: center; padding: 10px; margin-bottom: 12px; }
+  .login-box button { width: 100%; padding: 10px; font-size: 14px; }
+  #loginErr { color: var(--red); font-size: 12px; min-height: 18px; margin-top: 8px; }
+
+  /* App Shell */
+  #app { display: none; flex-direction: column; height: 100vh; }
+  .topbar {
+    height: 52px; background: var(--panel); border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; gap: 10px; padding: 0 14px; flex-shrink: 0;
+  }
+  .brand { font-weight: 700; font-size: 15.5px; display: flex; align-items: center; gap: 8px; }
+  .pill { font-size: 11px; padding: 2px 8px; border-radius: 10px; background: var(--accent-bg); color: var(--accent); font-weight: 600; }
+  .topbar .stats { color: var(--sub); font-size: 12px; margin-left: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .topbar .spacer { flex: 1; }
+  #btnMenu { display: none; }
+
+  .workspace { flex: 1; display: flex; min-height: 0; position: relative; }
+  .sidebar {
+    width: 300px; min-width: 260px; background: var(--panel); border-right: 1px solid var(--border);
+    display: flex; flex-direction: column; flex-shrink: 0;
+  }
+  .sb-controls { padding: 10px; display: flex; flex-direction: column; gap: 8px; border-bottom: 1px solid var(--border); }
+  .sb-row { display: flex; gap: 6px; }
+  .sb-row input { flex: 1; min-width: 0; }
+  .sb-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+  .people-list { flex: 1; overflow-y: auto; padding: 6px; }
+  .person-row {
+    display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 8px;
+    cursor: pointer; border: 1px solid transparent; margin-bottom: 2px;
+  }
+  .person-row:hover { background: #252b37; }
+  .person-row.active { background: var(--accent-bg); border-color: var(--accent); }
+  .person-row img { width: 38px; height: 38px; border-radius: 50%; object-fit: cover; background: var(--card); flex-shrink: 0; }
+  .person-row .meta { flex: 1; min-width: 0; }
+  .person-row .nm { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .person-row .sub { font-size: 11.5px; color: var(--sub); }
+  .person-row .qbadge {
+    font-size: 11px; font-weight: 700; color: var(--amber); background: var(--amber-bg);
+    border: 1px solid var(--amber); border-radius: 10px; padding: 1px 7px; flex-shrink: 0;
+  }
+
+  .main { flex: 1; display: flex; flex-direction: column; min-width: 0; position: relative; }
+  .right-header {
+    background: var(--panel); border-bottom: 1px solid var(--border);
+    padding: 12px 16px; display: flex; flex-direction: column; gap: 10px; flex-shrink: 0;
+  }
+  .rh-top { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  .rh-top img { width: 64px; height: 64px; border-radius: 50%; object-fit: cover; background: var(--card); border: 2px solid var(--border); }
+  .rh-info { flex: 1; min-width: 160px; }
+  .rh-info h1 { margin: 0; font-size: 19px; }
+  .rh-info .sub { color: var(--sub); font-size: 12.5px; margin-top: 2px; }
+  .rh-actions { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }
+
+  .faces-scroll { flex: 1; overflow-y: auto; padding: 14px; }
+  .faces-grid {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(152px, 1fr)); gap: 10px;
+  }
+  .face-card {
+    background: var(--panel); border: 1.5px solid var(--border); border-radius: 9px;
+    padding: 5px; display: flex; flex-direction: column; gap: 5px; position: relative;
+    user-select: none; cursor: pointer;
+  }
+  .face-card.sug { border-color: var(--amber); }
+  .face-card.selected { border-color: var(--accent); background: rgba(99,145,255,0.14); box-shadow: 0 0 0 1px var(--accent); }
+  .face-thumb-wrap { position: relative; width: 100%; aspect-ratio: 1 / 1; border-radius: 6px; overflow: hidden; background: var(--card); }
+  .face-thumb-wrap img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .face-cb {
+    position: absolute; top: 6px; left: 6px; width: 22px; height: 22px; border-radius: 6px;
+    background: rgba(15,17,21,0.68); border: 1.8px solid rgba(255,255,255,0.75);
+    color: transparent; font-weight: 800; font-size: 13px;
+    display: flex; align-items: center; justify-content: center;
+    cursor: pointer; z-index: 2; transition: 0.12s;
+  }
+  .face-cb:hover { border-color: var(--accent); background: rgba(15,17,21,0.88); }
+  .face-card.selected .face-cb {
+    background: var(--accent); border-color: var(--accent); color: #0b101b;
+  }
+  .qmark {
+    position: absolute; top: 6px; right: 6px; width: 20px; height: 20px; border-radius: 50%;
+    background: var(--amber); color: #0b101b; font-weight: 800; font-size: 12px;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .face-bar { display: flex; gap: 4px; align-items: center; }
+  .face-bar .btn-match {
+    flex: 1; min-width: 0; padding: 4px 6px; font-size: 11.5px; text-align: left; border-radius: 6px;
+    background: var(--card); border: 1px solid var(--border); color: var(--sub);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .face-bar .btn-match:hover { border-color: var(--accent); color: var(--accent); }
+  .face-bar .btn-ok {
+    width: 28px; height: 26px; padding: 0; font-size: 13px; font-weight: 800; flex-shrink: 0;
+    background: var(--green-bg); border: 1px solid rgba(62,207,142,0.55); color: var(--green); border-radius: 6px;
+  }
+  .face-bar .btn-ok:hover { background: rgba(62,207,142,0.32); }
+  .face-bar .btn-x {
+    width: 28px; height: 26px; padding: 0; font-size: 12px; font-weight: 700; flex-shrink: 0;
+    background: var(--red-bg); border: 1px solid rgba(240,101,101,0.45); color: var(--red); border-radius: 6px;
+  }
+  .face-bar .btn-x:hover { background: rgba(240,101,101,0.3); }
+
+  .load-more { text-align: center; padding: 14px 0 36px; }
+
+  /* Floating Undo Toast & Job Banner */
+  #undoToast {
+    position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%);
+    background: #1c2230; border: 1.5px solid var(--accent); border-radius: 22px;
+    padding: 7px 14px; display: none; align-items: center; gap: 10px; z-index: 60;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.45);
+  }
+  #jobBanner {
+    background: rgba(99,145,255,0.12); border-bottom: 1px solid var(--accent);
+    padding: 7px 16px; display: none; align-items: center; gap: 10px; font-size: 12.5px;
+  }
+
+  /* Modals */
+  .modal-bg {
+    position: fixed; inset: 0; background: rgba(0,0,0,0.68); z-index: 90;
+    display: none; align-items: center; justify-content: center; padding: 14px;
+  }
+  .modal-box {
+    width: 420px; max-width: 96vw; max-height: 86vh; background: var(--panel);
+    border: 1px solid var(--border); border-radius: 12px; display: flex; flex-direction: column;
+    overflow: hidden;
+  }
+  .modal-hdr { padding: 12px 14px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; font-weight: 700; }
+  .modal-body { padding: 12px 14px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+  .picker-list { max-height: 320px; overflow-y: auto; display: flex; flex-direction: column; gap: 3px; }
+
+  /* Lightbox */
+  #lightbox {
+    position: fixed; inset: 0; background: #07080b; z-index: 95;
+    display: none; flex-direction: column;
+  }
+  .lb-bar {
+    height: 50px; background: var(--panel); border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; gap: 10px; padding: 0 14px;
+  }
+  .lb-body { flex: 1; display: flex; min-height: 0; }
+  .lb-stage { flex: 1; display: flex; align-items: center; justify-content: center; padding: 12px; overflow: hidden; }
+  .lb-stage img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 6px; }
+  .lb-info { width: 300px; background: var(--panel); border-left: 1px solid var(--border); padding: 14px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+
+  @media (max-width: 820px) {
+    #btnMenu { display: inline-block; }
+    .sidebar { position: fixed; top: 52px; bottom: 0; left: 0; z-index: 50; transform: translateX(-100%); transition: transform 0.2s; }
+    .sidebar.open { transform: translateX(0); }
+    .faces-grid { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); }
+    .lb-body { flex-direction: column; }
+    .lb-info { width: 100%; max-height: 36vh; border-left: none; border-top: 1px solid var(--border); }
+  }
+</style>
+</head>
+<body>
+
+<div id="loginScreen">
+  <div class="login-box">
+    <h2>🖼 PhotoShelf LAN</h2>
+    <p>Same-network face tagging client.<br>Enter the 6-digit PIN shown in the server terminal.</p>
+    <input id="pinInput" type="password" inputmode="numeric" maxlength="12" placeholder="••••••" autofocus />
+    <button class="primary" onclick="doLogin()">Unlock</button>
+    <div id="loginErr"></div>
+  </div>
+</div>
+
+<div id="app">
+  <div class="topbar">
+    <button id="btnMenu" onclick="toggleSidebar()">☰</button>
+    <div class="brand">🖼 PhotoShelf <span class="pill">LAN</span></div>
+    <div class="stats" id="topStats">Loading...</div>
+    <div class="spacer"></div>
+    <button class="tonal" onclick="runSuggestJob(null)" title="Find face suggestions across all named people">? Find Suggestions</button>
+  </div>
+
+  <div id="jobBanner">
+    <strong id="jobTitle">Working...</strong>
+    <span id="jobDetail" style="color:var(--sub);flex:1;"></span>
+    <button onclick="cancelJob()">Stop</button>
+  </div>
+
+  <div class="workspace">
+    <aside class="sidebar" id="sidebar">
+      <div class="sb-controls">
+        <div class="sb-row">
+          <input id="inpSearch" type="search" placeholder="Filter people..." />
+          <select id="selSort">
+            <option value="count">Most Photos</option>
+            <option value="name">A–Z Name</option>
+          </select>
+        </div>
+        <div class="sb-chips" id="sbChips"></div>
+      </div>
+      <div class="people-list" id="peopleList"></div>
+    </aside>
+
+    <main class="main">
+      <div class="right-header">
+        <div class="rh-top">
+          <img id="prAvatar" src="" alt="" />
+          <div class="rh-info">
+            <h1 id="prName">Select a person</h1>
+            <div class="sub" id="prSub">Choose a person on the left to review their faces.</div>
+          </div>
+          <div id="sugToggle" style="display:none;gap:6px;">
+            <button id="btnModeAll" class="chip active" onclick="setRightMode('all')">All Faces</button>
+            <button id="btnModeSug" class="chip amber" onclick="setRightMode('suggested')">? Suggestions Only</button>
+          </div>
+        </div>
+        <div class="rh-actions" id="rhActions"></div>
+      </div>
+      <div class="faces-scroll" id="facesScroll">
+        <div class="faces-grid" id="facesGrid"></div>
+        <div class="load-more" id="facesMore"></div>
+      </div>
+    </main>
+  </div>
+</div>
+
+<div id="undoToast">
+  <span id="undoMsg"></span>
+  <button class="primary" onclick="doUndo()">↶ Undo</button>
+  <button onclick="document.getElementById('undoToast').style.display='none'">✕</button>
+</div>
+
+<div class="modal-bg" id="pickerModal" onclick="if(event.target===this) closePicker()">
+  <div class="modal-box">
+    <div class="modal-hdr">
+      <span id="pickerTitle">Reassign To...</span>
+      <button onclick="closePicker()">✕</button>
+    </div>
+    <div class="modal-body">
+      <input id="pickerSearch" type="search" placeholder="Search person or type a new name..." />
+      <div class="picker-list" id="pickerList"></div>
+      <button class="tonal" id="btnPickerNew" onclick="pickerCreateNew()">+ Create New Person...</button>
+    </div>
+  </div>
+</div>
+
+<div id="lightbox">
+  <div class="lb-bar">
+    <button class="primary" onclick="closeLightbox()">← Back (Esc)</button>
+    <strong id="lbTitle" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></strong>
+  </div>
+  <div class="lb-body">
+    <div class="lb-stage"><img id="lbImg" src="" alt="" /></div>
+    <div class="lb-info">
+      <div id="lbMeta" style="font-size:12.5px;line-height:1.55;"></div>
+      <div style="font-weight:700;margin-top:6px;">People on this photo:</div>
+      <div id="lbPeople" style="display:flex;flex-direction:column;gap:6px;"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const state = {
+  filter: 'all',
+  sort: 'count',
+  q: '',
+  peoplePage: 1,
+  people: [],
+  peopleHasMore: false,
+  peopleCounts: {},
+  selectedPid: null,
+  currentPerson: null,
+  rightMode: 'all',
+  zoomFaces: true,
+  facesPage: 1,
+  faces: [],
+  facesHasMore: false,
+  selectedFaces: new Set(),
+  lastFaceIdx: -1,
+  pickerCallback: null,
+  pickerExclude: null,
+  jobTimer: null,
+};
+
+async function api(url, opts = {}) {
+  const res = await fetch(url, {
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
+    ...opts,
+  });
+  if (res.status === 401) {
+    document.getElementById('app').style.display = 'none';
+    document.getElementById('loginScreen').style.display = 'flex';
+    throw new Error('Unauthorized');
+  }
+  return res.json();
+}
+
+function fmtNum(n) { return Number(n || 0).toLocaleString('en-IN'); }
+
+async function checkAuth() {
+  const st = await fetch('/api/auth/status', { credentials: 'same-origin' }).then(r => r.json());
+  if (st.authenticated) {
+    document.getElementById('loginScreen').style.display = 'none';
+    document.getElementById('app').style.display = 'flex';
+    await initApp();
+  }
+}
+
+async function doLogin() {
+  const pin = document.getElementById('pinInput').value.trim();
+  const err = document.getElementById('loginErr');
+  err.textContent = '';
+  const res = await fetch('/api/auth/login', {
+    method: 'POST', credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ pin })
+  });
+  const data = await res.json();
+  if (!res.ok || !data.ok) {
+    err.textContent = data.error || 'Invalid PIN';
+    return;
+  }
+  document.getElementById('loginScreen').style.display = 'none';
+  document.getElementById('app').style.display = 'flex';
+  await initApp();
+}
+
+document.getElementById('pinInput').addEventListener('keydown', e => {
+  if (e.key === 'Enter') doLogin();
+});
+
+async function initApp() {
+  await refreshStats();
+  await loadPeople(true);
+}
+
+async function refreshStats() {
+  const st = await api('/api/stats');
+  document.getElementById('topStats').textContent =
+    `${fmtNum(st.totalFiles)} items · ${fmtNum(st.peopleCount)} people · ${fmtNum(st.totalFaces)} faces` +
+    (st.suggestedFaces ? ` · ?${fmtNum(st.suggestedFaces)} to review` : '');
+  const toast = document.getElementById('undoToast');
+  if (st.undoDepth > 0) {
+    document.getElementById('undoMsg').textContent = st.undoLabel;
+    toast.style.display = 'flex';
+  } else {
+    toast.style.display = 'none';
+  }
+  const jb = document.getElementById('jobBanner');
+  if (st.job && st.job.running) {
+    jb.style.display = 'flex';
+    document.getElementById('jobTitle').textContent = st.job.title;
+    document.getElementById('jobDetail').textContent = st.job.detail;
+    if (!state.jobTimer) state.jobTimer = setInterval(pollJob, 900);
+  } else {
+    jb.style.display = 'none';
+    if (state.jobTimer) { clearInterval(state.jobTimer); state.jobTimer = null; }
+  }
+}
+
+async function pollJob() {
+  const st = await api('/api/stats');
+  const jb = document.getElementById('jobBanner');
+  if (st.job && st.job.running) {
+    jb.style.display = 'flex';
+    document.getElementById('jobTitle').textContent = st.job.title;
+    document.getElementById('jobDetail').textContent = st.job.detail;
+  } else {
+    jb.style.display = 'none';
+    if (state.jobTimer) { clearInterval(state.jobTimer); state.jobTimer = null; }
+    await loadPeople(true);
+    if (state.selectedPid) await loadPersonFaces(state.selectedPid, true);
+  }
+}
+
+function toggleSidebar() {
+  document.getElementById('sidebar').classList.toggle('open');
+}
+
+function renderChips() {
+  const c = state.peopleCounts || {};
+  const specs = [
+    ['all', `All (${fmtNum(c.all || 0)})`, ''],
+    ['named', `Named (${fmtNum(c.named || 0)})`, ''],
+    ['unnamed', `Unnamed (${fmtNum(c.unnamed || 0)})`, ''],
+    ['suggested', `? Review (${fmtNum(c.suggested || 0)})`, 'amber'],
+    ['ignored', 'Ignored', 'amber'],
+  ];
+  const el = document.getElementById('sbChips');
+  el.innerHTML = specs.map(([k, lbl, cls]) =>
+    `<button class="chip ${cls} ${state.filter === k ? 'active' : ''}" onclick="setFilter('${k}')">${lbl}</button>`
+  ).join('');
+}
+
+function setFilter(f) {
+  state.filter = f;
+  state.rightMode = (f === 'suggested') ? 'suggested' : 'all';
+  loadPeople(true);
+}
+
+let searchTimer = null;
+document.getElementById('inpSearch').addEventListener('input', e => {
+  state.q = e.target.value;
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => loadPeople(true), 180);
+});
+document.getElementById('selSort').addEventListener('change', e => {
+  state.sort = e.target.value;
+  loadPeople(true);
+});
+
+async function loadPeople(reset = false) {
+  if (reset) { state.peoplePage = 1; state.people = []; }
+  const qs = new URLSearchParams({
+    filter: state.filter, sort: state.sort, q: state.q,
+    page: String(state.peoplePage), limit: '80'
+  });
+  const data = await api(`/api/people?${qs}`);
+  state.people = reset ? data.items : state.people.concat(data.items);
+  state.peopleHasMore = data.hasMore;
+  state.peopleCounts = data.counts || {};
+  renderChips();
+  renderPeopleList();
+  if (reset && state.people.length > 0 && (!state.selectedPid || !state.people.some(p => p.personId === state.selectedPid))) {
+    selectPerson(state.people[0].personId);
+  }
+}
+
+function renderPeopleList() {
+  const el = document.getElementById('peopleList');
+  if (!state.people.length) {
+    el.innerHTML = '<div style="padding:18px;color:var(--sub);text-align:center;">No people found.</div>';
+    return;
+  }
+  el.innerHTML = state.people.map(p => {
+    const act = p.personId === state.selectedPid ? 'active' : '';
+    const sub = p.suggestedCount ? `${fmtNum(p.confirmedCount)} confirmed · ${fmtNum(p.suggestedCount)} sug` : `${fmtNum(p.confirmedCount)} face(s)`;
+    const qbadge = (!p.ignored && p.suggestedCount > 0) ? `<span class="qbadge">?${fmtNum(p.suggestedCount)}</span>` : '';
+    return `<div class="person-row ${act}" onclick="selectPerson('${p.personId}')">
+      <img loading="lazy" src="/media/face/${encodeURIComponent(p.coverFaceId)}" alt="" />
+      <div class="meta">
+        <div class="nm">${escHtml(p.name)}</div>
+        <div class="sub">${sub}</div>
+      </div>
+      ${qbadge}
+    </div>`;
+  }).join('') + (state.peopleHasMore ? `<div class="load-more"><button onclick="state.peoplePage++; loadPeople(false);">Load More People</button></div>` : '');
+}
+
+async function selectPerson(pid) {
+  state.selectedPid = pid;
+  state.selectedFaces.clear();
+  state.lastFaceIdx = -1;
+  document.getElementById('sidebar').classList.remove('open');
+  renderPeopleList();
+  await loadPersonFaces(pid, true);
+}
+
+function setRightMode(m) {
+  state.rightMode = m;
+  state.selectedFaces.clear();
+  loadPersonFaces(state.selectedPid, true);
+}
+
+async function loadPersonFaces(pid, reset = false) {
+  if (!pid) return;
+  if (reset) { state.facesPage = 1; state.faces = []; }
+  const qs = new URLSearchParams({ mode: state.rightMode, page: String(state.facesPage), limit: '120' });
+  const data = await api(`/api/people/${encodeURIComponent(pid)}/faces?${qs}`);
+  state.currentPerson = data.person;
+  state.faces = reset ? data.items : state.faces.concat(data.items);
+  state.facesHasMore = data.hasMore;
+  renderRightHeader();
+  renderFacesGrid();
+  if (reset) document.getElementById('facesScroll').scrollTop = 0;
+}
+
+function renderRightHeader() {
+  const p = state.currentPerson;
+  if (!p) return;
+  document.getElementById('prAvatar').src = `/media/face/${encodeURIComponent(p.coverFaceId)}`;
+  document.getElementById('prName').textContent = p.ignored ? `${p.name} (Ignored)` : p.name;
+  const parts = [`${fmtNum(p.totalFaces)} face(s)`, `${fmtNum(p.confirmedCount)} confirmed`];
+  if (p.suggestedCount && !p.ignored) parts.push(`${fmtNum(p.suggestedCount)} to review (?)`);
+  if (p.dob) parts.push(`🎂 ${p.dob}`);
+  document.getElementById('prSub').textContent = parts.join(' · ');
+
+  const stog = document.getElementById('sugToggle');
+  if (!p.ignored && p.suggestedCount > 0) {
+    stog.style.display = 'flex';
+    document.getElementById('btnModeAll').classList.toggle('active', state.rightMode === 'all');
+    document.getElementById('btnModeSug').classList.toggle('active', state.rightMode === 'suggested');
+    document.getElementById('btnModeAll').textContent = `All Faces (${fmtNum(p.totalFaces)})`;
+    document.getElementById('btnModeSug').textContent = `? Suggestions Only (${fmtNum(p.suggestedCount)})`;
+  } else {
+    stog.style.display = 'none';
+  }
+
+  const sel = [...state.selectedFaces];
+  const act = document.getElementById('rhActions');
+  if (p.ignored) {
+    act.innerHTML = `
+      <button class="primary" onclick="ignorePerson(false)">↺ Restore Person</button>
+      <button onclick="renamePerson()">✎ Rename</button>
+      <button class="tonal" onclick="toggleZoomMode()">${state.zoomFaces ? 'Zoom: Faces' : 'Zoom: Photos'}</button>
+    `;
+    return;
+  }
+  if (sel.length > 0) {
+    const selSug = state.faces.filter(f => state.selectedFaces.has(f.faceId) && !f.confirmed).map(f => f.faceId);
+    act.innerHTML = `
+      ${selSug.length ? `<button class="success" onclick="confirmFaces(${JSON.stringify(selSug)})">Confirm Selected (${selSug.length})</button>` : ''}
+      <button class="danger" onclick="rejectFaces(${JSON.stringify(sel)})">✕ Remove (${sel.length})</button>
+      <button class="tonal" onclick="openPicker(selReassign, '${p.personId}', 'Reassign ${sel.length} Face(s) To...')">⇄ Reassign (${sel.length})</button>
+      <button class="tonal" onclick="createNewPersonForSelected()">+ New Person</button>
+      <button onclick="clearSelection()">Clear</button>
+    `;
+  } else {
+    act.innerHTML = `
+      ${p.suggestedCount ? `<button class="success" onclick="confirmAllSuggested()">Confirm All (${fmtNum(p.suggestedCount)})</button>` : ''}
+      ${p.suggestedCount ? `<button class="danger" onclick="rejectAllSuggested()">✕ Reject All</button>` : ''}
+      <button class="${p.suggestedCount ? '' : 'primary'}" onclick="renamePerson()">✎ Rename</button>
+      <button class="tonal" onclick="openPicker(mergeIntoSelected, '${p.personId}', 'Merge Into...')">⇄ Merge Into...</button>
+      <button class="tonal" onclick="toggleZoomMode()">${state.zoomFaces ? 'Zoom: Faces' : 'Zoom: Photos'}</button>
+      <button onclick="runSuggestJob('${p.personId}')">? Suggest More</button>
+      <button class="danger" onclick="ignorePerson(true)">✕ Ignore</button>
+    `;
+  }
+}
+
+function renderFacesGrid() {
+  const grid = document.getElementById('facesGrid');
+  const isIgn = state.currentPerson && state.currentPerson.ignored;
+  grid.innerHTML = state.faces.map((f, idx) => {
+    const isSel = state.selectedFaces.has(f.faceId);
+    const isSug = !isIgn && !f.confirmed;
+    const pct = Math.round((f.matchScore || 0.5) * 100);
+    const imgSrc = state.zoomFaces ? `/media/face/${encodeURIComponent(f.faceId)}` : `/media/thumb/${encodeURIComponent(f.fileId)}`;
+    return `<div class="face-card ${isSug ? 'sug' : ''} ${isSel ? 'selected' : ''}"
+        onclick="onFaceClick(event, ${idx})" ondblclick="openLightbox('${encodeURIComponent(f.fileId)}')">
+      <div class="face-thumb-wrap">
+        <div class="face-cb" title="Select / multi-select" onclick="event.stopPropagation(); toggleFaceCheck(${idx})">${isSel ? '✓' : ''}</div>
+        <img loading="lazy" src="${imgSrc}" alt="${escHtml(f.fileName)}" />
+        ${isSug ? '<div class="qmark">?</div>' : ''}
+      </div>
+      <div class="face-bar">
+        <button class="btn-match" onclick="event.stopPropagation(); openSingleReassign('${f.faceId}')">${pct}% ${isSug ? '?' : 'match'} ▾</button>
+        ${isSug ? `<button class="btn-ok" title="Confirm this person" onclick="event.stopPropagation(); confirmFaces(['${f.faceId}'])">✓</button>` : ''}
+        ${!isIgn ? `<button class="btn-x" title="Not this person" onclick="event.stopPropagation(); rejectFaces(['${f.faceId}'])">✕</button>` : ''}
+      </div>
+    </div>`;
+  }).join('');
+
+  const more = document.getElementById('facesMore');
+  more.innerHTML = state.facesHasMore
+    ? `<button class="tonal" onclick="state.facesPage++; loadPersonFaces(state.selectedPid, false);">Load More Faces (${fmtNum(state.faces.length)} loaded)</button>`
+    : '';
+}
+
+function toggleFaceCheck(idx) {
+  const fid = state.faces[idx].faceId;
+  if (state.selectedFaces.has(fid)) state.selectedFaces.delete(fid);
+  else state.selectedFaces.add(fid);
+  state.lastFaceIdx = idx;
+  renderRightHeader();
+  renderFacesGrid();
+}
+
+function onFaceClick(e, idx) {
+  const fid = state.faces[idx].faceId;
+  if (e.shiftKey && state.lastFaceIdx >= 0) {
+    const a = Math.min(state.lastFaceIdx, idx), b = Math.max(state.lastFaceIdx, idx);
+    for (let i = a; i <= b; i++) state.selectedFaces.add(state.faces[i].faceId);
+  } else if (e.ctrlKey || e.metaKey) {
+    if (state.selectedFaces.has(fid)) state.selectedFaces.delete(fid);
+    else state.selectedFaces.add(fid);
+    state.lastFaceIdx = idx;
+  } else {
+    state.selectedFaces = new Set([fid]);
+    state.lastFaceIdx = idx;
+  }
+  renderRightHeader();
+  renderFacesGrid();
+}
+
+function clearSelection() {
+  state.selectedFaces.clear();
+  state.lastFaceIdx = -1;
+  renderRightHeader();
+  renderFacesGrid();
+}
+
+function toggleZoomMode() {
+  state.zoomFaces = !state.zoomFaces;
+  renderRightHeader();
+  renderFacesGrid();
+}
+
+async function confirmFaces(fids) {
+  await api('/api/faces/confirm', { method: 'POST', body: JSON.stringify({ faceIds: fids }) });
+  state.selectedFaces.clear();
+  await afterMutation();
+}
+
+async function confirmAllSuggested() {
+  const fids = state.faces.filter(f => !f.confirmed).map(f => f.faceId);
+  if (fids.length) await confirmFaces(fids);
+}
+
+async function rejectFaces(fids) {
+  await api('/api/faces/reject', { method: 'POST', body: JSON.stringify({ faceIds: fids, fromPid: state.selectedPid }) });
+  state.selectedFaces.clear();
+  await afterMutation();
+}
+
+async function rejectAllSuggested() {
+  const fids = state.faces.filter(f => !f.confirmed).map(f => f.faceId);
+  if (fids.length) await rejectFaces(fids);
+}
+
+async function renamePerson() {
+  const p = state.currentPerson;
+  if (!p) return;
+  const nm = prompt('Enter person name:', p.name);
+  if (!nm || !nm.trim()) return;
+  await api('/api/people/rename', { method: 'POST', body: JSON.stringify({ personId: p.personId, name: nm.trim() }) });
+  await afterMutation(true);
+}
+
+async function ignorePerson(ignored) {
+  const p = state.currentPerson;
+  if (!p) return;
+  await api('/api/people/ignore', { method: 'POST', body: JSON.stringify({ personId: p.personId, ignored }) });
+  state.selectedPid = null;
+  await afterMutation(true);
+}
+
+async function doUndo() {
+  await api('/api/undo', { method: 'POST' });
+  await afterMutation(true);
+}
+
+async function runSuggestJob(targetPid) {
+  const res = await api('/api/jobs/suggest', { method: 'POST', body: JSON.stringify({ targetPid }) });
+  if (!res.ok) { alert(res.error || 'Could not start job'); return; }
+  await refreshStats();
+}
+
+async function cancelJob() {
+  await api('/api/jobs/cancel', { method: 'POST' });
+}
+
+async function afterMutation(reloadSidebar = false) {
+  await refreshStats();
+  if (reloadSidebar) await loadPeople(true);
+  if (state.selectedPid) await loadPersonFaces(state.selectedPid, true);
+}
+
+// Reassign / Merge Picker Modal
+async function openPicker(cb, excludePid, title) {
+  state.pickerCallback = cb;
+  state.pickerExclude = excludePid;
+  document.getElementById('pickerTitle').textContent = title || 'Select Person';
+  document.getElementById('pickerSearch').value = '';
+  document.getElementById('pickerModal').style.display = 'flex';
+  await refreshPickerList('');
+  document.getElementById('pickerSearch').focus();
+}
+function closePicker() { document.getElementById('pickerModal').style.display = 'none'; }
+
+document.getElementById('pickerSearch').addEventListener('input', e => refreshPickerList(e.target.value));
+async function refreshPickerList(q) {
+  const qs = new URLSearchParams({ filter: 'all', sort: 'count', q, page: '1', limit: '60' });
+  const data = await api(`/api/people?${qs}`);
+  const list = data.items.filter(p => p.personId !== state.pickerExclude);
+  document.getElementById('pickerList').innerHTML = list.map(p =>
+    `<div class="person-row" onclick="pickPerson('${p.personId}')">
+      <img src="/media/face/${encodeURIComponent(p.coverFaceId)}" alt="" />
+      <div class="meta"><div class="nm">${escHtml(p.name)}</div><div class="sub">${fmtNum(p.photoCount)} photo(s)</div></div>
+    </div>`
+  ).join('');
+}
+
+async function pickPerson(targetPid) {
+  closePicker();
+  if (state.pickerCallback) await state.pickerCallback({ targetPid });
+}
+
+async function pickerCreateNew() {
+  const typed = document.getElementById('pickerSearch').value.trim();
+  const nm = typed || prompt('Enter name for the new person:');
+  if (!nm || !nm.trim()) return;
+  closePicker();
+  if (state.pickerCallback) await state.pickerCallback({ newPersonName: nm.trim() });
+}
+
+function openSingleReassign(fid) {
+  openPicker(async ({ targetPid, newPersonName }) => {
+    await api('/api/faces/reassign', { method: 'POST', body: JSON.stringify({ faceIds: [fid], targetPid, newPersonName }) });
+    await afterMutation(true);
+  }, state.selectedPid, 'Reassign Face To...');
+}
+
+async function selReassign({ targetPid, newPersonName }) {
+  const fids = [...state.selectedFaces];
+  await api('/api/faces/reassign', { method: 'POST', body: JSON.stringify({ faceIds: fids, targetPid, newPersonName }) });
+  state.selectedFaces.clear();
+  await afterMutation(true);
+}
+
+async function createNewPersonForSelected() {
+  const nm = prompt('Enter name for the new person:');
+  if (!nm || !nm.trim()) return;
+  await selReassign({ newPersonName: nm.trim() });
+}
+
+async function mergeIntoSelected({ targetPid }) {
+  if (!targetPid || !state.selectedPid) return;
+  await api('/api/people/merge', { method: 'POST', body: JSON.stringify({ sourcePid: state.selectedPid, targetPid }) });
+  state.selectedPid = targetPid;
+  await afterMutation(true);
+}
+
+// Lightbox
+async function openLightbox(encodedFileId) {
+  const fid = decodeURIComponent(encodedFileId);
+  const info = await api(`/api/photo/${encodeURIComponent(fid)}`);
+  document.getElementById('lbTitle').textContent = info.name;
+  document.getElementById('lbImg').src = `/media/full/${encodeURIComponent(fid)}`;
+  const place = [info.placeCity, info.placeState, info.placeCountry].filter(Boolean).join(', ') || '—';
+  document.getElementById('lbMeta').innerHTML =
+    `<strong>File:</strong> ${escHtml(info.name)}<br>` +
+    `<strong>Folder:</strong> ${escHtml(info.rootName)} / ${escHtml(info.folder)}<br>` +
+    `<strong>Place:</strong> ${escHtml(place)}<br>` +
+    `<strong>Camera:</strong> ${escHtml(info.camera || '—')}<br>` +
+    `<strong>Drive:</strong> ${info.online ? '🟢 Online (Full Res)' : '🟡 Offline (Cached Thumb)'}`;
+  document.getElementById('lbPeople').innerHTML = info.faces.length ? info.faces.map(fc =>
+    `<div style="display:flex;gap:6px;">
+      <button class="chip" style="flex:1;text-align:left;" onclick="openLightboxReassign('${fc.faceId}', '${fc.personId}', '${encodedFileId}')">${escHtml(fc.personName)} ▾</button>
+      <button class="danger" style="padding:4px 8px;" onclick="rejectFromLightbox('${fc.faceId}', '${fc.personId}', '${encodedFileId}')">✕</button>
+    </div>`
+  ).join('') : '<span style="color:var(--sub);">None</span>';
+  document.getElementById('lightbox').style.display = 'flex';
+}
+function closeLightbox() { document.getElementById('lightbox').style.display = 'none'; }
+
+function openLightboxReassign(faceId, oldPid, encodedFileId) {
+  openPicker(async ({ targetPid, newPersonName }) => {
+    await api('/api/faces/reassign', { method: 'POST', body: JSON.stringify({ faceIds: [faceId], targetPid, newPersonName }) });
+    await openLightbox(encodedFileId);
+    await afterMutation(true);
+  }, oldPid, 'Correct Person On Photo');
+}
+
+async function rejectFromLightbox(faceId, oldPid, encodedFileId) {
+  await api('/api/faces/reject', { method: 'POST', body: JSON.stringify({ faceIds: [faceId], fromPid: oldPid }) });
+  await openLightbox(encodedFileId);
+  await afterMutation(true);
+}
+
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') {
+    if (document.getElementById('pickerModal').style.display === 'flex') closePicker();
+    else if (document.getElementById('lightbox').style.display === 'flex') closeLightbox();
+    else clearSelection();
+  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+    if (document.activeElement.tagName !== 'INPUT') { e.preventDefault(); doUndo(); }
+  }
+});
+
+function escHtml(s) {
+  return String(s || '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+}
+
+checkAuth();
+</script>
+</body>
+</html>
