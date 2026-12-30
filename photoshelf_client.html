@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 <title>PhotoShelf LAN — Face Tagging</title>
 <style>
   :root {
@@ -15,188 +15,228 @@
     --accent: #6391ff;
     --accent-bg: rgba(99,145,255,0.16);
     --green: #3ecf8e;
-    --green-bg: rgba(62,207,142,0.16);
+    --green-bg: rgba(62,207,142,0.18);
     --red: #f06565;
-    --red-bg: rgba(240,101,101,0.14);
+    --red-bg: rgba(240,101,101,0.16);
     --amber: #f5b041;
-    --amber-bg: rgba(245,176,65,0.16);
+    --amber-bg: rgba(245,176,65,0.18);
   }
-  * { box-sizing: border-box; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body {
     margin: 0; padding: 0; height: 100%; background: var(--bg); color: var(--text);
-    font-family: "Segoe UI", system-ui, -apple-system, sans-serif; font-size: 13.5px;
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif; font-size: 15px;
     overflow: hidden;
   }
-  button, input, select { font-family: inherit; font-size: 13px; color: var(--text); }
+  button, input, select { font-family: inherit; font-size: 14px; color: var(--text); }
   button {
-    background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
-    padding: 6px 12px; cursor: pointer; font-weight: 500; transition: 0.12s;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    padding: 9px 14px; cursor: pointer; font-weight: 600; transition: 0.12s;
+    min-height: 40px; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   }
+  button:active { transform: scale(0.97); }
   button:hover { background: #252b37; border-color: #3d485e; }
-  button.primary { background: var(--accent); color: #0b101b; border: none; font-weight: 600; }
+  button.primary { background: var(--accent); color: #0b101b; border: none; }
   button.primary:hover { background: #7ea5ff; }
-  button.tonal { background: var(--accent-bg); color: var(--accent); border: none; font-weight: 600; }
-  button.tonal:hover { background: rgba(99,145,255,0.25); }
-  button.success { background: var(--green-bg); color: var(--green); border: 1px solid var(--green); font-weight: 600; }
-  button.danger { background: var(--red-bg); color: var(--red); border: 1px solid var(--red); }
+  button.tonal { background: var(--accent-bg); color: var(--accent); border: none; }
+  button.tonal:hover { background: rgba(99,145,255,0.26); }
+  button.success { background: var(--green-bg); color: var(--green); border: 1.5px solid var(--green); }
+  button.danger { background: var(--red-bg); color: var(--red); border: 1.5px solid var(--red); }
   button.chip {
-    border-radius: 14px; padding: 4px 10px; font-size: 12px; color: var(--sub);
-    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 18px; padding: 6px 13px; font-size: 13px; color: var(--sub);
+    background: var(--panel); border: 1px solid var(--border); min-height: 36px;
   }
-  button.chip.active { background: var(--accent-bg); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+  button.chip.active { background: var(--accent-bg); border-color: var(--accent); color: var(--accent); }
   button.chip.amber { color: var(--amber); border-color: rgba(245,176,65,0.45); }
   button.chip.amber.active { background: var(--amber-bg); border-color: var(--amber); color: var(--amber); }
   input, select {
-    background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px;
-    outline: none;
+    background: var(--bg); border: 1px solid var(--border); border-radius: 10px;
+    padding: 10px 12px; min-height: 42px; outline: none; font-size: 14.5px;
   }
   input:focus, select:focus { border-color: var(--accent); }
 
   /* Login Gate */
   #loginScreen {
     position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
-    background: var(--bg); z-index: 100;
+    background: var(--bg); z-index: 100; padding: 16px;
   }
   .login-box {
-    width: 340px; max-width: 92vw; background: var(--panel); border: 1px solid var(--border);
-    border-radius: 14px; padding: 24px; text-align: center;
+    width: 360px; max-width: 100%; background: var(--panel); border: 1px solid var(--border);
+    border-radius: 16px; padding: 28px 22px; text-align: center;
   }
-  .login-box h2 { margin: 0 0 6px; font-size: 20px; }
-  .login-box p { margin: 0 0 18px; color: var(--sub); font-size: 12.5px; }
-  .login-box input { width: 100%; font-size: 20px; letter-spacing: 6px; text-align: center; padding: 10px; margin-bottom: 12px; }
-  .login-box button { width: 100%; padding: 10px; font-size: 14px; }
-  #loginErr { color: var(--red); font-size: 12px; min-height: 18px; margin-top: 8px; }
+  .login-box h2 { margin: 0 0 8px; font-size: 22px; }
+  .login-box p { margin: 0 0 20px; color: var(--sub); font-size: 13.5px; line-height: 1.45; }
+  .login-box input { width: 100%; font-size: 24px; letter-spacing: 8px; text-align: center; padding: 12px; margin-bottom: 14px; }
+  .login-box button { width: 100%; min-height: 46px; font-size: 15px; }
+  #loginErr { color: var(--red); font-size: 13px; min-height: 20px; margin-top: 10px; }
 
   /* App Shell */
-  #app { display: none; flex-direction: column; height: 100vh; }
+  #app { display: none; flex-direction: column; height: 100vh; height: 100dvh; }
   .topbar {
-    height: 52px; background: var(--panel); border-bottom: 1px solid var(--border);
-    display: flex; align-items: center; gap: 10px; padding: 0 14px; flex-shrink: 0;
+    height: 56px; background: var(--panel); border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; gap: 8px; padding: 0 12px; flex-shrink: 0;
   }
-  .brand { font-weight: 700; font-size: 15.5px; display: flex; align-items: center; gap: 8px; }
-  .pill { font-size: 11px; padding: 2px 8px; border-radius: 10px; background: var(--accent-bg); color: var(--accent); font-weight: 600; }
+  .brand { font-weight: 700; font-size: 16px; display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .pill { font-size: 11px; padding: 2px 7px; border-radius: 10px; background: var(--accent-bg); color: var(--accent); font-weight: 700; }
   .sync-pill {
-    font-size: 11.5px; padding: 3px 10px; border-radius: 12px; font-weight: 600;
+    font-size: 12px; padding: 4px 10px; border-radius: 14px; font-weight: 600;
     border: 1px solid var(--border); background: var(--card); color: var(--green);
-    cursor: default; white-space: nowrap;
+    cursor: default; white-space: nowrap; flex-shrink: 0;
   }
   .sync-pill.syncing { color: var(--accent); border-color: var(--accent); background: var(--accent-bg); }
   .sync-pill.error { color: var(--amber); border-color: var(--amber); background: var(--amber-bg); cursor: pointer; }
-  .topbar .stats { color: var(--sub); font-size: 12px; margin-left: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .topbar .stats { color: var(--sub); font-size: 12.5px; margin-left: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .topbar .spacer { flex: 1; }
-  #btnMenu { display: none; }
+  #btnMenu { display: none; min-width: 42px; padding: 0; font-size: 20px; }
+  .btn-icon { min-width: 40px; padding: 0 10px; }
 
   .workspace { flex: 1; display: flex; min-height: 0; position: relative; }
+  .sidebar-backdrop {
+    display: none; position: fixed; inset: 56px 0 0 0; background: rgba(0,0,0,0.55); z-index: 45;
+  }
+  .sidebar-backdrop.open { display: block; }
   .sidebar {
-    width: 300px; min-width: 260px; background: var(--panel); border-right: 1px solid var(--border);
+    width: 310px; min-width: 270px; background: var(--panel); border-right: 1px solid var(--border);
     display: flex; flex-direction: column; flex-shrink: 0;
   }
   .sb-controls { padding: 10px; display: flex; flex-direction: column; gap: 8px; border-bottom: 1px solid var(--border); }
   .sb-row { display: flex; gap: 6px; }
   .sb-row input { flex: 1; min-width: 0; }
-  .sb-chips { display: flex; flex-wrap: wrap; gap: 5px; }
-  .people-list { flex: 1; overflow-y: auto; padding: 6px; }
+  .sb-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .people-list { flex: 1; overflow-y: auto; padding: 8px; -webkit-overflow-scrolling: touch; }
   .person-row {
-    display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 8px;
-    cursor: pointer; border: 1px solid transparent; margin-bottom: 2px;
+    display: flex; align-items: center; gap: 12px; padding: 9px 10px; border-radius: 10px;
+    cursor: pointer; border: 1px solid transparent; margin-bottom: 4px; min-height: 58px;
   }
   .person-row:hover { background: #252b37; }
   .person-row.active { background: var(--accent-bg); border-color: var(--accent); }
-  .person-row img { width: 38px; height: 38px; border-radius: 50%; object-fit: cover; background: var(--card); flex-shrink: 0; }
+  .person-row img { width: 44px; height: 44px; border-radius: 50%; object-fit: cover; background: var(--card); flex-shrink: 0; }
   .person-row .meta { flex: 1; min-width: 0; }
-  .person-row .nm { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .person-row .sub { font-size: 11.5px; color: var(--sub); }
+  .person-row .nm { font-weight: 600; font-size: 14.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .person-row .sub { font-size: 12px; color: var(--sub); margin-top: 2px; }
   .person-row .qbadge {
-    font-size: 11px; font-weight: 700; color: var(--amber); background: var(--amber-bg);
-    border: 1px solid var(--amber); border-radius: 10px; padding: 1px 7px; flex-shrink: 0;
+    font-size: 12px; font-weight: 700; color: var(--amber); background: var(--amber-bg);
+    border: 1px solid var(--amber); border-radius: 12px; padding: 2px 8px; flex-shrink: 0;
   }
 
+  /* Main Area */
   .main { flex: 1; display: flex; flex-direction: column; min-width: 0; position: relative; }
   .right-header {
     background: var(--panel); border-bottom: 1px solid var(--border);
-    padding: 12px 16px; display: flex; flex-direction: column; gap: 10px; flex-shrink: 0;
+    padding: 10px 14px; display: flex; flex-direction: column; gap: 8px; flex-shrink: 0;
   }
-  .rh-top { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
-  .rh-top img { width: 64px; height: 64px; border-radius: 50%; object-fit: cover; background: var(--card); border: 2px solid var(--border); }
-  .rh-info { flex: 1; min-width: 160px; }
-  .rh-info h1 { margin: 0; font-size: 19px; }
-  .rh-info .sub { color: var(--sub); font-size: 12.5px; margin-top: 2px; }
-  .rh-actions { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }
+  .rh-top { display: flex; align-items: center; gap: 12px; }
+  .rh-top img { width: 52px; height: 52px; border-radius: 50%; object-fit: cover; background: var(--card); border: 2px solid var(--border); flex-shrink: 0; }
+  .rh-info { flex: 1; min-width: 0; }
+  .rh-info h1 { margin: 0; font-size: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rh-info .sub { color: var(--sub); font-size: 12.5px; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rh-bar { display: flex; align-items: center; gap: 8px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: none; }
+  .rh-bar::-webkit-scrollbar { display: none; }
+  .rh-bar button { flex-shrink: 0; }
 
-  .faces-scroll { flex: 1; overflow-y: auto; padding: 14px; }
+  /* Faces Grid */
+  .faces-scroll { flex: 1; overflow-y: auto; padding: 12px 12px 92px; -webkit-overflow-scrolling: touch; }
   .faces-grid {
-    display: grid; grid-template-columns: repeat(auto-fill, minmax(152px, 1fr)); gap: 10px;
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px;
+  }
+  .faces-grid.cols-1 {
+    grid-template-columns: minmax(0, 440px); justify-content: center;
   }
   .face-card {
-    background: var(--panel); border: 1.5px solid var(--border); border-radius: 9px;
-    padding: 5px; display: flex; flex-direction: column; gap: 5px; position: relative;
-    user-select: none; cursor: pointer;
+    background: var(--panel); border: 2px solid var(--border); border-radius: 12px;
+    padding: 7px; display: flex; flex-direction: column; gap: 7px; position: relative;
+    user-select: none;
   }
   .face-card.sug { border-color: var(--amber); }
-  .face-card.selected { border-color: var(--accent); background: rgba(99,145,255,0.14); box-shadow: 0 0 0 1px var(--accent); }
-  .face-thumb-wrap { position: relative; width: 100%; aspect-ratio: 1 / 1; border-radius: 6px; overflow: hidden; background: var(--card); }
-  .face-thumb-wrap img { width: 100%; height: 100%; object-fit: cover; display: block; }
-  .face-cb {
-    position: absolute; top: 6px; left: 6px; width: 22px; height: 22px; border-radius: 6px;
-    background: rgba(15,17,21,0.68); border: 1.8px solid rgba(255,255,255,0.75);
-    color: transparent; font-weight: 800; font-size: 13px;
-    display: flex; align-items: center; justify-content: center;
-    cursor: pointer; z-index: 2; transition: 0.12s;
+  .face-card.selected { border-color: var(--accent); background: rgba(99,145,255,0.16); }
+  .face-thumb-wrap {
+    position: relative; width: 100%; aspect-ratio: 1 / 1; border-radius: 8px;
+    overflow: hidden; background: var(--card); cursor: pointer;
   }
-  .face-cb:hover { border-color: var(--accent); background: rgba(15,17,21,0.88); }
+  .face-thumb-wrap img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+  /* Large Touch Checkbox (36x36 visual, 46x46 tap zone) */
+  .face-cb-hit {
+    position: absolute; top: 0; left: 0; width: 48px; height: 48px;
+    display: flex; align-items: flex-start; justify-content: flex-start; padding: 7px;
+    cursor: pointer; z-index: 3;
+  }
+  .face-cb {
+    width: 32px; height: 32px; border-radius: 9px;
+    background: rgba(15,17,21,0.72); border: 2.2px solid rgba(255,255,255,0.85);
+    color: transparent; font-weight: 900; font-size: 18px;
+    display: flex; align-items: center; justify-content: center; transition: 0.12s;
+  }
   .face-card.selected .face-cb {
     background: var(--accent); border-color: var(--accent); color: #0b101b;
   }
   .qmark {
-    position: absolute; top: 6px; right: 6px; width: 20px; height: 20px; border-radius: 50%;
-    background: var(--amber); color: #0b101b; font-weight: 800; font-size: 12px;
-    display: flex; align-items: center; justify-content: center;
+    position: absolute; top: 7px; right: 7px; width: 26px; height: 26px; border-radius: 50%;
+    background: var(--amber); color: #0b101b; font-weight: 900; font-size: 14px;
+    display: flex; align-items: center; justify-content: center; pointer-events: none;
   }
-  .face-bar { display: flex; gap: 4px; align-items: center; }
+
+  /* Large Touch Action Row on Each Card */
+  .face-bar { display: flex; gap: 6px; align-items: center; }
   .face-bar .btn-match {
-    flex: 1; min-width: 0; padding: 4px 6px; font-size: 11.5px; text-align: left; border-radius: 6px;
-    background: var(--card); border: 1px solid var(--border); color: var(--sub);
+    flex: 1; min-width: 0; min-height: 40px; padding: 0 8px; font-size: 13px;
+    justify-content: space-between; border-radius: 8px;
+    background: var(--card); border: 1px solid var(--border); color: var(--text);
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
-  .face-bar .btn-match:hover { border-color: var(--accent); color: var(--accent); }
   .face-bar .btn-ok {
-    width: 28px; height: 26px; padding: 0; font-size: 13px; font-weight: 800; flex-shrink: 0;
-    background: var(--green-bg); border: 1px solid rgba(62,207,142,0.55); color: var(--green); border-radius: 6px;
+    width: 42px; min-height: 40px; padding: 0; font-size: 18px; font-weight: 900; flex-shrink: 0;
+    background: var(--green-bg); border: 1.5px solid var(--green); color: var(--green); border-radius: 8px;
   }
-  .face-bar .btn-ok:hover { background: rgba(62,207,142,0.32); }
   .face-bar .btn-x {
-    width: 28px; height: 26px; padding: 0; font-size: 12px; font-weight: 700; flex-shrink: 0;
-    background: var(--red-bg); border: 1px solid rgba(240,101,101,0.45); color: var(--red); border-radius: 6px;
+    width: 42px; min-height: 40px; padding: 0; font-size: 16px; font-weight: 800; flex-shrink: 0;
+    background: var(--red-bg); border: 1.5px solid var(--red); color: var(--red); border-radius: 8px;
   }
-  .face-bar .btn-x:hover { background: rgba(240,101,101,0.3); }
 
-  .load-more { text-align: center; padding: 14px 0 36px; }
+  .load-more { text-align: center; padding: 16px 0 24px; }
+  .load-more button { min-height: 46px; padding: 0 22px; font-size: 14.5px; }
 
-  /* Floating Undo Toast & Job Banner */
+  /* Sticky Bottom Selection Bar (replaces header clutter when multi-selecting) */
+  #selBar {
+    position: fixed; left: 12px; right: 12px; bottom: 12px;
+    background: #1c2230; border: 1.5px solid var(--accent); border-radius: 14px;
+    padding: 8px 10px; display: none; align-items: center; gap: 6px; z-index: 65;
+    box-shadow: 0 10px 28px rgba(0,0,0,0.55); overflow-x: auto;
+  }
+  #selBar button { flex-shrink: 0; min-height: 40px; padding: 0 12px; font-size: 13px; }
+
+  /* Compact Single-Line Undo Toast */
   #undoToast {
-    position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%);
-    background: #1c2230; border: 1.5px solid var(--accent); border-radius: 22px;
-    padding: 7px 14px; display: none; align-items: center; gap: 10px; z-index: 60;
-    box-shadow: 0 8px 24px rgba(0,0,0,0.45);
+    position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%);
+    max-width: calc(100vw - 24px); background: #1c2230; border: 1.5px solid var(--accent);
+    border-radius: 24px; padding: 6px 8px 6px 14px; display: none; align-items: center; gap: 8px;
+    z-index: 60; box-shadow: 0 8px 24px rgba(0,0,0,0.5);
   }
+  #undoMsg {
+    font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    max-width: 52vw;
+  }
+  #undoToast button { min-height: 34px; padding: 0 12px; border-radius: 16px; font-size: 13px; }
+
   #jobBanner {
-    background: rgba(99,145,255,0.12); border-bottom: 1px solid var(--accent);
-    padding: 7px 16px; display: none; align-items: center; gap: 10px; font-size: 12.5px;
+    background: rgba(99,145,255,0.14); border-bottom: 1px solid var(--accent);
+    padding: 8px 14px; display: none; align-items: center; gap: 10px; font-size: 13px;
   }
 
-  /* Modals */
+  /* Modals & Bottom Sheet */
   .modal-bg {
     position: fixed; inset: 0; background: rgba(0,0,0,0.68); z-index: 90;
-    display: none; align-items: center; justify-content: center; padding: 14px;
+    display: none; align-items: center; justify-content: center; padding: 12px;
   }
   .modal-box {
-    width: 420px; max-width: 96vw; max-height: 86vh; background: var(--panel);
-    border: 1px solid var(--border); border-radius: 12px; display: flex; flex-direction: column;
+    width: 440px; max-width: 100%; max-height: 86vh; background: var(--panel);
+    border: 1px solid var(--border); border-radius: 14px; display: flex; flex-direction: column;
     overflow: hidden;
   }
-  .modal-hdr { padding: 12px 14px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; font-weight: 700; }
-  .modal-body { padding: 12px 14px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
-  .picker-list { max-height: 320px; overflow-y: auto; display: flex; flex-direction: column; gap: 3px; }
+  .modal-hdr { padding: 12px 14px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; font-weight: 700; font-size: 15.5px; }
+  .modal-body { padding: 12px 14px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+  .picker-list { max-height: 46vh; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+  .sheet-actions { display: flex; flex-direction: column; gap: 8px; }
+  .sheet-actions button { width: 100%; justify-content: flex-start; min-height: 46px; font-size: 15px; padding: 0 16px; }
 
   /* Lightbox */
   #lightbox {
@@ -204,21 +244,28 @@
     display: none; flex-direction: column;
   }
   .lb-bar {
-    height: 50px; background: var(--panel); border-bottom: 1px solid var(--border);
-    display: flex; align-items: center; gap: 10px; padding: 0 14px;
+    height: 54px; background: var(--panel); border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; gap: 10px; padding: 0 12px;
   }
   .lb-body { flex: 1; display: flex; min-height: 0; }
-  .lb-stage { flex: 1; display: flex; align-items: center; justify-content: center; padding: 12px; overflow: hidden; }
+  .lb-stage { flex: 1; display: flex; align-items: center; justify-content: center; padding: 10px; overflow: hidden; }
   .lb-stage img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 6px; }
-  .lb-info { width: 300px; background: var(--panel); border-left: 1px solid var(--border); padding: 14px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+  .lb-info { width: 320px; background: var(--panel); border-left: 1px solid var(--border); padding: 14px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
 
   @media (max-width: 820px) {
-    #btnMenu { display: inline-block; }
-    .sidebar { position: fixed; top: 52px; bottom: 0; left: 0; z-index: 50; transform: translateX(-100%); transition: transform 0.2s; }
+    #btnMenu { display: inline-flex; }
+    .topbar .stats { display: none; }
+    .sidebar {
+      position: fixed; top: 56px; bottom: 0; left: 0; width: 84vw; max-width: 340px; z-index: 50;
+      transform: translateX(-100%); transition: transform 0.2s ease;
+    }
     .sidebar.open { transform: translateX(0); }
-    .faces-grid { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); }
+    .faces-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    .faces-grid.cols-1 { grid-template-columns: 1fr; }
     .lb-body { flex-direction: column; }
-    .lb-info { width: 100%; max-height: 36vh; border-left: none; border-top: 1px solid var(--border); }
+    .lb-info { width: 100%; max-height: 40vh; border-left: none; border-top: 1px solid var(--border); }
+    .modal-bg { align-items: flex-end; padding: 0; }
+    .modal-box { width: 100%; border-radius: 16px 16px 0 0; max-height: 82vh; }
   }
 </style>
 </head>
@@ -236,12 +283,12 @@
 
 <div id="app">
   <div class="topbar">
-    <button id="btnMenu" onclick="toggleSidebar()">☰</button>
+    <button id="btnMenu" onclick="toggleSidebar()" aria-label="People list">☰</button>
     <div class="brand">🖼 PhotoShelf <span class="pill">LAN</span></div>
     <div class="stats" id="topStats">Loading...</div>
     <div class="spacer"></div>
     <span id="syncPill" class="sync-pill" onclick="retryQueueIfError()" title="Server sync queue status">● Synced</span>
-    <button class="tonal" onclick="runSuggestJob(null)" title="Find face suggestions across all named people">? Find Suggestions</button>
+    <button class="btn-icon tonal" id="btnCols" onclick="toggleGridCols()" title="Toggle 1-column / 2-column size">⊞</button>
   </div>
 
   <div id="jobBanner">
@@ -251,16 +298,18 @@
   </div>
 
   <div class="workspace">
+    <div class="sidebar-backdrop" id="sbBackdrop" onclick="toggleSidebar(false)"></div>
     <aside class="sidebar" id="sidebar">
       <div class="sb-controls">
         <div class="sb-row">
           <input id="inpSearch" type="search" placeholder="Filter people..." />
           <select id="selSort">
-            <option value="count">Most Photos</option>
-            <option value="name">A–Z Name</option>
+            <option value="count">Most</option>
+            <option value="name">A–Z</option>
           </select>
         </div>
         <div class="sb-chips" id="sbChips"></div>
+        <button class="tonal" style="width:100%;" onclick="runSuggestJob(null)">? Find Suggestions (All People)</button>
       </div>
       <div class="people-list" id="peopleList"></div>
     </aside>
@@ -271,15 +320,13 @@
           <img id="prAvatar" src="" alt="" />
           <div class="rh-info">
             <h1 id="prName">Select a person</h1>
-            <div class="sub" id="prSub">Choose a person on the left to review their faces.</div>
+            <div class="sub" id="prSub">Tap ☰ to choose a person.</div>
           </div>
-          <div id="sugToggle" style="display:none;gap:6px;">
-            <button id="btnModeAll" class="chip active" onclick="setRightMode('all')">All Faces</button>
-            <button id="btnModeSug" class="chip amber" onclick="setRightMode('suggested')">? Suggestions Only</button>
-          </div>
+          <button class="btn-icon" onclick="openPersonMenu()" title="More person actions" aria-label="More actions">⋯</button>
         </div>
-        <div class="rh-actions" id="rhActions"></div>
+        <div class="rh-bar" id="rhBar"></div>
       </div>
+
       <div class="faces-scroll" id="facesScroll">
         <div class="faces-grid" id="facesGrid"></div>
         <div class="load-more" id="facesMore"></div>
@@ -288,12 +335,17 @@
   </div>
 </div>
 
+<!-- Sticky Bottom Multi-Select Bar -->
+<div id="selBar"></div>
+
+<!-- Compact Single-Line Undo Toast -->
 <div id="undoToast">
   <span id="undoMsg"></span>
   <button class="primary" onclick="doUndo()">↶ Undo</button>
   <button onclick="document.getElementById('undoToast').style.display='none'">✕</button>
 </div>
 
+<!-- Reassign / Merge Picker Modal -->
 <div class="modal-bg" id="pickerModal" onclick="if(event.target===this) closePicker()">
   <div class="modal-box">
     <div class="modal-hdr">
@@ -303,22 +355,34 @@
     <div class="modal-body">
       <input id="pickerSearch" type="search" placeholder="Search person or type a new name..." />
       <div class="picker-list" id="pickerList"></div>
-      <button class="tonal" id="btnPickerNew" onclick="pickerCreateNew()">+ Create New Person...</button>
+      <button class="tonal" style="min-height:44px;" onclick="pickerCreateNew()">+ Create New Person...</button>
     </div>
   </div>
 </div>
 
+<!-- Person Actions Bottom Sheet / Modal -->
+<div class="modal-bg" id="menuModal" onclick="if(event.target===this) closePersonMenu()">
+  <div class="modal-box">
+    <div class="modal-hdr">
+      <span id="menuTitle">Person Actions</span>
+      <button onclick="closePersonMenu()">✕</button>
+    </div>
+    <div class="modal-body sheet-actions" id="menuActions"></div>
+  </div>
+</div>
+
+<!-- Full-Photo Lightbox -->
 <div id="lightbox">
   <div class="lb-bar">
-    <button class="primary" onclick="closeLightbox()">← Back (Esc)</button>
+    <button class="primary" onclick="closeLightbox()">← Back</button>
     <strong id="lbTitle" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></strong>
   </div>
   <div class="lb-body">
     <div class="lb-stage"><img id="lbImg" src="" alt="" /></div>
     <div class="lb-info">
-      <div id="lbMeta" style="font-size:12.5px;line-height:1.55;"></div>
+      <div id="lbMeta" style="font-size:13px;line-height:1.55;"></div>
       <div style="font-weight:700;margin-top:6px;">People on this photo:</div>
-      <div id="lbPeople" style="display:flex;flex-direction:column;gap:6px;"></div>
+      <div id="lbPeople" style="display:flex;flex-direction:column;gap:8px;"></div>
     </div>
   </div>
 </div>
@@ -336,6 +400,7 @@ const state = {
   currentPerson: null,
   rightMode: 'suggested',
   zoomFaces: true,
+  singleCol: false,
   facesPage: 1,
   faces: [],
   facesHasMore: false,
@@ -344,13 +409,12 @@ const state = {
   pickerCallback: null,
   pickerExclude: null,
   jobTimer: null,
-  // Async Action Queue & Prefetch Cache
   actionQueue: [],
   inFlightCount: 0,
   draining: false,
   queueError: false,
   nextActionId: 1,
-  facesCache: new Map(), // key: `${pid}|${mode}` -> response payload
+  facesCache: new Map(),
   lastStats: null,
 };
 
@@ -377,41 +441,31 @@ function updateSyncPill() {
   el.classList.remove('syncing', 'error');
   if (state.queueError && totalPending > 0) {
     el.classList.add('error');
-    el.textContent = `⚠ ${totalPending} pending · Retry`;
+    el.textContent = `⚠ ${totalPending} · Retry`;
   } else if (totalPending > 0) {
     el.classList.add('syncing');
-    el.textContent = `↻ Syncing ${totalPending}...`;
+    el.textContent = `↻ ${totalPending}`;
   } else {
     el.textContent = '● Synced';
   }
 }
 
 function enqueueAction(op, payload, label) {
-  state.actionQueue.push({
-    id: state.nextActionId++,
-    op,
-    payload,
-    label: label || op,
-  });
+  state.actionQueue.push({ id: state.nextActionId++, op, payload, label: label || op });
   state.queueError = false;
-  // Show optimistic undo toast immediately
   const toast = document.getElementById('undoToast');
   document.getElementById('undoMsg').textContent = label || op;
-  toast.style.display = 'flex';
+  if (state.selectedFaces.size === 0) toast.style.display = 'flex';
   updateSyncPill();
   drainQueue();
 }
 
 async function drainQueue() {
   if (state.draining) return;
-  if (!state.actionQueue.length) {
-    updateSyncPill();
-    return;
-  }
+  if (!state.actionQueue.length) { updateSyncPill(); return; }
   state.draining = true;
   state.queueError = false;
   while (state.actionQueue.length > 0) {
-    // Batch up to 12 queued actions in a single round-trip
     const batch = state.actionQueue.splice(0, 12);
     state.inFlightCount = batch.length;
     updateSyncPill();
@@ -424,7 +478,6 @@ async function drainQueue() {
       if (res && res.stats) applyStatsToUI(res.stats);
       updateSyncPill();
     } catch (err) {
-      // Put batch back at the front in FIFO order and retry shortly
       state.inFlightCount = 0;
       state.actionQueue.unshift(...batch);
       state.queueError = true;
@@ -475,8 +528,7 @@ async function prefetchNextPerson(curPid) {
     const data = await api(`/api/people/${encodeURIComponent(nxt)}/faces?${qs}`);
     state.facesCache.set(key, data);
     if (state.facesCache.size > 12) {
-      const firstKey = state.facesCache.keys().next().value;
-      state.facesCache.delete(firstKey);
+      state.facesCache.delete(state.facesCache.keys().next().value);
     }
   } catch (_) {}
 }
@@ -500,10 +552,7 @@ async function doLogin() {
     body: JSON.stringify({ pin })
   });
   const data = await res.json();
-  if (!res.ok || !data.ok) {
-    err.textContent = data.error || 'Invalid PIN';
-    return;
-  }
+  if (!res.ok || !data.ok) { err.textContent = data.error || 'Invalid PIN'; return; }
   document.getElementById('loginScreen').style.display = 'none';
   document.getElementById('app').style.display = 'flex';
   await initApp();
@@ -521,9 +570,9 @@ function applyStatsToUI(st) {
   state.lastStats = st;
   document.getElementById('topStats').textContent =
     `${fmtNum(st.totalFiles)} items · ${fmtNum(st.peopleCount)} people · ${fmtNum(st.totalFaces)} faces` +
-    (st.suggestedFaces ? ` · ?${fmtNum(st.suggestedFaces)} to review` : '');
+    (st.suggestedFaces ? ` · ?${fmtNum(st.suggestedFaces)} review` : '');
   const toast = document.getElementById('undoToast');
-  if (st.undoDepth > 0) {
+  if (st.undoDepth > 0 && state.selectedFaces.size === 0) {
     document.getElementById('undoMsg').textContent = st.undoLabel;
     toast.style.display = 'flex';
   } else if (state.actionQueue.length === 0 && state.inFlightCount === 0) {
@@ -562,21 +611,30 @@ async function pollJob() {
   }
 }
 
-function toggleSidebar() {
-  document.getElementById('sidebar').classList.toggle('open');
+function toggleSidebar(force) {
+  const sb = document.getElementById('sidebar');
+  const bd = document.getElementById('sbBackdrop');
+  const open = (typeof force === 'boolean') ? force : !sb.classList.contains('open');
+  sb.classList.toggle('open', open);
+  bd.classList.toggle('open', open);
+}
+
+function toggleGridCols() {
+  state.singleCol = !state.singleCol;
+  document.getElementById('facesGrid').classList.toggle('cols-1', state.singleCol);
+  document.getElementById('btnCols').textContent = state.singleCol ? '⊞' : '▢';
 }
 
 function renderChips() {
   const c = state.peopleCounts || {};
   const specs = [
+    ['suggested', `? Review (${fmtNum(c.suggested || 0)})`, 'amber'],
     ['all', `All (${fmtNum(c.all || 0)})`, ''],
     ['named', `Named (${fmtNum(c.named || 0)})`, ''],
     ['unnamed', `Unnamed (${fmtNum(c.unnamed || 0)})`, ''],
-    ['suggested', `? Review (${fmtNum(c.suggested || 0)})`, 'amber'],
     ['ignored', 'Ignored', 'amber'],
   ];
-  const el = document.getElementById('sbChips');
-  el.innerHTML = specs.map(([k, lbl, cls]) =>
+  document.getElementById('sbChips').innerHTML = specs.map(([k, lbl, cls]) =>
     `<button class="chip ${cls} ${state.filter === k ? 'active' : ''}" onclick="setFilter('${k}')">${lbl}</button>`
   ).join('');
 }
@@ -625,16 +683,16 @@ function _renderEmptyRight() {
   document.getElementById('prSub').textContent = state.filter === 'suggested'
     ? 'No more people waiting for review.'
     : 'Adjust your filter or search on the left.';
-  document.getElementById('rhActions').innerHTML = '';
-  document.getElementById('sugToggle').style.display = 'none';
+  document.getElementById('rhBar').innerHTML = '';
   document.getElementById('facesGrid').innerHTML = '';
   document.getElementById('facesMore').innerHTML = '';
+  renderSelectionBar();
 }
 
 function renderPeopleList() {
   const el = document.getElementById('peopleList');
   if (!state.people.length) {
-    el.innerHTML = '<div style="padding:18px;color:var(--sub);text-align:center;">No people found.</div>';
+    el.innerHTML = '<div style="padding:20px;color:var(--sub);text-align:center;">No people found.</div>';
     return;
   }
   el.innerHTML = state.people.map(p => {
@@ -649,14 +707,14 @@ function renderPeopleList() {
       </div>
       ${qbadge}
     </div>`;
-  }).join('') + (state.peopleHasMore ? `<div class="load-more"><button onclick="state.peoplePage++; loadPeople(false);">Load More People</button></div>` : '');
+  }).join('') + (state.peopleHasMore ? `<div class="load-more"><button class="tonal" onclick="state.peoplePage++; loadPeople(false);">Load More People</button></div>` : '');
 }
 
 async function selectPerson(pid) {
   state.selectedPid = pid;
   state.selectedFaces.clear();
   state.lastFaceIdx = -1;
-  document.getElementById('sidebar').classList.remove('open');
+  toggleSidebar(false);
   renderPeopleList();
   await loadPersonFaces(pid, true);
   prefetchNextPerson(pid);
@@ -679,19 +737,21 @@ async function loadPersonFaces(pid, reset = false) {
     state.facesHasMore = cached.hasMore;
     renderRightHeader();
     renderFacesGrid();
+    renderSelectionBar();
     document.getElementById('facesScroll').scrollTop = 0;
     return;
   }
   if (reset) { state.facesPage = 1; state.faces = []; }
   const qs = new URLSearchParams({ mode: state.rightMode, page: String(state.facesPage), limit: '120' });
   const data = await api(`/api/people/${encodeURIComponent(pid)}/faces?${qs}`);
-  if (pid !== state.selectedPid) return; // user already switched away
+  if (pid !== state.selectedPid) return;
   if (reset) state.facesCache.set(cacheKey, data);
   state.currentPerson = data.person;
   state.faces = reset ? data.items : state.faces.concat(data.items);
   state.facesHasMore = data.hasMore;
   renderRightHeader();
   renderFacesGrid();
+  renderSelectionBar();
   if (reset) document.getElementById('facesScroll').scrollTop = 0;
 }
 
@@ -700,73 +760,99 @@ function renderRightHeader() {
   if (!p) return;
   document.getElementById('prAvatar').src = `/media/face/${encodeURIComponent(p.coverFaceId)}`;
   document.getElementById('prName').textContent = p.ignored ? `${p.name} (Ignored)` : p.name;
-  const parts = [`${fmtNum(p.totalFaces)} face(s)`, `${fmtNum(p.confirmedCount)} confirmed`];
-  if (p.suggestedCount && !p.ignored) parts.push(`${fmtNum(p.suggestedCount)} to review (?)`);
+  const parts = [`${fmtNum(p.confirmedCount)} confirmed`];
+  if (p.suggestedCount && !p.ignored) parts.push(`?${fmtNum(p.suggestedCount)} to review`);
   if (p.dob) parts.push(`🎂 ${p.dob}`);
   document.getElementById('prSub').textContent = parts.join(' · ');
 
-  const stog = document.getElementById('sugToggle');
-  if (!p.ignored && p.suggestedCount > 0) {
-    stog.style.display = 'flex';
-    document.getElementById('btnModeAll').classList.toggle('active', state.rightMode === 'all');
-    document.getElementById('btnModeSug').classList.toggle('active', state.rightMode === 'suggested');
-    document.getElementById('btnModeAll').textContent = `All Faces (${fmtNum(p.totalFaces)})`;
-    document.getElementById('btnModeSug').textContent = `? Suggestions Only (${fmtNum(p.suggestedCount)})`;
-  } else {
-    stog.style.display = 'none';
-  }
-
-  const sel = [...state.selectedFaces];
-  const act = document.getElementById('rhActions');
+  const bar = document.getElementById('rhBar');
   if (p.ignored) {
-    act.innerHTML = `
-      <button class="primary" onclick="ignorePerson(false)">↺ Restore Person</button>
+    bar.innerHTML = `
+      <button class="primary" onclick="ignorePerson(false)">↺ Restore</button>
       <button onclick="renamePerson()">✎ Rename</button>
-      <button class="tonal" onclick="toggleZoomMode()">${state.zoomFaces ? 'Zoom: Faces' : 'Zoom: Photos'}</button>
     `;
     return;
   }
-  if (sel.length > 0) {
-    const selSug = state.faces.filter(f => state.selectedFaces.has(f.faceId) && !f.confirmed).map(f => f.faceId);
-    act.innerHTML = `
-      ${selSug.length ? `<button class="success" onclick="confirmFaces(${JSON.stringify(selSug)})">Confirm Selected (${selSug.length})</button>` : ''}
-      <button class="danger" onclick="rejectFaces(${JSON.stringify(sel)})">✕ Remove (${sel.length})</button>
-      <button class="tonal" onclick="openPicker(selReassign, '${p.personId}', 'Reassign ${sel.length} Face(s) To...')">⇄ Reassign (${sel.length})</button>
-      <button class="tonal" onclick="createNewPersonForSelected()">+ New Person</button>
-      <button onclick="clearSelection()">Clear</button>
+  let html = '';
+  if (p.suggestedCount > 0) {
+    html += `<button class="success" onclick="confirmAllSuggested()">✓ Confirm All (${fmtNum(p.suggestedCount)})</button>`;
+    html += `<button class="danger" onclick="rejectAllSuggested()">✕ Reject All</button>`;
+    html += `<button class="chip ${state.rightMode === 'suggested' ? 'amber active' : 'amber'}" onclick="setRightMode('${state.rightMode === 'suggested' ? 'all' : 'suggested'}')">${state.rightMode === 'suggested' ? '? Sug Only' : 'All (' + fmtNum(p.totalFaces) + ')'}</button>`;
+  } else {
+    html += `<button class="primary" onclick="renamePerson()">✎ Rename</button>`;
+    html += `<button class="tonal" onclick="openPicker(mergeIntoSelected, '${p.personId}', 'Merge Into...')">⇄ Merge</button>`;
+  }
+  bar.innerHTML = html;
+}
+
+function openPersonMenu() {
+  const p = state.currentPerson;
+  if (!p) return;
+  document.getElementById('menuTitle').textContent = p.name;
+  const el = document.getElementById('menuActions');
+  if (p.ignored) {
+    el.innerHTML = `
+      <button class="primary" onclick="closePersonMenu(); ignorePerson(false)">↺ Restore Person</button>
+      <button onclick="closePersonMenu(); renamePerson()">✎ Rename</button>
+      <button class="tonal" onclick="closePersonMenu(); toggleZoomMode()">${state.zoomFaces ? 'Switch to Full Photo Thumbs' : 'Switch to Zoomed Faces'}</button>
     `;
   } else {
-    act.innerHTML = `
-      ${p.suggestedCount ? `<button class="success" onclick="confirmAllSuggested()">Confirm All (${fmtNum(p.suggestedCount)})</button>` : ''}
-      ${p.suggestedCount ? `<button class="danger" onclick="rejectAllSuggested()">✕ Reject All</button>` : ''}
-      <button class="${p.suggestedCount ? '' : 'primary'}" onclick="renamePerson()">✎ Rename</button>
-      <button class="tonal" onclick="openPicker(mergeIntoSelected, '${p.personId}', 'Merge Into...')">⇄ Merge Into...</button>
-      <button class="tonal" onclick="toggleZoomMode()">${state.zoomFaces ? 'Zoom: Faces' : 'Zoom: Photos'}</button>
-      <button onclick="runSuggestJob('${p.personId}')">? Suggest More</button>
-      <button class="danger" onclick="ignorePerson(true)">✕ Ignore</button>
+    el.innerHTML = `
+      <button onclick="closePersonMenu(); renamePerson()">✎ Rename Person</button>
+      <button class="tonal" onclick="closePersonMenu(); openPicker(mergeIntoSelected, '${p.personId}', 'Merge Into...')">⇄ Merge Into Another Person...</button>
+      <button class="tonal" onclick="closePersonMenu(); toggleZoomMode()">${state.zoomFaces ? '🖼 Show Full Photo Thumbs' : '🙂 Zoom to Faces'}</button>
+      <button onclick="closePersonMenu(); setRightMode('${state.rightMode === 'suggested' ? 'all' : 'suggested'}')">${state.rightMode === 'suggested' ? 'Show All Faces (' + fmtNum(p.totalFaces) + ')' : 'Show Suggestions Only'}</button>
+      <button onclick="closePersonMenu(); runSuggestJob('${p.personId}')">? Find More Suggestions</button>
+      <button class="danger" onclick="closePersonMenu(); ignorePerson(true)">✕ Ignore Person</button>
     `;
   }
+  document.getElementById('menuModal').style.display = 'flex';
+}
+function closePersonMenu() { document.getElementById('menuModal').style.display = 'none'; }
+
+function renderSelectionBar() {
+  const bar = document.getElementById('selBar');
+  const toast = document.getElementById('undoToast');
+  const sel = [...state.selectedFaces];
+  if (sel.length === 0 || !state.currentPerson || state.currentPerson.ignored) {
+    bar.style.display = 'none';
+    if (state.lastStats && state.lastStats.undoDepth > 0) toast.style.display = 'flex';
+    return;
+  }
+  toast.style.display = 'none';
+  const selSug = state.faces.filter(f => state.selectedFaces.has(f.faceId) && !f.confirmed).map(f => f.faceId);
+  bar.innerHTML = `
+    <strong style="padding:0 6px;white-space:nowrap;">${sel.length} sel</strong>
+    ${selSug.length ? `<button class="success" onclick="confirmFaces(${JSON.stringify(selSug)})">✓ Confirm (${selSug.length})</button>` : ''}
+    <button class="danger" onclick="rejectFaces(${JSON.stringify(sel)})">✕ Remove</button>
+    <button class="tonal" onclick="openPicker(selReassign, '${state.currentPerson.personId}', 'Reassign ${sel.length} Face(s)')">⇄ Reassign</button>
+    <button class="tonal" onclick="createNewPersonForSelected()">+ New</button>
+    <button onclick="clearSelection()">Clear</button>
+  `;
+  bar.style.display = 'flex';
 }
 
 function renderFacesGrid() {
   const grid = document.getElementById('facesGrid');
   const isIgn = state.currentPerson && state.currentPerson.ignored;
+  grid.classList.toggle('cols-1', state.singleCol);
   grid.innerHTML = state.faces.map((f, idx) => {
     const isSel = state.selectedFaces.has(f.faceId);
     const isSug = !isIgn && !f.confirmed;
     const pct = Math.round((f.matchScore || 0.5) * 100);
     const imgSrc = state.zoomFaces ? `/media/face/${encodeURIComponent(f.faceId)}` : `/media/thumb/${encodeURIComponent(f.fileId)}`;
-    return `<div class="face-card ${isSug ? 'sug' : ''} ${isSel ? 'selected' : ''}"
-        onclick="onFaceClick(event, ${idx})" ondblclick="openLightbox('${encodeURIComponent(f.fileId)}')">
-      <div class="face-thumb-wrap">
-        <div class="face-cb" title="Select / multi-select" onclick="event.stopPropagation(); toggleFaceCheck(${idx})">${isSel ? '✓' : ''}</div>
+    return `<div class="face-card ${isSug ? 'sug' : ''} ${isSel ? 'selected' : ''}">
+      <div class="face-thumb-wrap" onclick="onThumbTap(event, ${idx}, '${encodeURIComponent(f.fileId)}')">
+        <div class="face-cb-hit" onclick="event.stopPropagation(); toggleFaceCheck(${idx})">
+          <div class="face-cb">${isSel ? '✓' : ''}</div>
+        </div>
         <img loading="lazy" src="${imgSrc}" alt="${escHtml(f.fileName)}" />
         ${isSug ? '<div class="qmark">?</div>' : ''}
       </div>
       <div class="face-bar">
-        <button class="btn-match" onclick="event.stopPropagation(); openSingleReassign('${f.faceId}')">${pct}% ${isSug ? '?' : 'match'} ▾</button>
-        ${isSug ? `<button class="btn-ok" title="Confirm this person" onclick="event.stopPropagation(); confirmFaces(['${f.faceId}'])">✓</button>` : ''}
-        ${!isIgn ? `<button class="btn-x" title="Not this person" onclick="event.stopPropagation(); rejectFaces(['${f.faceId}'])">✕</button>` : ''}
+        <button class="btn-match" onclick="openSingleReassign('${f.faceId}')"><span>${pct}%${isSug ? ' ?' : ''}</span><span>▾</span></button>
+        ${isSug ? `<button class="btn-ok" title="Confirm" onclick="confirmFaces(['${f.faceId}'])">✓</button>` : ''}
+        ${!isIgn ? `<button class="btn-x" title="Not this person" onclick="rejectFaces(['${f.faceId}'])">✕</button>` : ''}
       </div>
     </div>`;
   }).join('');
@@ -782,37 +868,35 @@ function toggleFaceCheck(idx) {
   if (state.selectedFaces.has(fid)) state.selectedFaces.delete(fid);
   else state.selectedFaces.add(fid);
   state.lastFaceIdx = idx;
-  renderRightHeader();
+  renderSelectionBar();
   renderFacesGrid();
 }
 
-function onFaceClick(e, idx) {
-  const fid = state.faces[idx].faceId;
+function onThumbTap(e, idx, encodedFileId) {
+  // If user is already in multi-select mode (or holds Shift/Ctrl), tap toggles selection; otherwise opens full photo
   if (e.shiftKey && state.lastFaceIdx >= 0) {
     const a = Math.min(state.lastFaceIdx, idx), b = Math.max(state.lastFaceIdx, idx);
     for (let i = a; i <= b; i++) state.selectedFaces.add(state.faces[i].faceId);
-  } else if (e.ctrlKey || e.metaKey) {
-    if (state.selectedFaces.has(fid)) state.selectedFaces.delete(fid);
-    else state.selectedFaces.add(fid);
-    state.lastFaceIdx = idx;
-  } else {
-    state.selectedFaces = new Set([fid]);
-    state.lastFaceIdx = idx;
+    renderSelectionBar();
+    renderFacesGrid();
+    return;
   }
-  renderRightHeader();
-  renderFacesGrid();
+  if (e.ctrlKey || e.metaKey || state.selectedFaces.size > 0) {
+    toggleFaceCheck(idx);
+    return;
+  }
+  openLightbox(encodedFileId);
 }
 
 function clearSelection() {
   state.selectedFaces.clear();
   state.lastFaceIdx = -1;
-  renderRightHeader();
+  renderSelectionBar();
   renderFacesGrid();
 }
 
 function toggleZoomMode() {
   state.zoomFaces = !state.zoomFaces;
-  renderRightHeader();
   renderFacesGrid();
 }
 
@@ -843,28 +927,21 @@ function _optimisticAdvancePerson(prevPid, removeFromSidebar = false) {
   selectPerson(target);
 }
 
-// ---------- OPTIMISTIC INSTANT MUTATIONS (DECOUPLED FROM SERVER) ----------
+// ---------- OPTIMISTIC INSTANT MUTATIONS ----------
 function confirmFaces(fids, advancePerson = false) {
   const prevPid = state.selectedPid;
   const fidSet = new Set(fids);
   if (!fidSet.size) return;
 
-  // 1. Enqueue async server call (non-blocking)
+  state.selectedFaces.clear();
   enqueueAction('confirm', { faceIds: fids }, `Confirmed ${fids.length} face(s)`);
   invalidateFaceCache(prevPid);
 
-  // 2. Apply optimistic local state update immediately (0ms)
-  state.selectedFaces.clear();
   let newlyConfirmed = 0;
   for (const f of state.faces) {
-    if (fidSet.has(f.faceId) && !f.confirmed) {
-      f.confirmed = true;
-      newlyConfirmed++;
-    }
+    if (fidSet.has(f.faceId) && !f.confirmed) { f.confirmed = true; newlyConfirmed++; }
   }
-  if (state.rightMode === 'suggested') {
-    state.faces = state.faces.filter(f => !fidSet.has(f.faceId));
-  }
+  if (state.rightMode === 'suggested') state.faces = state.faces.filter(f => !fidSet.has(f.faceId));
   if (state.currentPerson) {
     state.currentPerson.confirmedCount += newlyConfirmed;
     state.currentPerson.suggestedCount = Math.max(0, state.currentPerson.suggestedCount - newlyConfirmed);
@@ -882,6 +959,7 @@ function confirmFaces(fids, advancePerson = false) {
     renderPeopleList();
     renderRightHeader();
     renderFacesGrid();
+    renderSelectionBar();
   }
 }
 
@@ -895,16 +973,13 @@ function rejectFaces(fids, advancePerson = false) {
   const fidSet = new Set(fids);
   if (!fidSet.size) return;
 
+  state.selectedFaces.clear();
   enqueueAction('reject', { faceIds: fids, fromPid: prevPid }, `Removed ${fids.length} face(s)`);
   invalidateFaceCache(prevPid);
 
-  state.selectedFaces.clear();
   let remConf = 0, remSug = 0;
   for (const f of state.faces) {
-    if (fidSet.has(f.faceId)) {
-      if (f.confirmed) remConf++;
-      else remSug++;
-    }
+    if (fidSet.has(f.faceId)) { if (f.confirmed) remConf++; else remSug++; }
   }
   state.faces = state.faces.filter(f => !fidSet.has(f.faceId));
   if (state.currentPerson) {
@@ -926,6 +1001,7 @@ function rejectFaces(fids, advancePerson = false) {
     renderPeopleList();
     renderRightHeader();
     renderFacesGrid();
+    renderSelectionBar();
   }
 }
 
@@ -939,18 +1015,15 @@ function _applyOptimisticReassign(fids, targetPid, newPersonName) {
   const fidSet = new Set(fids);
   if (!fidSet.size) return;
 
-  const lbl = newPersonName ? `Assigned ${fids.length} face(s) to "${newPersonName}"` : `Reassigned ${fids.length} face(s)`;
+  state.selectedFaces.clear();
+  const lbl = newPersonName ? `Assigned ${fids.length} to "${newPersonName}"` : `Reassigned ${fids.length} face(s)`;
   enqueueAction('reassign', { faceIds: fids, targetPid, newPersonName }, lbl);
   invalidateFaceCache(prevPid);
   if (targetPid) invalidateFaceCache(targetPid);
 
-  state.selectedFaces.clear();
   let remConf = 0, remSug = 0;
   for (const f of state.faces) {
-    if (fidSet.has(f.faceId)) {
-      if (f.confirmed) remConf++;
-      else remSug++;
-    }
+    if (fidSet.has(f.faceId)) { if (f.confirmed) remConf++; else remSug++; }
   }
   state.faces = state.faces.filter(f => !fidSet.has(f.faceId));
   if (state.currentPerson) {
@@ -970,6 +1043,7 @@ function _applyOptimisticReassign(fids, targetPid, newPersonName) {
     renderPeopleList();
     renderRightHeader();
     renderFacesGrid();
+    renderSelectionBar();
   }
 }
 
@@ -1007,6 +1081,7 @@ async function doUndo() {
 }
 
 async function runSuggestJob(targetPid) {
+  toggleSidebar(false);
   await waitForQueueEmpty();
   const res = await api('/api/jobs/suggest', { method: 'POST', body: JSON.stringify({ targetPid }) });
   if (!res.ok) { alert(res.error || 'Could not start job'); return; }
@@ -1017,7 +1092,7 @@ async function cancelJob() {
   await api('/api/jobs/cancel', { method: 'POST' });
 }
 
-// Reassign / Merge Picker Modal
+// Reassign / Merge Picker Modal (no autofocus so mobile keyboard stays hidden)
 async function openPicker(cb, excludePid, title) {
   state.pickerCallback = cb;
   state.pickerExclude = excludePid;
@@ -1095,9 +1170,9 @@ async function openLightbox(encodedFileId) {
     `<strong>Camera:</strong> ${escHtml(info.camera || '—')}<br>` +
     `<strong>Drive:</strong> ${info.online ? '🟢 Online (Full Res)' : '🟡 Offline (Cached Thumb)'}`;
   document.getElementById('lbPeople').innerHTML = info.faces.length ? info.faces.map(fc =>
-    `<div style="display:flex;gap:6px;">
-      <button class="chip" style="flex:1;text-align:left;" onclick="openLightboxReassign('${fc.faceId}', '${fc.personId}', '${encodedFileId}')">${escHtml(fc.personName)} ▾</button>
-      <button class="danger" style="padding:4px 8px;" onclick="rejectFromLightbox('${fc.faceId}', '${fc.personId}', '${encodedFileId}')">✕</button>
+    `<div style="display:flex;gap:8px;">
+      <button class="chip" style="flex:1;justify-content:space-between;" onclick="openLightboxReassign('${fc.faceId}', '${fc.personId}', '${encodedFileId}')"><span>${escHtml(fc.personName)}</span><span>▾</span></button>
+      <button class="danger" style="min-width:44px;padding:0;" onclick="rejectFromLightbox('${fc.faceId}', '${fc.personId}', '${encodedFileId}')">✕</button>
     </div>`
   ).join('') : '<span style="color:var(--sub);">None</span>';
   document.getElementById('lightbox').style.display = 'flex';
@@ -1120,7 +1195,8 @@ async function rejectFromLightbox(faceId, oldPid, encodedFileId) {
 
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') {
-    if (document.getElementById('pickerModal').style.display === 'flex') closePicker();
+    if (document.getElementById('menuModal').style.display === 'flex') closePersonMenu();
+    else if (document.getElementById('pickerModal').style.display === 'flex') closePicker();
     else if (document.getElementById('lightbox').style.display === 'flex') closeLightbox();
     else clearSelection();
   } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
