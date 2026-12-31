@@ -176,7 +176,7 @@ except ImportError:
     pdfium = None
     HAS_PDFIUM = False
 
-APP_VERSION = 'v44 Qt'
+APP_VERSION = 'v45 Qt'
 IMAGE_EXTS = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif', 'tif', 'tiff'}
 VIDEO_EXTS = {'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', '3gp', 'mts', 'm2ts'}
 PDF_EXTS = {'pdf'}
@@ -4890,19 +4890,57 @@ class PeopleFacesView(QAbstractScrollArea):
             sug_cnt = sum(1 for it in self.items if not it.get('confirmed', True))
             hdr_amber = False
             if self.is_ignored_person:
-                hdr_lbl = f'Faces ({fmt_num(len(self.items))}) · Highest match first'
+                hdr_lbl = f'Faces ({fmt_num(len(self.items))}) · Grouped by date (newest first)'
             elif self.suggestions_only_mode:
-                hdr_lbl = f'Suggestions Only — ? ({fmt_num(len(self.items))}) · Review before Confirm All / Reject All · Highest match → lowest'
+                hdr_lbl = f'Suggestions Only — ? ({fmt_num(len(self.items))}) · Review before Confirm All / Reject All · Grouped by date (newest first)'
                 hdr_amber = True
             elif sug_cnt:
-                hdr_lbl = f'All Faces ({fmt_num(len(self.items))}) · {fmt_num(sug_cnt)} to review (?) · Sorted highest match → lowest'
+                hdr_lbl = f'All Faces ({fmt_num(len(self.items))}) · {fmt_num(sug_cnt)} to review (?) · Grouped by date (newest first)'
             else:
-                hdr_lbl = f'All Faces ({fmt_num(len(self.items))}) · Sorted highest match → lowest'
-            rows.append({'type': 'header', 'y': y, 'h': 32, 'label': hdr_lbl, 'amber': hdr_amber})
-            y += 36
-            for i in range(0, len(self.items), self._cols):
-                rows.append({'type': 'tiles', 'y': y, 'h': tile_h, 'start': i, 'items': self.items[i:i + self._cols]})
-                y += tile_h + self._gap
+                hdr_lbl = f'All Faces ({fmt_num(len(self.items))}) · Grouped by date (newest first)'
+            rows.append({'type': 'header', 'y': y, 'h': 28, 'label': hdr_lbl, 'amber': hdr_amber})
+            y += 32
+
+            # Group contiguous date-sorted items by exact date (descending)
+            date_groups = []
+            cur_key = None
+            cur_lbl = None
+            cur_start = 0
+            for idx, it in enumerate(self.items):
+                ts_ms = (it.get('file') or {}).get('dateTaken')
+                if ts_ms:
+                    try:
+                        dt = datetime.fromtimestamp(ts_ms / 1000.0)
+                        dk = dt.strftime('%Y-%m-%d')
+                        dlbl = dt.strftime('%a, %d %b %Y')
+                    except Exception:
+                        dk, dlbl = '0000-00-00', 'Unknown Date'
+                else:
+                    dk, dlbl = '0000-00-00', 'Unknown Date'
+                if dk != cur_key:
+                    if cur_key is not None:
+                        date_groups.append((cur_lbl, cur_start, idx))
+                    cur_key = dk
+                    cur_lbl = dlbl
+                    cur_start = idx
+            if cur_key is not None:
+                date_groups.append((cur_lbl, cur_start, len(self.items)))
+
+            for dlbl, g_start, g_end in date_groups:
+                cnt = g_end - g_start
+                rows.append({
+                    'type': 'header', 'y': y, 'h': 28,
+                    'label': f'{dlbl}  ({fmt_num(cnt)})', 'amber': False
+                })
+                y += 30
+                for i in range(g_start, g_end, self._cols):
+                    chunk_end = min(i + self._cols, g_end)
+                    rows.append({
+                        'type': 'tiles', 'y': y, 'h': tile_h,
+                        'start': i, 'items': self.items[i:chunk_end]
+                    })
+                    y += tile_h + self._gap
+                y += 8
 
         self._rows = rows
         self._row_ys = [r['y'] for r in rows]
@@ -10310,7 +10348,7 @@ class PhotoShelfWindow(QMainWindow):
                     seen.add(fid)
             extras = [it for fid, it in by_fid.items() if fid not in seen]
             if extras:
-                extras.sort(key=lambda x: (-round(x['matchScore'], 6), -(x['file'].get('dateTaken') or 0), x['faceId']))
+                extras.sort(key=lambda x: (-(x['file'].get('dateTaken') or 0), -round(x['matchScore'], 6), x['faceId']))
                 ordered.extend(extras)
                 for it in extras:
                     lock['scores'][it['faceId']] = it['matchScore']
@@ -10350,8 +10388,8 @@ class PhotoShelfWindow(QMainWindow):
                         sim = float(np.dot(v, cent))
                         it['matchScore'] = max(0.0, min(1.0, sim))
 
-        # Fully deterministic sort: highest match -> lowest match, tie-broken by newest date then faceId
-        raw_items.sort(key=lambda x: (-round(x['matchScore'], 6), -(x['file'].get('dateTaken') or 0), x['faceId']))
+        # Fully deterministic sort: newest date first (descending), tie-broken by highest match then faceId
+        raw_items.sort(key=lambda x: (-(x['file'].get('dateTaken') or 0), -round(x['matchScore'], 6), x['faceId']))
         self._people_face_lock = {
             'pid': pid,
             'is_ignored': is_ignored,
