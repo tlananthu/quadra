@@ -176,7 +176,7 @@ except ImportError:
     pdfium = None
     HAS_PDFIUM = False
 
-APP_VERSION = 'v35 Qt'
+APP_VERSION = 'v36 Qt'
 IMAGE_EXTS = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif', 'tif', 'tiff'}
 VIDEO_EXTS = {'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', '3gp', 'mts', 'm2ts'}
 PDF_EXTS = {'pdf'}
@@ -720,10 +720,10 @@ def apply_edit_recipe_to_qimage(qimg, recipe):
 
 
 def parse_json_list(val):
+    if not val or val == '[]':
+        return []
     if isinstance(val, list):
         return val
-    if not val:
-        return []
     try:
         out = json.loads(val)
         return out if isinstance(out, list) else []
@@ -1726,6 +1726,135 @@ class CollageCache(QObject):
 
 
 # ==================== BACKGROUND WORKERS ====================
+class StartupLoadWorker(QThread):
+    progress = Signal(str, int)
+    loaded = Signal(dict)
+
+    def run(self):
+        self.progress.emit('Opening library database...', 8)
+        conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+        conn.execute('PRAGMA journal_mode=WAL;')
+        conn.execute('PRAGMA synchronous=NORMAL;')
+        conn.execute('PRAGMA cache_size=-65536;')
+        conn.execute('PRAGMA temp_store=MEMORY;')
+
+        try:
+            self.progress.emit('Loading folders & settings...', 15)
+            conn.row_factory = sqlite3.Row
+            roots = [dict(r) for r in conn.execute('SELECT * FROM roots ORDER BY addedAt ASC').fetchall()]
+            albums = [dict(a) for a in conn.execute('SELECT * FROM albums ORDER BY name ASC').fetchall()]
+            date_albums = [dict(da) for da in conn.execute('SELECT * FROM date_albums ORDER BY createdAt DESC').fetchall()]
+            people = [dict(p) for p in conn.execute('SELECT * FROM people ORDER BY name ASC').fetchall()]
+            smap = {r['key']: r['value'] for r in conn.execute('SELECT key, value FROM settings').fetchall()}
+
+            roots_by_id = {}
+            for d in roots:
+                d['status'] = 'connected' if os.path.isdir(d['path']) else 'missing'
+                d['selectedSubfolders'] = parse_selected_subfolders(d.get('selectedSubfolders'))
+                roots_by_id[d['rootId']] = d
+
+            # Fast tuple-based fetch for files (avoids sqlite3.Row -> dict overhead on 1.6L-3L rows)
+            self.progress.emit('Loading media library...', 28)
+            conn.row_factory = None
+            cur = conn.execute('SELECT * FROM files ORDER BY dateTaken DESC')
+            col_names = [d[0] for d in cur.description]
+            col_idx = {c: i for i, c in enumerate(col_names)}
+            idx_id = col_idx['id']
+            idx_fav = col_idx.get('fav')
+            idx_tr = col_idx.get('trashed')
+            idx_tags = col_idx.get('tags')
+            idx_albs = col_idx.get('albums')
+            raw_files = cur.fetchall()
+            total_f = len(raw_files)
+            self.progress.emit(f'Preparing {fmt_num(total_f)} media items...', 50)
+
+            files_by_id = {}
+            n_cols = len(col_names)
+            for i, row in enumerate(raw_files):
+                d = {col_names[j]: row[j] for j in range(n_cols)}
+                if idx_fav is not None:
+                    d['fav'] = bool(row[idx_fav])
+                if idx_tr is not None:
+                    d['trashed'] = bool(row[idx_tr])
+                if idx_tags is not None:
+                    tv = row[idx_tags]
+                    d['tags'] = [] if (not tv or tv == '[]') else parse_json_list(tv)
+                if idx_albs is not None:
+                    av = row[idx_albs]
+                    d['albums'] = [] if (not av or av == '[]') else parse_json_list(av)
+                files_by_id[row[idx_id]] = d
+                if i and (i % 40000 == 0) and total_f > 0:
+                    pct = 50 + int(25 * (i / total_f))
+                    self.progress.emit(f'Preparing media ({fmt_num(i)} / {fmt_num(total_f)})...', pct)
+
+            self.progress.emit('Loading people & face tags...', 78)
+            albums_by_id = {a['albumId']: a for a in albums}
+            date_albums_by_id = {}
+            for dd in date_albums:
+                dd['excludedIds'] = set(parse_json_list(dd.get('excludedIds')))
+                date_albums_by_id[dd['id']] = dd
+
+            people_by_id = {}
+            ignored_people_by_id = {}
+            for dp in people:
+                dp['categories'] = parse_json_list(dp.get('categories'))
+                dp['dob'] = (dp.get('dob') or '').strip()
+                dp['ignored'] = bool(dp.get('ignored'))
+                if dp['ignored']:
+                    ignored_people_by_id[dp['personId']] = dp
+                else:
+                    people_by_id[dp['personId']] = dp
+
+            face_rows = conn.execute(
+                'SELECT faceId, fileId, personId, thumbPath, score, ignored, '
+                'COALESCE(confirmed, 1), COALESCE(rejectedPids, "[]"), createdAt '
+                'FROM faces WHERE personId IS NOT NULL'
+            ).fetchall()
+
+            faces_by_id = {}
+            faces_by_file = {}
+            faces_by_person = {}
+            ignored_faces_by_id = {}
+            ignored_faces_by_person = {}
+            for fr in face_rows:
+                fid, file_id, pid, tpath, sc, ign, conf, rej_raw, cat = fr
+                is_ign = bool(ign)
+                d = {
+                    'faceId': fid, 'fileId': file_id, 'personId': pid,
+                    'thumbPath': tpath, 'score': sc, 'ignored': is_ign,
+                    'confirmed': bool(conf),
+                    'rejectedPids': [] if (not rej_raw or rej_raw == '[]') else parse_json_list(rej_raw),
+                    'createdAt': cat,
+                }
+                if is_ign or (pid in ignored_people_by_id):
+                    ignored_faces_by_id[fid] = d
+                    if pid:
+                        ignored_faces_by_person.setdefault(pid, []).append(fid)
+                else:
+                    faces_by_id[fid] = d
+                    faces_by_file.setdefault(file_id, []).append(fid)
+                    if pid:
+                        faces_by_person.setdefault(pid, []).append(fid)
+
+            self.progress.emit('Building timeline...', 95)
+            self.loaded.emit({
+                'roots_by_id': roots_by_id,
+                'files_by_id': files_by_id,
+                'albums_by_id': albums_by_id,
+                'date_albums_by_id': date_albums_by_id,
+                'people_by_id': people_by_id,
+                'ignored_people_by_id': ignored_people_by_id,
+                'faces_by_id': faces_by_id,
+                'faces_by_file': faces_by_file,
+                'faces_by_person': faces_by_person,
+                'ignored_faces_by_id': ignored_faces_by_id,
+                'ignored_faces_by_person': ignored_faces_by_person,
+                'smap': smap,
+            })
+        finally:
+            conn.close()
+
+
 class ScanWorker(QThread):
     progress = Signal(str, str, int, int, str)
     batch_added = Signal(list)
@@ -7083,12 +7212,13 @@ class PhotoShelfWindow(QMainWindow):
         self.collage_cache = CollageCache(max_items=400)
         self.model = PhotoListModel(self.thumb_cache, self.roots_by_id)
 
-        GEO_INDEX.load_from_disk()
         self._build_ui()
         self._apply_theme(True)
-        self.load_from_db()
-        QTimer.singleShot(200, self._sweep_dot_trash_files)
-        QTimer.singleShot(500, self.start_thumb_pregen)
+        self.view_header.setVisible(False)
+        self.stack.setCurrentIndex(4)
+        self._startup_worker = None
+        threading.Thread(target=GEO_INDEX.load_from_disk, daemon=True).start()
+        QTimer.singleShot(20, self._start_async_startup_load)
 
     def _build_ui(self):
         central = QWidget()
@@ -7580,6 +7710,34 @@ class PhotoShelfWindow(QMainWindow):
         self.inline_viewer.back_requested.connect(self.close_inline_viewer)
         self.stack.addWidget(self.inline_viewer)
 
+        # Stack Index 4: Startup Progress Screen (shown immediately while DB loads in background)
+        self.startup_page = QWidget()
+        self.startup_page.setObjectName('pageBg')
+        sp_lay = QVBoxLayout(self.startup_page)
+        sp_lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        sp_card = QFrame()
+        sp_card.setObjectName('card')
+        sp_card.setFixedWidth(420)
+        sc_lay = QVBoxLayout(sp_card)
+        sc_lay.setContentsMargins(28, 26, 28, 26)
+        sc_lay.setSpacing(12)
+        lbl_sp_ico = QLabel('🖼  PhotoShelf ' + APP_VERSION)
+        lbl_sp_ico.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lbl_sp_ico.setStyleSheet('font-size: 20px; font-weight: 700;')
+        self.lbl_startup_msg = QLabel('Starting PhotoShelf...')
+        self.lbl_startup_msg.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lbl_startup_msg.setStyleSheet('color: #98a2b3; font-size: 13px;')
+        self.startup_prog = QProgressBar()
+        self.startup_prog.setRange(0, 100)
+        self.startup_prog.setValue(5)
+        self.startup_prog.setTextVisible(False)
+        self.startup_prog.setFixedHeight(8)
+        sc_lay.addWidget(lbl_sp_ico)
+        sc_lay.addWidget(self.lbl_startup_msg)
+        sc_lay.addWidget(self.startup_prog)
+        sp_lay.addWidget(sp_card)
+        self.stack.addWidget(self.startup_page)
+
         body.addWidget(main_wrap, 1)
         outer.addLayout(body, 1)
 
@@ -7767,6 +7925,81 @@ class PhotoShelfWindow(QMainWindow):
             self.refresh_view(reset_scroll=False)
         self._sync_undo_toast(show=bool(self._people_undo_stack))
         self.statusBar().showMessage(f'Undid: {entry["label"]}', 4000)
+
+    def _start_async_startup_load(self):
+        self._startup_worker = StartupLoadWorker()
+        self._startup_worker.progress.connect(self._on_startup_progress)
+        self._startup_worker.loaded.connect(self._on_startup_loaded)
+        self._startup_worker.start()
+
+    @Slot(str, int)
+    def _on_startup_progress(self, msg, pct):
+        if hasattr(self, 'lbl_startup_msg'):
+            self.lbl_startup_msg.setText(msg)
+        if hasattr(self, 'startup_prog'):
+            self.startup_prog.setValue(max(0, min(100, int(pct))))
+
+    @Slot(dict)
+    def _on_startup_loaded(self, data):
+        self._people_face_lock = None
+        self.roots_by_id.clear()
+        self.roots_by_id.update(data['roots_by_id'])
+        self.files_by_id.clear()
+        self.files_by_id.update(data['files_by_id'])
+        self.albums_by_id = data['albums_by_id']
+        self.date_albums_by_id = data['date_albums_by_id']
+        self.people_by_id = data['people_by_id']
+        self.ignored_people_by_id = data['ignored_people_by_id']
+        self.faces_by_id = data['faces_by_id']
+        self.faces_by_file = data['faces_by_file']
+        self.faces_by_person = data['faces_by_person']
+        self.ignored_faces_by_id = data['ignored_faces_by_id']
+        self.ignored_faces_by_person = data['ignored_faces_by_person']
+
+        smap = data['smap']
+        if 'faceThreshold' in smap:
+            try:
+                self.face_threshold = float(smap['faceThreshold'])
+            except Exception:
+                pass
+        if 'autoBgAi' in smap:
+            self.auto_bg_ai = smap['autoBgAi'] != '0'
+        if 'hddMode' in smap:
+            self.hdd_mode = smap['hddMode'] == '1'
+            set_hdd_mode(self.hdd_mode)
+            self.thumb_cache.set_hdd_mode(self.hdd_mode)
+        if 'aiScopeRoot' in smap:
+            self.ai_scope_root = smap['aiScopeRoot'] or 'all'
+        if 'aiScopeSubfolder' in smap:
+            self.ai_scope_subfolder = smap['aiScopeSubfolder'] or ''
+        if 'aiMaxFiles' in smap:
+            try:
+                self.ai_max_files = max(0, int(smap['aiMaxFiles']))
+            except Exception:
+                self.ai_max_files = 0
+        if 'ocrDocsOnly' in smap:
+            self.ocr_docs_only = smap['ocrDocsOnly'] != '0'
+        if 'maxAiFileMb' in smap:
+            try:
+                self.max_ai_file_mb = max(0, int(smap['maxAiFileMb']))
+            except Exception:
+                self.max_ai_file_mb = 50
+        if 'tileSize' in smap:
+            try:
+                ts = max(100, min(260, int(smap['tileSize'])))
+                self.slider_zoom.blockSignals(True)
+                self.slider_zoom.setValue(ts)
+                self.slider_zoom.blockSignals(False)
+                self.grid_view.set_tile_size(ts)
+                self.lbl_zoom.setText(f'{ts}px')
+            except Exception:
+                pass
+
+        self.view_header.setVisible(True)
+        self._refresh_combos_and_sidebar()
+        self.refresh_view(reset_scroll=True)
+        QTimer.singleShot(300, self._sweep_dot_trash_files)
+        QTimer.singleShot(800, self.start_thumb_pregen)
 
     def load_from_db(self, preserve_people_lock=False):
         if not preserve_people_lock:
