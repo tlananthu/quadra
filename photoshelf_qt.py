@@ -176,7 +176,7 @@ except ImportError:
     pdfium = None
     HAS_PDFIUM = False
 
-APP_VERSION = 'v46 Qt'
+APP_VERSION = 'v47 Qt'
 IMAGE_EXTS = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif', 'tif', 'tiff'}
 VIDEO_EXTS = {'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', '3gp', 'mts', 'm2ts'}
 PDF_EXTS = {'pdf'}
@@ -1575,6 +1575,7 @@ class ThumbCache(QObject):
         self.max_items = max_items
         self._cache = OrderedDict()
         self._pending = set()
+        self._seq = 0
         self._pool = QThreadPool()
         self._pool.setMaxThreadCount(4)
         self._signals = ThumbSignals()
@@ -1586,8 +1587,12 @@ class ThumbCache(QObject):
             self._cache.move_to_end(file_id)
             return pm
         if file_id not in self._pending:
+            if len(self._pending) > 96:
+                self._pool.clear()
+                self._pending.clear()
             self._pending.add(file_id)
-            self._pool.start(ThumbTask(file_id, full_path, self._signals))
+            self._seq += 1
+            self._pool.start(ThumbTask(file_id, full_path, self._signals), self._seq)
         return None
 
     @Slot(str, QImage)
@@ -1651,6 +1656,7 @@ class FaceThumbCache(QObject):
         self.max_items = max_items
         self._cache = OrderedDict()
         self._pending = set()
+        self._seq = 0
         self._pool = QThreadPool()
         self._pool.setMaxThreadCount(4)
         self._signals = FaceThumbSignals()
@@ -1663,9 +1669,17 @@ class FaceThumbCache(QObject):
             self._cache.move_to_end(key)
             return pm
         if key not in self._pending and img_path:
+            if len(self._pending) > 120:
+                self._pool.clear()
+                self._pending.clear()
             self._pending.add(key)
-            self._pool.start(FaceThumbTask(key, img_path, False, size, self._signals))
+            self._seq += 1
+            self._pool.start(FaceThumbTask(key, img_path, False, size, self._signals), self._seq)
         return None
+
+    def clear_pending(self):
+        self._pool.clear()
+        self._pending.clear()
 
     @Slot(str, QImage)
     def _on_loaded(self, key, qimg):
@@ -9125,7 +9139,6 @@ class PhotoShelfWindow(QMainWindow):
                 5000
             )
         QTimer.singleShot(400, self._sweep_dot_trash_files)
-        QTimer.singleShot(1500, self.start_thumb_pregen)
 
     @Slot(list)
     def _on_need_timeline_months(self, ym_list):
@@ -9739,6 +9752,8 @@ class PhotoShelfWindow(QMainWindow):
             self.refresh_view(reset_scroll=False)
 
     def set_view(self, view_name, **kwargs):
+        self.thumb_cache.clear_pending()
+        self.face_thumb_cache.clear_pending()
         if self.stack.currentIndex() == 3:
             self.inline_viewer.clear_pending()
             self.view_header.setVisible(True)
@@ -10703,6 +10718,8 @@ class PhotoShelfWindow(QMainWindow):
             self.lbl_pr_name.setText(f'{p["name"]} (Ignored)' if is_ign else p['name'])
             self.lbl_pr_sub.setText('Loading photos & date groups...')
             self.people_sug_toggle_wrap.setVisible(False)
+            self.face_thumb_cache.clear_pending()
+            self.thumb_cache.clear_pending()
             self.people_faces_view.set_loading(p['name'])
 
             if self._person_load_worker is not None and self._person_load_worker.isRunning():
@@ -12993,7 +13010,6 @@ class PhotoShelfWindow(QMainWindow):
         self._mark_task_done('scan', summary, stopped='stopped' in summary.lower())
         self.statusBar().showMessage(summary, 6000)
         self.load_from_db()
-        self.start_thumb_pregen()
 
 
     def _sweep_dot_trash_files(self):
