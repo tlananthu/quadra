@@ -213,7 +213,7 @@ except ImportError:
     pdfium = None
     HAS_PDFIUM = False
 
-APP_VERSION = 'v56 Qt'
+APP_VERSION = 'v57 Qt'
 IMAGE_EXTS = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif', 'tif', 'tiff'}
 VIDEO_EXTS = {'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', '3gp', 'mts', 'm2ts'}
 PDF_EXTS = {'pdf'}
@@ -1606,6 +1606,23 @@ class AsyncDbWriter:
                 self._q.task_done()
 
 
+def sync_file_tags(conn, id_tags_pairs):
+    '''Keep file_tags index table in sync whenever files.tags is written by scanners or AI workers.'''
+    if not id_tags_pairs:
+        return
+    ids = [(fid,) for fid, _ in id_tags_pairs]
+    conn.executemany('DELETE FROM file_tags WHERE fileId = ?', ids)
+    rows = []
+    for fid, tags_val in id_tags_pairs:
+        if not tags_val or tags_val == '[]':
+            continue
+        for tg in parse_json_list(tags_val):
+            if tg:
+                rows.append((fid, tg))
+    if rows:
+        conn.executemany('INSERT OR IGNORE INTO file_tags (fileId, tag) VALUES (?, ?)', rows)
+
+
 def sync_fts_for_ids(conn, file_ids):
     '''Keep FTS5 search index in sync for specific file IDs after edits.'''
     if not file_ids:
@@ -2064,6 +2081,15 @@ class StartupLoadWorker(QThread):
                     fix_md.append((ymd[1] * 100 + ymd[2], ymd[0], fid))
             if fix_md:
                 conn.executemany('UPDATE files SET mmdd = ?, yr = ? WHERE id = ?', fix_md)
+                conn.commit()
+
+            # Repair any files that have JSON tags but are missing from file_tags index
+            missing_ft = conn.execute(
+                "SELECT id, tags FROM files WHERE tags IS NOT NULL AND tags != '' AND tags != '[]' "
+                "AND id NOT IN (SELECT DISTINCT fileId FROM file_tags)"
+            ).fetchall()
+            if missing_ft:
+                sync_file_tags(conn, [(r[0], r[1]) for r in missing_ft])
                 conn.commit()
 
             skel_rows = conn.execute('''
@@ -2587,6 +2613,7 @@ class ScanWorker(QThread):
                             placeCountry=CASE WHEN excluded.placeCountry != '' THEN excluded.placeCountry ELSE files.placeCountry END,
                             trashed=0
                     ''', batch)
+                    sync_file_tags(conn, [(b[0], b[19]) for b in batch if b[19] and b[19] != '[]'])
                 batch.clear()
 
             for idx, (full_path, rel_path, name, folder, ext) in enumerate(found, 1):
@@ -3434,6 +3461,7 @@ class ThingsScanWorker(QThread):
             if len(batch) >= 40:
                 with get_db() as conn:
                     conn.executemany('UPDATE files SET tags = ?, thingsScanned = 1 WHERE id = ?', batch)
+                    sync_file_tags(conn, [(fid, tjson) for tjson, fid in batch])
                 batch.clear()
             if self.gentle_delay > 0:
                 time.sleep(self.gentle_delay)
@@ -3451,6 +3479,7 @@ class ThingsScanWorker(QThread):
         if batch:
             with get_db() as conn:
                 conn.executemany('UPDATE files SET tags = ?, thingsScanned = 1 WHERE id = ?', batch)
+                sync_file_tags(conn, [(fid, tjson) for tjson, fid in batch])
 
         self.finished_things.emit(
             f'Things scan {"stopped" if self._cancel else "complete"}: auto-tagged {fmt_num(tagged_photos)} photo(s){model_warn}.'
@@ -3536,6 +3565,7 @@ class DocScanWorker(QThread):
             if len(batch) >= 60:
                 with get_db() as conn:
                     conn.executemany('UPDATE files SET tags = ?, docScanned = 1 WHERE id = ?', batch)
+                    sync_file_tags(conn, [(fid, tjson) for tjson, fid in batch])
                 batch.clear()
             if self.gentle_delay > 0:
                 time.sleep(self.gentle_delay)
@@ -3553,6 +3583,7 @@ class DocScanWorker(QThread):
         if batch:
             with get_db() as conn:
                 conn.executemany('UPDATE files SET tags = ?, docScanned = 1 WHERE id = ?', batch)
+                sync_file_tags(conn, [(fid, tjson) for tjson, fid in batch])
 
         self.finished_docs.emit(
             f'Docs & IDs scan {"stopped" if self._cancel else "complete"}: tagged {fmt_num(tagged_cnt)} photo(s).'
@@ -3661,6 +3692,7 @@ class OcrScanWorker(QThread):
             if len(batch) >= 25:
                 with get_db() as conn:
                     conn.executemany('UPDATE files SET ocrText = ?, tags = ?, ocrScanned = 1 WHERE id = ?', batch)
+                    sync_file_tags(conn, [(fid, tjson) for _txt, tjson, fid in batch])
                 batch.clear()
             if self.gentle_delay > 0:
                 time.sleep(self.gentle_delay)
@@ -3678,6 +3710,7 @@ class OcrScanWorker(QThread):
         if batch:
             with get_db() as conn:
                 conn.executemany('UPDATE files SET ocrText = ?, tags = ?, ocrScanned = 1 WHERE id = ?', batch)
+                sync_file_tags(conn, [(fid, tjson) for _txt, tjson, fid in batch])
 
         self.finished_ocr.emit(
             f'OCR scan {"stopped" if self._cancel else "complete"}: indexed text in {fmt_num(found_text_cnt)} file(s).'
