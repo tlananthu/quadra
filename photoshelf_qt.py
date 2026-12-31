@@ -176,7 +176,7 @@ except ImportError:
     pdfium = None
     HAS_PDFIUM = False
 
-APP_VERSION = 'v52 Qt'
+APP_VERSION = 'v53 Qt'
 IMAGE_EXTS = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif', 'tif', 'tiff'}
 VIDEO_EXTS = {'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', '3gp', 'mts', 'm2ts'}
 PDF_EXTS = {'pdf'}
@@ -8641,7 +8641,7 @@ class NavItemWidget(QFrame):
 
     def set_collapsed(self, collapsed):
         self.lbl_text.setVisible(not collapsed)
-        self.lbl_badge.setVisible(not collapsed)
+        self.lbl_badge.setVisible((not collapsed) and (self.lbl_badge.text() != ''))
         lay = self.layout()
         if lay is not None:
             lay.setContentsMargins(0 if collapsed else 11, 7, 0 if collapsed else 10, 7)
@@ -8851,9 +8851,6 @@ class PhotoShelfWindow(QMainWindow):
         self.btn_clear_filters.clicked.connect(self._clear_all_filters)
         tb.addWidget(self.btn_clear_filters)
 
-        btn_add = QPushButton('+ Folder')
-        btn_add.clicked.connect(self.add_folder)
-        tb.addWidget(btn_add)
 
         self.btn_scan = QPushButton('Scan')
         self.btn_scan.setObjectName('primaryBtn')
@@ -10059,7 +10056,7 @@ class PhotoShelfWindow(QMainWindow):
         }
         for k, ni in self.nav_items.items():
             ni.set_count(counts[k])
-            ni.lbl_badge.setVisible(counts[k] != '')
+            ni.lbl_badge.setVisible((not self.sidebar_collapsed) and (counts[k] != ''))
             is_act = (
                 k == self.current_view or
                 (k == 'albums' and self.current_view in ('albumDetail', 'dateAlbumDetail', 'catDetail')) or
