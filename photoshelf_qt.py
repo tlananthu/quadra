@@ -176,7 +176,7 @@ except ImportError:
     pdfium = None
     HAS_PDFIUM = False
 
-APP_VERSION = 'v49 Qt'
+APP_VERSION = 'v50 Qt'
 IMAGE_EXTS = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif', 'tif', 'tiff'}
 VIDEO_EXTS = {'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', '3gp', 'mts', 'm2ts'}
 PDF_EXTS = {'pdf'}
@@ -1432,6 +1432,7 @@ def init_db():
                 ignored INTEGER DEFAULT 0,
                 confirmed INTEGER DEFAULT 1,
                 rejectedPids TEXT DEFAULT '[]',
+                bbox TEXT DEFAULT '',
                 createdAt INTEGER
             );
             CREATE TABLE IF NOT EXISTS settings (
@@ -1495,6 +1496,8 @@ def init_db():
             conn.execute("ALTER TABLE faces ADD COLUMN confirmed INTEGER DEFAULT 1")
         if 'rejectedPids' not in fcols:
             conn.execute("ALTER TABLE faces ADD COLUMN rejectedPids TEXT DEFAULT '[]'")
+        if 'bbox' not in fcols:
+            conn.execute("ALTER TABLE faces ADD COLUMN bbox TEXT DEFAULT ''")
         f_cols_check = {r['name'] for r in conn.execute('PRAGMA table_info(files)').fetchall()}
         if 'editRecipe' not in f_cols_check:
             conn.execute("ALTER TABLE files ADD COLUMN editRecipe TEXT DEFAULT '{}'")
@@ -2045,7 +2048,7 @@ class StartupLoadWorker(QThread):
 
             face_rows = conn.execute(
                 'SELECT faceId, fileId, personId, thumbPath, score, ignored, '
-                'COALESCE(confirmed, 1), COALESCE(rejectedPids, "[]"), createdAt '
+                'COALESCE(confirmed, 1), COALESCE(rejectedPids, "[]"), COALESCE(bbox, ""), createdAt '
                 'FROM faces WHERE personId IS NOT NULL'
             ).fetchall()
 
@@ -2055,13 +2058,14 @@ class StartupLoadWorker(QThread):
             ignored_faces_by_id = {}
             ignored_faces_by_person = {}
             for fr in face_rows:
-                fid, file_id, pid, tpath, sc, ign, conf, rej_raw, cat = fr
+                fid, file_id, pid, tpath, sc, ign, conf, rej_raw, bbox_raw, cat = fr
                 is_ign = bool(ign)
                 d = {
                     'faceId': fid, 'fileId': file_id, 'personId': pid,
                     'thumbPath': tpath, 'score': sc, 'ignored': is_ign,
                     'confirmed': bool(conf),
                     'rejectedPids': [] if (not rej_raw or rej_raw == '[]') else parse_json_list(rej_raw),
+                    'bbox': bbox_raw or '',
                     'createdAt': cat,
                 }
                 if is_ign or (pid in ignored_people_by_id):
@@ -2917,7 +2921,7 @@ class FaceScanWorker(QThread):
                     )
                 if new_faces_buf:
                     conn.executemany(
-                        'INSERT OR IGNORE INTO faces (faceId, fileId, personId, embedding, thumbPath, score, ignored, confirmed, rejectedPids, createdAt) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?)',
+                        'INSERT OR IGNORE INTO faces (faceId, fileId, personId, embedding, thumbPath, score, ignored, confirmed, rejectedPids, bbox, createdAt) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)',
                         new_faces_buf
                     )
                 if done_files_buf:
@@ -3050,8 +3054,9 @@ class FaceScanWorker(QThread):
                             if len(best_entry[3]) < 12 and max(float(np.dot(feat, ex)) for ex in best_entry[3]) < 0.82:
                                 best_entry[3].append(feat.copy())
 
+                    bbox_str = f'{bx / w_img:.5f},{by / h_img:.5f},{bw / w_img:.5f},{bh / h_img:.5f}'
                     new_faces_buf.append((
-                        face_id, r['id'], pid, json.dumps(feat.tolist()), f'{face_id}.jpg', score, is_confirmed, '[]', now_ms
+                        face_id, r['id'], pid, json.dumps(feat.tolist()), f'{face_id}.jpg', score, is_confirmed, '[]', bbox_str, now_ms
                     ))
                     found_faces += 1
 
@@ -7498,20 +7503,125 @@ class _SinglePhotoFaceTask(QRunnable):
                         ambiguous = (top2 > 0.0) and ((best_sim - top2) < 0.05)
                         is_conf = 1 if (best_sim >= confirm_thr and not ambiguous) else 0
 
+                    bbox_str = f'{bx / w_img:.5f},{by / h_img:.5f},{bw / w_img:.5f},{bh / h_img:.5f}'
                     conn.execute(
-                        'INSERT OR IGNORE INTO faces (faceId, fileId, personId, embedding, thumbPath, score, ignored, confirmed, rejectedPids, createdAt) '
-                        'VALUES (?, ?, ?, ?, ?, ?, 0, ?, "[]", ?)',
-                        (face_id, fid, pid, json.dumps(feat.tolist()), f'{face_id}.jpg', score, is_conf, now_ms)
+                        'INSERT OR IGNORE INTO faces (faceId, fileId, personId, embedding, thumbPath, score, ignored, confirmed, rejectedPids, bbox, createdAt) '
+                        'VALUES (?, ?, ?, ?, ?, ?, 0, ?, "[]", ?, ?)',
+                        (face_id, fid, pid, json.dumps(feat.tolist()), f'{face_id}.jpg', score, is_conf, bbox_str, now_ms)
                     )
                     new_face_dicts.append({
                         'faceId': face_id, 'fileId': fid, 'personId': pid,
                         'thumbPath': f'{face_id}.jpg', 'score': score, 'ignored': False,
-                        'confirmed': bool(is_conf), 'rejectedPids': [], 'createdAt': now_ms
+                        'confirmed': bool(is_conf), 'rejectedPids': [], 'bbox': bbox_str, 'createdAt': now_ms
                     })
 
             conn.execute('UPDATE files SET faceScanned = 1 WHERE id = ?', (fid,))
 
         self.signals.done.emit(fid, new_people_dicts, new_face_dicts)
+
+
+class _LocateFaceBboxSignals(QObject):
+    done = Signal(str, dict)  # file_id, {faceId: bbox_str}
+
+
+class _LocateFaceBboxTask(QRunnable):
+    '''Fast on-demand background task to locate exact face bounding boxes for legacy faces missing bbox.'''
+    def __init__(self, file_id, full_path, signals):
+        super().__init__()
+        self.file_id = file_id
+        self.full_path = full_path
+        self.signals = signals
+
+    def run(self):
+        if not HAS_CV2 or np is None:
+            return
+        if not (os.path.exists(YUNET_PATH) and os.path.exists(SFACE_PATH)):
+            return
+        src_path = self.full_path if (self.full_path and os.path.isfile(self.full_path)) else thumb_path_for(self.file_id)
+        if not src_path or not os.path.isfile(src_path):
+            return
+        with get_db() as conn:
+            frows = conn.execute(
+                'SELECT faceId, embedding FROM faces WHERE fileId = ? AND (bbox IS NULL OR bbox = "")',
+                (self.file_id,)
+            ).fetchall()
+        if not frows:
+            return
+
+        db_vecs = []
+        for fr in frows:
+            try:
+                if fr['embedding']:
+                    v = np.array(json.loads(fr['embedding']), dtype=np.float32)
+                    nrm = float(np.linalg.norm(v))
+                    if nrm > 0:
+                        db_vecs.append((fr['faceId'], v / nrm))
+            except Exception:
+                pass
+        if not db_vecs:
+            return
+
+        try:
+            with Image.open(src_path) as pil_im:
+                pil_im = ImageOps.exif_transpose(pil_im)
+                if pil_im.mode != 'RGB':
+                    pil_im = pil_im.convert('RGB')
+                pil_im.thumbnail((960, 960))
+                bgr = cv2.cvtColor(np.array(pil_im), cv2.COLOR_RGB2BGR)
+            h_img, w_img = bgr.shape[:2]
+            if w_img < 32 or h_img < 32:
+                return
+            detector = cv2.FaceDetectorYN.create(YUNET_PATH, '', (w_img, h_img), 0.72, 0.3, 25)
+            recognizer = cv2.FaceRecognizerSF.create(SFACE_PATH, '')
+            _, dets = detector.detect(bgr)
+        except Exception:
+            return
+
+        if dets is None or len(dets) == 0:
+            return
+
+        det_items = []
+        for det in dets:
+            bx, by, bw, bh = int(det[0]), int(det[1]), int(det[2]), int(det[3])
+            if bw < 20 or bh < 20:
+                continue
+            try:
+                aligned = recognizer.alignCrop(bgr, det)
+                feat = recognizer.feature(aligned).flatten().astype(np.float32)
+                nrm = float(np.linalg.norm(feat))
+                if nrm <= 0:
+                    continue
+                feat = feat / nrm
+                bbox_str = f'{bx / w_img:.5f},{by / h_img:.5f},{bw / w_img:.5f},{bh / h_img:.5f}'
+                det_items.append((bbox_str, feat))
+            except Exception:
+                continue
+
+        if not det_items:
+            return
+
+        # Greedy best-match pairing between detected boxes and DB faces for this photo
+        pairs = []
+        for di, (bbox_str, dvec) in enumerate(det_items):
+            for fi, (face_id, fvec) in enumerate(db_vecs):
+                pairs.append((float(np.dot(dvec, fvec)), di, fi))
+        pairs.sort(key=lambda x: x[0], reverse=True)
+        used_d, used_f = set(), set()
+        found_map = {}
+        for sim, di, fi in pairs:
+            if di in used_d or fi in used_f:
+                continue
+            used_d.add(di)
+            used_f.add(fi)
+            found_map[db_vecs[fi][0]] = det_items[di][0]
+
+        if found_map:
+            with get_db() as conn:
+                conn.executemany(
+                    'UPDATE faces SET bbox = ? WHERE faceId = ?',
+                    [(b, fid) for fid, b in found_map.items()]
+                )
+            self.signals.done.emit(self.file_id, found_map)
 
 
 class InlinePhotoViewer(QWidget):
@@ -7541,6 +7651,9 @@ class InlinePhotoViewer(QWidget):
         self._face_scan_pending = set()
         self._face_scan_signals = _SinglePhotoFaceSignals()
         self._face_scan_signals.done.connect(self._on_single_photo_face_scanned)
+        self._bbox_locate_pending = set()
+        self._bbox_locate_signals = _LocateFaceBboxSignals()
+        self._bbox_locate_signals.done.connect(self._on_face_bboxes_located)
 
         self.setObjectName('pageBg')
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -7832,29 +7945,60 @@ class InlinePhotoViewer(QWidget):
 
         if self._hover_face_fid and not scaled.isNull():
             rec = self._current()
-            drawn = scaled.copy()
-            painter = QPainter(drawn)
-            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-            pen = QPen(QColor('#f5b041'), 2.5, Qt.PenStyle.DashLine)
-            painter.setPen(pen)
-            box_w = max(48, int(drawn.width() * 0.22))
-            box_h = max(48, int(drawn.height() * 0.22))
             fc = self.main_win.faces_by_id.get(self._hover_face_fid) if hasattr(self.main_win, 'faces_by_id') else None
-            bx = (drawn.width() - box_w) // 2
-            by = (drawn.height() - box_h) // 2
+            bbox_rect = None
             if fc and fc.get('bbox'):
                 try:
                     parts = [float(x) for x in str(fc['bbox']).split(',')]
                     if len(parts) == 4:
                         x0, y0, bw, bh = parts
-                        sx = drawn.width() / max(1.0, float(rec.get('width') or drawn.width()))
-                        sy = drawn.height() / max(1.0, float(rec.get('height') or drawn.height()))
-                        bx, by, box_w, box_h = int(x0 * sx), int(y0 * sy), max(24, int(bw * sx)), max(24, int(bh * sy))
+                        if max(x0, y0, bw, bh) <= 1.05:
+                            bx = int(round(x0 * drawn.width())) if False else int(round(x0 * scaled.width()))
+                            by = int(round(y0 * scaled.height()))
+                            box_w = max(24, int(round(bw * scaled.width())))
+                            box_h = max(24, int(round(bh * scaled.height())))
+                        else:
+                            sx = scaled.width() / max(1.0, float(rec.get('width') or scaled.width()))
+                            sy = scaled.height() / max(1.0, float(rec.get('height') or scaled.height()))
+                            bx, by, box_w, box_h = int(x0 * sx), int(y0 * sy), max(24, int(bw * sx)), max(24, int(bh * sy))
+                        # Make it a clean square centered on the detected face
+                        side = max(box_w, box_h)
+                        cx, cy = bx + box_w // 2, by + box_h // 2
+                        sq_x = max(2, min(scaled.width() - side - 2, cx - side // 2))
+                        sq_y = max(2, min(scaled.height() - side - 2, cy - side // 2))
+                        bbox_rect = QRect(sq_x, sq_y, min(side, scaled.width() - 4), min(side, scaled.height() - 4))
                 except Exception:
-                    pass
-            painter.drawRect(QRect(bx, by, box_w, box_h))
-            painter.end()
-            scaled = drawn
+                    bbox_rect = None
+
+            if bbox_rect is not None:
+                drawn = scaled.copy()
+                painter = QPainter(drawn)
+                painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+                # Subtle dark halo behind dotted square for readability on bright & dark photos
+                painter.setPen(QPen(QColor(0, 0, 0, 170), 4.5, Qt.PenStyle.DotLine))
+                painter.drawRect(bbox_rect)
+                painter.setPen(QPen(QColor('#f5b041'), 2.8, Qt.PenStyle.DotLine))
+                painter.drawRect(bbox_rect)
+                # Name pill directly above (or below) the dotted square
+                pid = fc.get('personId') if fc else None
+                p_nm = (self.main_win.people_by_id.get(pid) or {}).get('name', '') if pid else ''
+                if p_nm:
+                    nf = painter.font()
+                    nf.setPointSize(9)
+                    nf.setBold(True)
+                    painter.setFont(nf)
+                    tw = QFontMetrics(nf).horizontalAdvance(p_nm) + 14
+                    th = 20
+                    lx = max(4, min(drawn.width() - tw - 4, bbox_rect.center().x() - tw // 2))
+                    ly = bbox_rect.top() - th - 4 if bbox_rect.top() >= th + 6 else min(drawn.height() - th - 4, bbox_rect.bottom() + 4)
+                    pill_r = QRect(lx, ly, tw, th)
+                    painter.setBrush(QColor(15, 17, 21, 215))
+                    painter.setPen(QPen(QColor('#f5b041'), 1.2))
+                    painter.drawRoundedRect(pill_r, 6, 6)
+                    painter.setPen(QColor('#eef1f6'))
+                    painter.drawText(pill_r, Qt.AlignmentFlag.AlignCenter, p_nm)
+                painter.end()
+                scaled = drawn
 
         self.lbl_img.setPixmap(scaled)
 
@@ -7971,6 +8115,17 @@ class InlinePhotoViewer(QWidget):
                 self._face_scan_pool.start(
                     _SinglePhotoFaceTask(rec, full_path, self.main_win.face_threshold, self._face_scan_signals)
                 )
+        elif rec['type'] == 'image' and HAS_CV2 and rec['id'] not in self._bbox_locate_pending:
+            fids_here = self.main_win.faces_by_file.get(rec['id'], ())
+            missing_bbox = any(
+                not (self.main_win.faces_by_id.get(fid) or {}).get('bbox')
+                for fid in fids_here
+            )
+            if missing_bbox and os.path.exists(YUNET_PATH) and os.path.exists(SFACE_PATH):
+                self._bbox_locate_pending.add(rec['id'])
+                self._face_scan_pool.start(
+                    _LocateFaceBboxTask(rec['id'], full_path, self._bbox_locate_signals)
+                )
 
     @Slot(str, list, list)
     def _on_single_photo_face_scanned(self, file_id, new_people, new_faces):
@@ -7996,6 +8151,17 @@ class InlinePhotoViewer(QWidget):
         if cur and cur['id'] == file_id:
             cur['faceScanned'] = 1
             self._refresh_info(cur)
+
+    @Slot(str, dict)
+    def _on_face_bboxes_located(self, file_id, bbox_map):
+        self._bbox_locate_pending.discard(file_id)
+        for fid, bstr in (bbox_map or {}).items():
+            fc = self.main_win.faces_by_id.get(fid)
+            if fc is not None:
+                fc['bbox'] = bstr
+        cur = self._current()
+        if cur and cur['id'] == file_id and self._hover_face_fid in (bbox_map or {}):
+            self._render_pixmap()
 
     def _request_decode(self, file_id, full_path):
         if file_id in self._full_cache or file_id in self._pending_decode:
@@ -9148,7 +9314,8 @@ class PhotoShelfWindow(QMainWindow):
             people = conn.execute('SELECT * FROM people ORDER BY name ASC').fetchall()
             faces = conn.execute(
                 'SELECT faceId, fileId, personId, thumbPath, score, ignored, '
-                'COALESCE(confirmed, 1) AS confirmed, COALESCE(rejectedPids, "[]") AS rejectedPids, createdAt '
+                'COALESCE(confirmed, 1) AS confirmed, COALESCE(rejectedPids, "[]") AS rejectedPids, '
+                'COALESCE(bbox, "") AS bbox, createdAt '
                 'FROM faces WHERE personId IS NOT NULL'
             ).fetchall()
 
@@ -9430,7 +9597,7 @@ class PhotoShelfWindow(QMainWindow):
             albums = conn.execute('SELECT * FROM albums ORDER BY name ASC').fetchall()
             date_albums = conn.execute('SELECT * FROM date_albums ORDER BY createdAt DESC').fetchall()
             people = conn.execute('SELECT * FROM people ORDER BY name ASC').fetchall()
-            faces = conn.execute('SELECT faceId, fileId, personId, thumbPath, score, ignored, COALESCE(confirmed, 1) AS confirmed, COALESCE(rejectedPids, "[]") AS rejectedPids, createdAt FROM faces WHERE personId IS NOT NULL').fetchall()
+            faces = conn.execute('SELECT faceId, fileId, personId, thumbPath, score, ignored, COALESCE(confirmed, 1) AS confirmed, COALESCE(rejectedPids, "[]") AS rejectedPids, COALESCE(bbox, "") AS bbox, createdAt FROM faces WHERE personId IS NOT NULL').fetchall()
 
         self.roots_by_id.clear()
         for r in roots:
