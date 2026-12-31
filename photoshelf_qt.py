@@ -176,7 +176,7 @@ except ImportError:
     pdfium = None
     HAS_PDFIUM = False
 
-APP_VERSION = 'v36 Qt'
+APP_VERSION = 'v37 Qt'
 IMAGE_EXTS = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif', 'tif', 'tiff'}
 VIDEO_EXTS = {'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', '3gp', 'mts', 'm2ts'}
 PDF_EXTS = {'pdf'}
@@ -1753,10 +1753,17 @@ class StartupLoadWorker(QThread):
                 d['selectedSubfolders'] = parse_selected_subfolders(d.get('selectedSubfolders'))
                 roots_by_id[d['rootId']] = d
 
-            # Fast tuple-based fetch for files (avoids sqlite3.Row -> dict overhead on 1.6L-3L rows)
-            self.progress.emit('Loading media library...', 28)
+            # Lazy-load: fetch only the latest ~6 months first so startup is near-instant
+            self.progress.emit('Loading recent 6 months of media...', 28)
             conn.row_factory = None
-            cur = conn.execute('SELECT * FROM files ORDER BY dateTaken DESC')
+            max_dt_row = conn.execute('SELECT MAX(dateTaken) FROM files WHERE trashed = 0').fetchone()
+            max_dt = int(max_dt_row[0] or 0) if (max_dt_row and max_dt_row[0]) else int(time.time() * 1000)
+            cutoff_ts = max(0, max_dt - 183 * 86400 * 1000)
+
+            cur = conn.execute(
+                'SELECT * FROM files WHERE COALESCE(dateTaken, 0) >= ? ORDER BY dateTaken DESC',
+                (cutoff_ts,)
+            )
             col_names = [d[0] for d in cur.description]
             col_idx = {c: i for i, c in enumerate(col_names)}
             idx_id = col_idx['id']
@@ -1765,12 +1772,21 @@ class StartupLoadWorker(QThread):
             idx_tags = col_idx.get('tags')
             idx_albs = col_idx.get('albums')
             raw_files = cur.fetchall()
+            if len(raw_files) < 500:
+                cur = conn.execute('SELECT * FROM files ORDER BY dateTaken DESC LIMIT 2000')
+                raw_files = cur.fetchall()
+                cutoff_ts = int(raw_files[-1][col_idx['dateTaken']] or 0) if raw_files else 0
             total_f = len(raw_files)
-            self.progress.emit(f'Preparing {fmt_num(total_f)} media items...', 50)
+            older_cnt_row = conn.execute(
+                'SELECT COUNT(*) FROM files WHERE COALESCE(dateTaken, 0) < ?',
+                (cutoff_ts,)
+            ).fetchone()
+            older_cnt = int(older_cnt_row[0] or 0) if older_cnt_row else 0
+            self.progress.emit(f'Preparing {fmt_num(total_f)} recent items...', 55)
 
             files_by_id = {}
             n_cols = len(col_names)
-            for i, row in enumerate(raw_files):
+            for row in raw_files:
                 d = {col_names[j]: row[j] for j in range(n_cols)}
                 if idx_fav is not None:
                     d['fav'] = bool(row[idx_fav])
@@ -1783,9 +1799,6 @@ class StartupLoadWorker(QThread):
                     av = row[idx_albs]
                     d['albums'] = [] if (not av or av == '[]') else parse_json_list(av)
                 files_by_id[row[idx_id]] = d
-                if i and (i % 40000 == 0) and total_f > 0:
-                    pct = 50 + int(25 * (i / total_f))
-                    self.progress.emit(f'Preparing media ({fmt_num(i)} / {fmt_num(total_f)})...', pct)
 
             self.progress.emit('Loading people & face tags...', 78)
             albums_by_id = {a['albumId']: a for a in albums}
@@ -1850,7 +1863,64 @@ class StartupLoadWorker(QThread):
                 'ignored_faces_by_id': ignored_faces_by_id,
                 'ignored_faces_by_person': ignored_faces_by_person,
                 'smap': smap,
+                'cutoff_ts': cutoff_ts,
+                'older_cnt': older_cnt,
             })
+        finally:
+            conn.close()
+
+
+class HistoryLoadWorker(QThread):
+    '''Loads older media (> 6 months) in the background after initial startup so the UI stays responsive.'''
+    loaded_chunk = Signal(dict, bool)
+
+    def __init__(self, cutoff_ts):
+        super().__init__()
+        self.cutoff_ts = int(cutoff_ts or 0)
+        self._cancel = False
+
+    def cancel(self):
+        self._cancel = True
+
+    def run(self):
+        conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+        conn.execute('PRAGMA journal_mode=WAL;')
+        conn.execute('PRAGMA synchronous=NORMAL;')
+        conn.execute('PRAGMA cache_size=-65536;')
+        conn.execute('PRAGMA temp_store=MEMORY;')
+        try:
+            cur = conn.execute(
+                'SELECT * FROM files WHERE COALESCE(dateTaken, 0) < ? ORDER BY dateTaken DESC',
+                (self.cutoff_ts,)
+            )
+            col_names = [d[0] for d in cur.description]
+            col_idx = {c: i for i, c in enumerate(col_names)}
+            idx_id = col_idx['id']
+            idx_fav = col_idx.get('fav')
+            idx_tr = col_idx.get('trashed')
+            idx_tags = col_idx.get('tags')
+            idx_albs = col_idx.get('albums')
+            n_cols = len(col_names)
+            older = {}
+            while not self._cancel:
+                rows = cur.fetchmany(25000)
+                if not rows:
+                    break
+                for row in rows:
+                    d = {col_names[j]: row[j] for j in range(n_cols)}
+                    if idx_fav is not None:
+                        d['fav'] = bool(row[idx_fav])
+                    if idx_tr is not None:
+                        d['trashed'] = bool(row[idx_tr])
+                    if idx_tags is not None:
+                        tv = row[idx_tags]
+                        d['tags'] = [] if (not tv or tv == '[]') else parse_json_list(tv)
+                    if idx_albs is not None:
+                        av = row[idx_albs]
+                        d['albums'] = [] if (not av or av == '[]') else parse_json_list(av)
+                    older[row[idx_id]] = d
+            if not self._cancel:
+                self.loaded_chunk.emit(older, True)
         finally:
             conn.close()
 
@@ -3243,6 +3313,17 @@ class GroupedPhotoView(QAbstractScrollArea):
         self._scrub_label = ''
         self._scrub_y = 0
         self._scrub_hover = False
+        # Rubber-band drag-select (marquee) state (matches PeopleFacesView)
+        self._press_pos_vp = None
+        self._press_pos_doc = None
+        self._drag_cur_doc = None
+        self._drag_last_vp = None
+        self._drag_active = False
+        self._drag_mods = Qt.KeyboardModifier.NoModifier
+        self._drag_base_sel = set()
+        self._drag_scroll_timer = QTimer(self)
+        self._drag_scroll_timer.setInterval(25)
+        self._drag_scroll_timer.timeout.connect(self._on_drag_autoscroll)
 
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -3625,6 +3706,16 @@ class GroupedPhotoView(QAbstractScrollArea):
                 p.drawRoundedRect(pill_r, 14, 14)
                 p.setPen(QColor('#0b101b' if self.dark_theme else '#ffffff'))
                 p.drawText(pill_r, Qt.AlignmentFlag.AlignCenter, self._scrub_label)
+
+        # Draw translucent Windows-Explorer-style drag-selection box
+        if self._drag_active and self._press_pos_doc is not None and self._drag_cur_doc is not None:
+            p1 = QPoint(self._press_pos_doc.x(), self._press_pos_doc.y() - scroll_y)
+            p2 = QPoint(self._drag_cur_doc.x(), self._drag_cur_doc.y() - scroll_y)
+            rb_r = QRect(p1, p2).normalized()
+            rb_fill = QColor(99, 145, 255, 48) if self.dark_theme else QColor(37, 99, 235, 38)
+            p.setBrush(rb_fill)
+            p.setPen(QPen(accent, 1.5))
+            p.drawRect(rb_r)
         p.end()
 
     def _in_scrubber(self, pos):
@@ -3654,11 +3745,94 @@ class GroupedPhotoView(QAbstractScrollArea):
             self.verticalScrollBar().setValue(target_y)
         self.viewport().update()
 
+    def _reset_drag_state(self):
+        self._drag_scroll_timer.stop()
+        self._press_pos_vp = None
+        self._press_pos_doc = None
+        self._drag_cur_doc = None
+        self._drag_last_vp = None
+        self._drag_active = False
+        self._drag_base_sel = set()
+
+    def _update_drag_selection(self, vp_pos):
+        scroll_y = self.verticalScrollBar().value()
+        vp_w = self.viewport().width()
+        cx = max(0, min(vp_w, vp_pos.x()))
+        cy = max(0, min(max(self._total_h, self.viewport().height()), vp_pos.y() + scroll_y))
+        self._drag_cur_doc = QPoint(cx, cy)
+
+        sel_doc_r = QRect(self._press_pos_doc, self._drag_cur_doc).normalized()
+        hit_ids = set()
+        last_hit_idx = -1
+        start_r = max(0, bisect.bisect_right(self._row_ys, sel_doc_r.top()) - 1) if self._row_ys else 0
+        for row in self._rows[start_r:]:
+            if row['y'] > sel_doc_r.bottom():
+                break
+            if row['type'] != 'tiles' or row['y'] + row['h'] < sel_doc_r.top():
+                continue
+            for col, idx in enumerate(row['indices']):
+                tx = self._pad + col * (self._cell + self._gap)
+                tile_r = QRect(tx, row['y'], self._cell, self._cell)
+                if tile_r.intersects(sel_doc_r):
+                    hit_ids.add(self.items[idx]['id'])
+                    last_hit_idx = idx
+
+        ctrl = bool(self._drag_mods & Qt.KeyboardModifier.ControlModifier)
+        shift = bool(self._drag_mods & Qt.KeyboardModifier.ShiftModifier)
+        if ctrl:
+            new_sel = self._drag_base_sel ^ hit_ids
+        elif shift:
+            new_sel = self._drag_base_sel | hit_ids
+        else:
+            new_sel = hit_ids
+
+        if new_sel != self.selected_ids:
+            self.selected_ids = new_sel
+            if last_hit_idx >= 0:
+                self.last_sel_idx = last_hit_idx
+            elif not new_sel:
+                self.last_sel_idx = -1
+            self.selection_changed.emit()
+        self.viewport().update()
+
+    def _on_drag_autoscroll(self):
+        if not self._drag_active or self._drag_last_vp is None:
+            self._drag_scroll_timer.stop()
+            return
+        y = self._drag_last_vp.y()
+        vp_h = self.viewport().height()
+        margin = 28
+        delta = 0
+        if y < margin:
+            delta = -max(6, int((margin - y) * 0.85))
+        elif y > vp_h - margin:
+            delta = max(6, int((y - (vp_h - margin)) * 0.85))
+        if delta != 0:
+            sb = self.verticalScrollBar()
+            old_v = sb.value()
+            new_v = max(sb.minimum(), min(sb.maximum(), old_v + delta))
+            if new_v != old_v:
+                sb.setValue(new_v)
+                self._update_drag_selection(self._drag_last_vp)
+
     def mouseMoveEvent(self, event):
         pos = event.position().toPoint()
         if self._scrubbing:
             self._scrub_to_y(pos.y(), do_scroll=True)
             return
+        if self._press_pos_vp is not None and (event.buttons() & Qt.MouseButton.LeftButton):
+            if not self._drag_active:
+                dist = abs(pos.x() - self._press_pos_vp.x()) + abs(pos.y() - self._press_pos_vp.y())
+                if dist >= 6:
+                    self._drag_active = True
+                    self.hovered_idx = -1
+                    self.viewport().setCursor(Qt.CursorShape.ArrowCursor)
+                    if not self._drag_scroll_timer.isActive():
+                        self._drag_scroll_timer.start()
+            if self._drag_active:
+                self._drag_last_vp = pos
+                self._update_drag_selection(pos)
+                return
         if self._in_scrubber(pos):
             self._scrub_hover = True
             self.hovered_idx = -1
@@ -3683,10 +3857,16 @@ class GroupedPhotoView(QAbstractScrollArea):
         if self._scrubbing:
             self._scrubbing = False
             self.viewport().update()
+        if event.button() == Qt.MouseButton.LeftButton and self._press_pos_vp is not None:
+            was_drag = self._drag_active
+            self._reset_drag_state()
+            if was_drag:
+                self.viewport().setCursor(Qt.CursorShape.ArrowCursor)
+                self.viewport().update()
         super().mouseReleaseEvent(event)
 
     def leaveEvent(self, event):
-        if self.hovered_idx != -1 or self._scrub_hover:
+        if not self._drag_active and (self.hovered_idx != -1 or self._scrub_hover):
             self.hovered_idx = -1
             self._scrub_hover = False
             self.viewport().update()
@@ -3737,23 +3917,31 @@ class GroupedPhotoView(QAbstractScrollArea):
             self.viewport().update()
             self.selection_changed.emit()
             return
+        mods = event.modifiers()
+        shift = bool(mods & Qt.KeyboardModifier.ShiftModifier)
+        ctrl = bool(mods & Qt.KeyboardModifier.ControlModifier)
+        scroll_y = self.verticalScrollBar().value()
+        self._drag_base_sel = set(self.selected_ids)
+        self._press_pos_vp = pos
+        self._press_pos_doc = QPoint(pos.x(), pos.y() + scroll_y)
+        self._drag_cur_doc = QPoint(pos.x(), pos.y() + scroll_y)
+        self._drag_last_vp = pos
+        self._drag_mods = mods
+        self._drag_active = False
+
         if kind == 'tile':
-            mods = event.modifiers()
-            shift = bool(mods & Qt.KeyboardModifier.ShiftModifier)
-            ctrl = bool(mods & Qt.KeyboardModifier.ControlModifier)
             fid = self.items[val]['id']
             if in_cb or ctrl:
                 self._toggle_index(val, shift=False)
             elif shift and self.last_sel_idx >= 0:
                 self._toggle_index(val, shift=True)
             else:
-                # Single click selects the photo cleanly (like Picasa / Explorer)
                 self.selected_ids = {fid}
                 self.last_sel_idx = val
                 self.viewport().update()
                 self.selection_changed.emit()
             return
-        if kind is None and self.selected_ids:
+        if kind is None and self.selected_ids and not (ctrl or shift):
             self.clear_selection()
 
     def mouseDoubleClickEvent(self, event):
@@ -3824,6 +4012,13 @@ class GroupedPhotoView(QAbstractScrollArea):
 
     def keyPressEvent(self, event):
         k = event.key()
+        if (event.modifiers() & Qt.KeyboardModifier.ControlModifier) and k == Qt.Key.Key_A:
+            if self.items:
+                self.selected_ids = {r['id'] for r in self.items}
+                self.last_sel_idx = len(self.items) - 1
+                self.viewport().update()
+                self.selection_changed.emit()
+            return
         if k in (Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Up, Qt.Key.Key_Down):
             self._move_selection_by_key(k, shift=bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier))
             event.accept()
@@ -5952,18 +6147,25 @@ class EditLocationDialog(QDialog):
         info_lbl.setWordWrap(True)
         lay.addWidget(info_lbl)
 
-        # Quick fill from offline GeoNames cities DB
+        # Smart lookup (works with full Google Maps addresses, postal codes, or city names)
         quick_row = QHBoxLayout()
         quick_row.setSpacing(6)
         self.lookup_inp = QLineEdit()
-        self.lookup_inp.setPlaceholderText('Search place or city online (e.g. Sun City, South Africa)...')
+        self.lookup_inp.setPlaceholderText('Paste address or type city/place (e.g. George Town, Penang, Malaysia)...')
         self.lookup_inp.setClearButtonEnabled(True)
+        self.lookup_inp.returnPressed.connect(self._lookup_city)
         b_lookup = QPushButton('Lookup')
         b_lookup.setObjectName('tonalBtn')
         b_lookup.clicked.connect(self._lookup_city)
         quick_row.addWidget(self.lookup_inp, 1)
         quick_row.addWidget(b_lookup)
         lay.addLayout(quick_row)
+
+        self.results_list = QListWidget()
+        self.results_list.setMaximumHeight(120)
+        self.results_list.setVisible(False)
+        self.results_list.itemClicked.connect(self._on_result_picked)
+        lay.addWidget(self.results_list)
 
         same_city = all((r.get('placeCity') or '') == (first.get('placeCity') or '') for r in self.records)
         same_state = all((r.get('placeState') or '') == (first.get('placeState') or '') for r in self.records)
@@ -6016,79 +6218,140 @@ class EditLocationDialog(QDialog):
         btn_row.addWidget(b_save)
         lay.addLayout(btn_row)
 
+    def _apply_candidate(self, cand):
+        self.inp_city.setText(cand.get('city') or '')
+        self.inp_state.setText(cand.get('state') or '')
+        self.inp_country.setText(cand.get('country') or '')
+        if cand.get('lat') is not None and cand.get('lon') is not None:
+            self.inp_gps.setText(f"{cand['lat']:.5f}, {cand['lon']:.5f}")
+        disp = ', '.join(x for x in (cand.get('city'), cand.get('state'), cand.get('country')) if x)
+        self.lbl_status.setStyleSheet('color: #3ecf8e; font-size: 11.5px;')
+        self.lbl_status.setText(f"✓ Selected ({cand.get('src', 'match')}): {disp}")
+
+    def _on_result_picked(self, item):
+        cand = item.data(Qt.ItemDataRole.UserRole)
+        if cand:
+            self._apply_candidate(cand)
+
     def _lookup_city(self):
+        import re, urllib.parse
         raw_q = self.lookup_inp.text().strip()
         if not raw_q:
             return
+        self.results_list.clear()
+        self.results_list.setVisible(False)
         self.lbl_status.setStyleSheet('color: #98a2b3; font-size: 11.5px;')
-        self.lbl_status.setText(f'Searching online for "{raw_q}"...')
+        self.lbl_status.setText(f'Searching for "{raw_q}"...')
         QApplication.processEvents()
 
-        # 1. Try online geocoding (OpenStreetMap Nominatim — no API key required)
-        try:
-            import urllib.parse
-            encoded_q = urllib.parse.quote(raw_q)
-            url = f'https://nominatim.openstreetmap.org/search?q={encoded_q}&format=json&addressdetails=1&limit=1&accept-language=en'
-            req = urllib.request.Request(url, headers={'User-Agent': 'PhotoShelfDesktop/3.3 (personal photo organizer)'})
-            with urllib.request.urlopen(req, timeout=8) as resp:
-                data = json.loads(resp.read().decode('utf-8'))
-            if isinstance(data, list) and data:
-                hit = data[0]
-                addr = hit.get('address') or {}
-                city = (
-                    addr.get('city') or addr.get('town') or addr.get('village') or
-                    addr.get('municipality') or addr.get('hamlet') or addr.get('suburb') or
-                    addr.get('county') or addr.get('state_district') or
-                    hit.get('name') or raw_q.split(',')[0].strip()
-                )
-                state = addr.get('state') or addr.get('province') or addr.get('region') or ''
-                country = addr.get('country') or ''
-                lat = float(hit.get('lat'))
-                lon = float(hit.get('lon'))
-                self.inp_city.setText(city)
-                if state:
-                    self.inp_state.setText(state)
-                if country:
-                    self.inp_country.setText(country)
-                self.inp_gps.setText(f'{lat:.5f}, {lon:.5f}')
-                self.lbl_status.setStyleSheet('color: #3ecf8e; font-size: 11.5px;')
-                disp = ', '.join(x for x in (city, state, country) if x)
-                self.lbl_status.setText(f'✓ Online match: {disp}')
-                return
-        except Exception:
-            pass
+        # Build progressive query variants (full address -> strip postal codes -> drop leading street parts)
+        parts = [re.sub(r'\b\d{4,6}\b', '', p).strip() for p in raw_q.split(',')]
+        parts = [p for p in parts if p]
+        queries = [raw_q]
+        if parts:
+            cleaned_full = ', '.join(parts)
+            if cleaned_full != raw_q:
+                queries.append(cleaned_full)
+            for start_i in range(1, min(len(parts), 4)):
+                sub_q = ', '.join(parts[start_i:])
+                if sub_q and sub_q not in queries:
+                    queries.append(sub_q)
 
-        # 2. Fallback to offline GeoNames cities DB
-        q = raw_q.split(',')[0].strip().lower()
-        if not q or not GEO_INDEX.is_loaded():
-            self.lbl_status.setStyleSheet('color: #f06565; font-size: 11.5px;')
-            self.lbl_status.setText(f'No online match for "{raw_q}" (offline cities DB not loaded).')
-            return
-        matches = []
-        for entries in GEO_INDEX.grid.values():
-            for name, lat, lon, cc, a1_code in entries:
-                if name.lower() == q or name.lower().startswith(q):
-                    st_nm = GEO_INDEX.admin1.get(a1_code, '')
-                    c_nm = country_full_name(cc)
-                    matches.append((0 if name.lower() == q else 1, name, st_nm, c_nm, lat, lon))
-                    if len(matches) >= 25:
+        candidates = []
+        seen_keys = set()
+
+        def _add_cand(city, state, country, lat, lon, src_lbl):
+            key = (city.lower(), state.lower(), country.lower())
+            if not city or key in seen_keys:
+                return
+            seen_keys.add(key)
+            candidates.append({
+                'city': city, 'state': state, 'country': country,
+                'lat': lat, 'lon': lon, 'src': src_lbl
+            })
+
+        # 1. Try Photon (Komoot) — fast, handles full street addresses & postal codes well
+        for q_try in queries[:3]:
+            try:
+                url = f'https://photon.komoot.io/api/?q={urllib.parse.quote(q_try)}&limit=5&lang=en'
+                req = urllib.request.Request(url, headers={'User-Agent': 'PhotoShelfDesktop/3.7'})
+                with urllib.request.urlopen(req, timeout=6) as resp:
+                    data = json.loads(resp.read().decode('utf-8'))
+                for feat in (data.get('features') or []):
+                    props = feat.get('properties') or {}
+                    coords = (feat.get('geometry') or {}).get('coordinates') or []
+                    city = props.get('city') or props.get('town') or props.get('village') or props.get('county') or props.get('name') or ''
+                    state = props.get('state') or props.get('district') or ''
+                    country = props.get('country') or ''
+                    lon = float(coords[0]) if len(coords) >= 2 else None
+                    lat = float(coords[1]) if len(coords) >= 2 else None
+                    _add_cand(city, state, country, lat, lon, 'Online')
+                if candidates:
+                    break
+            except Exception:
+                continue
+
+        # 2. Try OpenStreetMap Nominatim if Photon returned nothing
+        if not candidates:
+            for q_try in queries[:3]:
+                try:
+                    url = f'https://nominatim.openstreetmap.org/search?q={urllib.parse.quote(q_try)}&format=json&addressdetails=1&limit=5&accept-language=en'
+                    req = urllib.request.Request(url, headers={'User-Agent': 'PhotoShelfDesktop/3.7 (personal photo organizer)'})
+                    with urllib.request.urlopen(req, timeout=7) as resp:
+                        data = json.loads(resp.read().decode('utf-8'))
+                    if isinstance(data, list):
+                        for hit in data:
+                            addr = hit.get('address') or {}
+                            city = (
+                                addr.get('city') or addr.get('town') or addr.get('village') or
+                                addr.get('municipality') or addr.get('hamlet') or addr.get('suburb') or
+                                addr.get('county') or addr.get('state_district') or hit.get('name') or ''
+                            )
+                            state = addr.get('state') or addr.get('province') or addr.get('region') or ''
+                            country = addr.get('country') or ''
+                            _add_cand(city, state, country, float(hit.get('lat')), float(hit.get('lon')), 'OSM')
+                    if candidates:
                         break
-            if len(matches) >= 25:
-                break
-        if not matches:
+                except Exception:
+                    continue
+
+        # 3. Offline GeoNames fallback — check EVERY comma-separated segment (so "10350 George Town" matches!)
+        if not candidates and GEO_INDEX.is_loaded():
+            seg_lows = [p.lower() for p in parts if len(p) >= 2]
+            if seg_lows:
+                off_hits = []
+                for entries in GEO_INDEX.grid.values():
+                    for name, lat, lon, cc, a1_code in entries:
+                        nl = name.lower()
+                        for seg in seg_lows:
+                            if nl == seg or (len(seg) >= 4 and nl.startswith(seg)):
+                                st_nm = GEO_INDEX.admin1.get(a1_code, '')
+                                c_nm = country_full_name(cc)
+                                rank = 0 if nl == seg else 1
+                                # Boost if country/state also appears in the pasted address
+                                if c_nm and c_nm.lower() in raw_q.lower():
+                                    rank -= 1
+                                off_hits.append((rank, name, st_nm, c_nm, lat, lon))
+                                break
+                off_hits.sort(key=lambda x: (x[0], x[1].lower()))
+                for _, name, st_nm, c_nm, lat, lon in off_hits[:8]:
+                    _add_cand(name, st_nm, c_nm, lat, lon, 'Offline DB')
+
+        if not candidates:
             self.lbl_status.setStyleSheet('color: #f06565; font-size: 11.5px;')
-            self.lbl_status.setText(f'No online or offline match found for "{raw_q}".')
+            self.lbl_status.setText(f'No match found for "{raw_q}". Try entering just "City, Country" or fill fields below.')
             return
-        matches.sort(key=lambda x: (x[0], x[1].lower()))
-        _, name, st_nm, c_nm, lat, lon = matches[0]
-        self.inp_city.setText(name)
-        if st_nm:
-            self.inp_state.setText(st_nm)
-        if c_nm:
-            self.inp_country.setText(c_nm)
-        self.inp_gps.setText(f'{lat:.5f}, {lon:.5f}')
-        self.lbl_status.setStyleSheet('color: #98a2b3; font-size: 11.5px;')
-        self.lbl_status.setText(f'Offline match: {name}, {st_nm or c_nm} ({len(matches)} candidate(s))')
+
+        # Auto-fill top match and show selectable list if multiple matches exist
+        self._apply_candidate(candidates[0])
+        if len(candidates) > 1:
+            for c in candidates:
+                disp = ', '.join(x for x in (c['city'], c['state'], c['country']) if x)
+                it = QListWidgetItem(f"📍 {disp}  ({c['src']})")
+                it.setData(Qt.ItemDataRole.UserRole, c)
+                self.results_list.addItem(it)
+            self.results_list.setCurrentRow(0)
+            self.results_list.setVisible(True)
 
     def _clear_fields(self):
         self.inp_city.clear()
@@ -7150,6 +7413,7 @@ class PhotoShelfWindow(QMainWindow):
         self.active_place_key = None
         self.place_group_by = 'city'
         self.timeline_group_by = 'month'
+        self.album_sort_asc = False
         self.active_category = None
         self.cat_match_mode = 'any'
         self.people_filter = 'all'
@@ -7299,7 +7563,7 @@ class PhotoShelfWindow(QMainWindow):
         btn_theme = QPushButton('☀')
         btn_theme.setFixedWidth(34)
         btn_theme.setToolTip('Toggle light / dark theme')
-        btn_theme.clicked.connect(lambda: self._apply_theme(not self.dark_theme))
+        btn_theme.clicked.connect(lambda: self._apply_theme(not self.dark_theme, save=True))
         tb.addWidget(btn_theme)
 
         outer.addWidget(topbar)
@@ -7744,12 +8008,18 @@ class PhotoShelfWindow(QMainWindow):
         hint = 'OpenCV active (Video Thumbs + Face AI + Things AI ready)' if HAS_CV2 else 'Install opencv-python-headless for Video Thumbs, Face AI & Things AI'
         self.statusBar().showMessage(f'Data: {DATA_DIR}  ·  {hint}')
 
-    def _apply_theme(self, dark):
-        self.dark_theme = dark
-        self.grid_view.dark_theme = dark
-        self.people_list_delegate.dark_theme = dark
-        self.people_faces_view.dark_theme = dark
-        self.setStyleSheet(DARK_QSS if dark else LIGHT_QSS)
+    def _apply_theme(self, dark, save=False):
+        self.dark_theme = bool(dark)
+        self.grid_view.dark_theme = self.dark_theme
+        self.people_list_delegate.dark_theme = self.dark_theme
+        self.people_faces_view.dark_theme = self.dark_theme
+        self.setStyleSheet(DARK_QSS if self.dark_theme else LIGHT_QSS)
+        if save:
+            try:
+                with get_db() as conn:
+                    conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('darkTheme', ?)", ('1' if self.dark_theme else '0',))
+            except Exception:
+                pass
         self._refresh_nav_badges()
         self.grid_view.viewport().update()
         self.people_list_view.viewport().update()
@@ -7995,11 +8265,39 @@ class PhotoShelfWindow(QMainWindow):
             except Exception:
                 pass
 
+        if 'darkTheme' in smap:
+            want_dark = smap['darkTheme'] != '0'
+            if want_dark != self.dark_theme:
+                self._apply_theme(want_dark, save=False)
+
         self.view_header.setVisible(True)
         self._refresh_combos_and_sidebar()
         self.refresh_view(reset_scroll=True)
-        QTimer.singleShot(300, self._sweep_dot_trash_files)
-        QTimer.singleShot(800, self.start_thumb_pregen)
+        older_cnt = int(data.get('older_cnt') or 0)
+        if older_cnt > 0:
+            self.statusBar().showMessage(
+                f'Loaded recent 6 months ({fmt_num(len(self.files_by_id))} items) · Loading {fmt_num(older_cnt)} older items in background...',
+                8000
+            )
+            self._history_worker = HistoryLoadWorker(data.get('cutoff_ts') or 0)
+            self._history_worker.loaded_chunk.connect(self._on_history_loaded)
+            QTimer.singleShot(250, self._history_worker.start)
+        QTimer.singleShot(400, self._sweep_dot_trash_files)
+        QTimer.singleShot(1200, self.start_thumb_pregen)
+
+    @Slot(dict, bool)
+    def _on_history_loaded(self, older_files, done):
+        if older_files:
+            for fid, rec in older_files.items():
+                if fid not in self.files_by_id:
+                    self.files_by_id[fid] = rec
+            self._refresh_combos_and_sidebar()
+            if self.stack.currentIndex() != 3:
+                self.refresh_view(reset_scroll=False)
+            self.statusBar().showMessage(
+                f'Full library ready: {fmt_num(len(self.files_by_id))} total items.',
+                4000
+            )
 
     def load_from_db(self, preserve_people_lock=False):
         if not preserve_people_lock:
@@ -8613,6 +8911,13 @@ class PhotoShelfWindow(QMainWindow):
                     b_ren.clicked.connect(lambda: self._rename_city(k))
                     self.hdr_actions.addWidget(b_ren)
 
+            if v in ('albumDetail', 'dateAlbumDetail', 'catDetail'):
+                b_sort = QPushButton('↑ Oldest First' if self.album_sort_asc else '↓ Newest First')
+                b_sort.setObjectName('chipBtn')
+                b_sort.setProperty('active', 'true')
+                b_sort.setToolTip('Toggle ascending / descending date order')
+                b_sort.clicked.connect(self._toggle_album_sort)
+                self.hdr_actions.addWidget(b_sort)
             for gk, glbl in [('year', 'Year'), ('month', 'Month'), ('day', 'Day')]:
                 bg = QPushButton(glbl)
                 bg.setObjectName('chipBtn')
@@ -8620,6 +8925,8 @@ class PhotoShelfWindow(QMainWindow):
                 bg.clicked.connect(lambda _=False, k=gk: self._set_timeline_group(k))
                 self.hdr_actions.addWidget(bg)
             filtered = self._apply_filters(base)
+            if v in ('albumDetail', 'dateAlbumDetail', 'catDetail'):
+                filtered.sort(key=lambda x: x.get('dateTaken') or 0, reverse=(not self.album_sort_asc))
             self.grid_view.set_items(filtered, group_by=self.timeline_group_by, reset_scroll=reset_scroll)
             self.lbl_view_sub.setText(f'{fmt_num(len(filtered))} items across {len(self.roots_by_id)} folder(s)')
             self._sync_bulk_bar()
@@ -12151,6 +12458,10 @@ class PhotoShelfWindow(QMainWindow):
         self.statusBar().showMessage(f'Exported {fmt_num(copied)} file(s) to "{out_dir}" ({skipped} skipped).', 6000)
         open_in_explorer(out_dir)
 
+
+    def _toggle_album_sort(self):
+        self.album_sort_asc = not self.album_sort_asc
+        self.refresh_view(reset_scroll=True)
 
     def _set_timeline_group(self, k):
         self.timeline_group_by = k
