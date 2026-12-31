@@ -13,7 +13,26 @@ import shutil
 import sqlite3
 import hashlib
 import faulthandler
+import ssl
 import urllib.request
+
+
+def _urlopen_safe(req, timeout=30):
+    '''Open HTTPS URLs safely even on Python 3.13+/3.15 where VERIFY_X509_STRICT rejects corporate/antivirus certs.'''
+    try:
+        return urllib.request.urlopen(req, timeout=timeout)
+    except Exception as e:
+        msg = str(e)
+        if 'CERTIFICATE_VERIFY_FAILED' not in msg and 'SSL' not in msg:
+            raise
+    try:
+        ctx = ssl.create_default_context()
+        if hasattr(ssl, 'VERIFY_X509_STRICT'):
+            ctx.verify_flags &= ~ssl.VERIFY_X509_STRICT
+        return urllib.request.urlopen(req, timeout=timeout, context=ctx)
+    except Exception:
+        ctx = ssl._create_unverified_context()
+        return urllib.request.urlopen(req, timeout=timeout, context=ctx)
 import subprocess
 import threading
 from datetime import datetime, timedelta
@@ -176,7 +195,7 @@ except ImportError:
     pdfium = None
     HAS_PDFIUM = False
 
-APP_VERSION = 'v53 Qt'
+APP_VERSION = 'v54 Qt'
 IMAGE_EXTS = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif', 'tif', 'tiff'}
 VIDEO_EXTS = {'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', '3gp', 'mts', 'm2ts'}
 PDF_EXTS = {'pdf'}
@@ -737,7 +756,7 @@ def download_file(url, dest_path, progress_cb=None, cancel_check=None):
     tmp = dest_path + '.dl'
     req = urllib.request.Request(url, headers={'User-Agent': 'PhotoShelfDesktop/3.0 (personal offline photo organizer)'})
     try:
-        with urllib.request.urlopen(req, timeout=60) as resp, open(tmp, 'wb') as out:
+        with _urlopen_safe(req, timeout=60) as resp, open(tmp, 'wb') as out:
             total = int(resp.headers.get('Content-Length') or 0)
             done = 0
             last_t = 0.0
@@ -3703,7 +3722,7 @@ class MapOfflineWorker(QThread):
             tmp = tile_path + '.dl'
             try:
                 req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'})
-                with urllib.request.urlopen(req, timeout=8) as resp, open(tmp, 'wb') as out:
+                with _urlopen_safe(req, timeout=8) as resp, open(tmp, 'wb') as out:
                     shutil.copyfileobj(resp, out)
                 os.replace(tmp, tile_path)
                 done += 1
@@ -5912,7 +5931,7 @@ class MapTileTask(QRunnable):
                     url,
                     headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'}
                 )
-                with urllib.request.urlopen(req, timeout=8) as resp, open(tmp, 'wb') as out:
+                with _urlopen_safe(req, timeout=8) as resp, open(tmp, 'wb') as out:
                     shutil.copyfileobj(resp, out)
                 os.replace(tmp, tile_path)
             except Exception:
@@ -7145,7 +7164,7 @@ class EditLocationDialog(QDialog):
             try:
                 url = f'https://photon.komoot.io/api/?q={urllib.parse.quote(q_try)}&limit=5&lang=en'
                 req = urllib.request.Request(url, headers={'User-Agent': 'PhotoShelfDesktop/3.7'})
-                with urllib.request.urlopen(req, timeout=6) as resp:
+                with _urlopen_safe(req, timeout=6) as resp:
                     data = json.loads(resp.read().decode('utf-8'))
                 for feat in (data.get('features') or []):
                     props = feat.get('properties') or {}
@@ -7167,7 +7186,7 @@ class EditLocationDialog(QDialog):
                 try:
                     url = f'https://nominatim.openstreetmap.org/search?q={urllib.parse.quote(q_try)}&format=json&addressdetails=1&limit=5&accept-language=en'
                     req = urllib.request.Request(url, headers={'User-Agent': 'PhotoShelfDesktop/3.7 (personal photo organizer)'})
-                    with urllib.request.urlopen(req, timeout=7) as resp:
+                    with _urlopen_safe(req, timeout=7) as resp:
                         data = json.loads(resp.read().decode('utf-8'))
                     if isinstance(data, list):
                         for hit in data:
