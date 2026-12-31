@@ -176,7 +176,7 @@ except ImportError:
     pdfium = None
     HAS_PDFIUM = False
 
-APP_VERSION = 'v37 Qt'
+APP_VERSION = 'v38 Qt'
 IMAGE_EXTS = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif', 'tif', 'tiff'}
 VIDEO_EXTS = {'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', '3gp', 'mts', 'm2ts'}
 PDF_EXTS = {'pdf'}
@@ -1782,6 +1782,29 @@ class StartupLoadWorker(QThread):
                 (cutoff_ts,)
             ).fetchone()
             older_cnt = int(older_cnt_row[0] or 0) if older_cnt_row else 0
+
+            # Compute TRUE library-wide counts directly in SQLite (fast indexed pass, no need to load all rows)
+            cnt_row = conn.execute('''
+                SELECT
+                    SUM(CASE WHEN trashed = 0 THEN 1 ELSE 0 END) AS activeCnt,
+                    SUM(CASE WHEN trashed = 1 THEN 1 ELSE 0 END) AS trashedCnt,
+                    SUM(CASE WHEN trashed = 0 AND fav = 1 THEN 1 ELSE 0 END) AS favCnt,
+                    SUM(CASE WHEN trashed = 0 AND (type = 'pdf' OR tags LIKE '%"document"%' OR tags LIKE '%"id_document"%' OR tags LIKE '%"screenshot"%') THEN 1 ELSE 0 END) AS docCnt,
+                    COUNT(DISTINCT CASE WHEN trashed = 0 AND placeCity != '' THEN placeCity END) AS placeCnt
+                FROM files
+            ''').fetchone()
+            root_counts = {
+                r[0]: int(r[1] or 0)
+                for r in conn.execute('SELECT rootId, COUNT(*) FROM files WHERE trashed = 0 GROUP BY rootId').fetchall()
+            }
+            db_counts = {
+                'active': int((cnt_row[0] if cnt_row else 0) or 0),
+                'trashed': int((cnt_row[1] if cnt_row else 0) or 0),
+                'fav': int((cnt_row[2] if cnt_row else 0) or 0),
+                'documents': int((cnt_row[3] if cnt_row else 0) or 0),
+                'places': int((cnt_row[4] if cnt_row else 0) or 0),
+                'by_root': root_counts,
+            }
             self.progress.emit(f'Preparing {fmt_num(total_f)} recent items...', 55)
 
             files_by_id = {}
@@ -1865,18 +1888,20 @@ class StartupLoadWorker(QThread):
                 'smap': smap,
                 'cutoff_ts': cutoff_ts,
                 'older_cnt': older_cnt,
+                'db_counts': db_counts,
             })
         finally:
             conn.close()
 
 
 class HistoryLoadWorker(QThread):
-    '''Loads older media (> 6 months) in the background after initial startup so the UI stays responsive.'''
-    loaded_chunk = Signal(dict, bool)
+    '''Loads the next 6-month chunk (or all remaining) on demand without freezing the UI.'''
+    loaded_chunk = Signal(dict, int, int)
 
-    def __init__(self, cutoff_ts):
+    def __init__(self, before_ts, load_all=False):
         super().__init__()
-        self.cutoff_ts = int(cutoff_ts or 0)
+        self.before_ts = int(before_ts or 0)
+        self.load_all = bool(load_all)
         self._cancel = False
 
     def cancel(self):
@@ -1889,10 +1914,27 @@ class HistoryLoadWorker(QThread):
         conn.execute('PRAGMA cache_size=-65536;')
         conn.execute('PRAGMA temp_store=MEMORY;')
         try:
-            cur = conn.execute(
-                'SELECT * FROM files WHERE COALESCE(dateTaken, 0) < ? ORDER BY dateTaken DESC',
-                (self.cutoff_ts,)
-            )
+            if self.load_all:
+                new_cutoff = 0
+                cur = conn.execute(
+                    'SELECT * FROM files WHERE COALESCE(dateTaken, 0) < ? ORDER BY dateTaken DESC',
+                    (self.before_ts,)
+                )
+            else:
+                # Find the newest item older than before_ts, then load 6 months back from it
+                nxt_row = conn.execute(
+                    'SELECT MAX(dateTaken) FROM files WHERE COALESCE(dateTaken, 0) < ?',
+                    (self.before_ts,)
+                ).fetchone()
+                if not nxt_row or nxt_row[0] is None:
+                    self.loaded_chunk.emit({}, 0, 0)
+                    return
+                anchor_ts = int(nxt_row[0] or 0)
+                new_cutoff = max(0, anchor_ts - 183 * 86400 * 1000)
+                cur = conn.execute(
+                    'SELECT * FROM files WHERE COALESCE(dateTaken, 0) < ? AND COALESCE(dateTaken, 0) >= ? ORDER BY dateTaken DESC',
+                    (self.before_ts, new_cutoff)
+                )
             col_names = [d[0] for d in cur.description]
             col_idx = {c: i for i, c in enumerate(col_names)}
             idx_id = col_idx['id']
@@ -1901,26 +1943,32 @@ class HistoryLoadWorker(QThread):
             idx_tags = col_idx.get('tags')
             idx_albs = col_idx.get('albums')
             n_cols = len(col_names)
+            raw_rows = cur.fetchall()
             older = {}
-            while not self._cancel:
-                rows = cur.fetchmany(25000)
-                if not rows:
-                    break
-                for row in rows:
-                    d = {col_names[j]: row[j] for j in range(n_cols)}
-                    if idx_fav is not None:
-                        d['fav'] = bool(row[idx_fav])
-                    if idx_tr is not None:
-                        d['trashed'] = bool(row[idx_tr])
-                    if idx_tags is not None:
-                        tv = row[idx_tags]
-                        d['tags'] = [] if (not tv or tv == '[]') else parse_json_list(tv)
-                    if idx_albs is not None:
-                        av = row[idx_albs]
-                        d['albums'] = [] if (not av or av == '[]') else parse_json_list(av)
-                    older[row[idx_id]] = d
+            for row in raw_rows:
+                d = {col_names[j]: row[j] for j in range(n_cols)}
+                if idx_fav is not None:
+                    d['fav'] = bool(row[idx_fav])
+                if idx_tr is not None:
+                    d['trashed'] = bool(row[idx_tr])
+                if idx_tags is not None:
+                    tv = row[idx_tags]
+                    d['tags'] = [] if (not tv or tv == '[]') else parse_json_list(tv)
+                if idx_albs is not None:
+                    av = row[idx_albs]
+                    d['albums'] = [] if (not av or av == '[]') else parse_json_list(av)
+                older[row[idx_id]] = d
+
+            if self.load_all:
+                rem_cnt = 0
+            else:
+                rem_row = conn.execute(
+                    'SELECT COUNT(*) FROM files WHERE COALESCE(dateTaken, 0) < ?',
+                    (new_cutoff,)
+                ).fetchone()
+                rem_cnt = int(rem_row[0] or 0) if rem_row else 0
             if not self._cancel:
-                self.loaded_chunk.emit(older, True)
+                self.loaded_chunk.emit(older, new_cutoff, rem_cnt)
         finally:
             conn.close()
 
@@ -3288,6 +3336,7 @@ class GroupedPhotoView(QAbstractScrollArea):
     open_item = Signal(int)
     selection_changed = Signal()
     context_menu_requested = Signal(object, list)
+    near_bottom = Signal()
 
     def __init__(self, thumb_cache, roots_map, parent=None):
         super().__init__(parent)
@@ -3351,10 +3400,13 @@ class GroupedPhotoView(QAbstractScrollArea):
         self._rebuild_layout()
         self.viewport().update()
 
-    def _on_scroll_activity(self, _val=0):
+    def _on_scroll_activity(self, val=0):
         pw = getattr(self.parent(), 'pregen_worker', None)
         if pw is not None and pw.isRunning():
             pw.pause_for(1.8)
+        sb = self.verticalScrollBar()
+        if sb.maximum() > 0 and (sb.maximum() - val) < 700:
+            self.near_bottom.emit()
 
     def set_items(self, items, group_by=None, reset_scroll=False):
         prev_scroll = self.verticalScrollBar().value()
@@ -3387,7 +3439,10 @@ class GroupedPhotoView(QAbstractScrollArea):
             self.selection_changed.emit()
 
     def selected_records(self):
-        return [r for r in self.items if r['id'] in self.selected_ids]
+        if not self.selected_ids:
+            return []
+        idxs = sorted(self.id_to_idx[fid] for fid in self.selected_ids if fid in self.id_to_idx)
+        return [self.items[i] for i in idxs]
 
     def _group_key_label(self, ts_ms):
         if not ts_ms:
@@ -7413,7 +7468,13 @@ class PhotoShelfWindow(QMainWindow):
         self.active_place_key = None
         self.place_group_by = 'city'
         self.timeline_group_by = 'month'
+        self.timeline_sort_asc = False
         self.album_sort_asc = False
+        self.db_counts = None
+        self._loaded_cutoff_ts = 0
+        self._older_remaining = 0
+        self._history_loading = False
+        self._history_worker = None
         self.active_category = None
         self.cat_match_mode = 'any'
         self.people_filter = 'all'
@@ -7754,6 +7815,7 @@ class PhotoShelfWindow(QMainWindow):
         self.grid_view.open_item.connect(self._on_grid_open_idx)
         self.grid_view.selection_changed.connect(self._sync_bulk_bar)
         self.grid_view.context_menu_requested.connect(self._on_grid_context_menu_at)
+        self.grid_view.near_bottom.connect(self._on_timeline_near_bottom)
         gpl.addWidget(self.grid_view, 1)
 
         self.bulk_bar = QFrame()
@@ -8270,34 +8332,56 @@ class PhotoShelfWindow(QMainWindow):
             if want_dark != self.dark_theme:
                 self._apply_theme(want_dark, save=False)
 
+        self.db_counts = data.get('db_counts')
+        self._loaded_cutoff_ts = int(data.get('cutoff_ts') or 0)
+        self._older_remaining = int(data.get('older_cnt') or 0)
+        self._history_loading = False
+
         self.view_header.setVisible(True)
         self._refresh_combos_and_sidebar()
         self.refresh_view(reset_scroll=True)
-        older_cnt = int(data.get('older_cnt') or 0)
-        if older_cnt > 0:
+        if self._older_remaining > 0:
             self.statusBar().showMessage(
-                f'Loaded recent 6 months ({fmt_num(len(self.files_by_id))} items) · Loading {fmt_num(older_cnt)} older items in background...',
-                8000
+                f'Loaded recent 6 months ({fmt_num(len(self.files_by_id))} of {fmt_num(self.db_counts["active"])} items) · Scroll down to load older photos.',
+                6000
             )
-            self._history_worker = HistoryLoadWorker(data.get('cutoff_ts') or 0)
-            self._history_worker.loaded_chunk.connect(self._on_history_loaded)
-            QTimer.singleShot(250, self._history_worker.start)
         QTimer.singleShot(400, self._sweep_dot_trash_files)
-        QTimer.singleShot(1200, self.start_thumb_pregen)
+        QTimer.singleShot(1500, self.start_thumb_pregen)
 
-    @Slot(dict, bool)
-    def _on_history_loaded(self, older_files, done):
+    def _on_timeline_near_bottom(self):
+        if self.current_view == 'timeline' and self._older_remaining > 0 and not self._history_loading:
+            self._load_more_history(load_all=False)
+
+    def _load_more_history(self, load_all=False):
+        if self._older_remaining <= 0 or self._history_loading:
+            return
+        self._history_loading = True
+        self.statusBar().showMessage(
+            'Loading all remaining older media...' if load_all else 'Loading next 6 months of older media...',
+            4000
+        )
+        self._history_worker = HistoryLoadWorker(self._loaded_cutoff_ts, load_all=load_all)
+        self._history_worker.loaded_chunk.connect(self._on_history_loaded)
+        self._history_worker.start()
+
+    @Slot(dict, int, int)
+    def _on_history_loaded(self, older_files, new_cutoff, rem_cnt):
+        self._history_loading = False
+        self._loaded_cutoff_ts = int(new_cutoff or 0)
+        self._older_remaining = int(rem_cnt or 0)
         if older_files:
             for fid, rec in older_files.items():
                 if fid not in self.files_by_id:
                     self.files_by_id[fid] = rec
-            self._refresh_combos_and_sidebar()
             if self.stack.currentIndex() != 3:
                 self.refresh_view(reset_scroll=False)
+        if self._older_remaining > 0:
             self.statusBar().showMessage(
-                f'Full library ready: {fmt_num(len(self.files_by_id))} total items.',
+                f'Loaded {fmt_num(len(self.files_by_id))} items ({fmt_num(self._older_remaining)} older remaining — scroll down for more).',
                 4000
             )
+        else:
+            self.statusBar().showMessage(f'All {fmt_num(len(self.files_by_id))} library items loaded.', 4000)
 
     def load_from_db(self, preserve_people_lock=False):
         if not preserve_people_lock:
@@ -8547,6 +8631,15 @@ class PhotoShelfWindow(QMainWindow):
                 place_set.add(pc)
         people_cnt = self._count_people_with_media(ignored=False)
 
+        if self.db_counts and self._older_remaining > 0:
+            active_cnt = max(active_cnt, self.db_counts.get('active', active_cnt))
+            trashed_cnt = max(trashed_cnt, self.db_counts.get('trashed', trashed_cnt))
+            fav_cnt = max(fav_cnt, self.db_counts.get('fav', fav_cnt))
+            doc_cnt = max(doc_cnt, self.db_counts.get('documents', doc_cnt))
+            place_cnt = max(len(place_set), self.db_counts.get('places', len(place_set)))
+        else:
+            place_cnt = len(place_set)
+
         counts = {
             'timeline': fmt_num(active_cnt),
             'favourites': fmt_num(fav_cnt),
@@ -8554,7 +8647,7 @@ class PhotoShelfWindow(QMainWindow):
             'tags': fmt_num(len(tag_set)),
             'people': fmt_num(people_cnt),
             'documents': fmt_num(doc_cnt),
-            'places': fmt_num(len(place_set)),
+            'places': fmt_num(place_cnt),
             'progress': fmt_num(sum(1 for t in self.tasks_state.values() if t.get('status') == 'running')) if any(t.get('status') == 'running' for t in self.tasks_state.values()) else '',
             'folders': fmt_num(len(self.roots_by_id)),
             'duplicates': fmt_num(len(self.dup_groups)) if self.dup_groups is not None else '–',
@@ -8611,7 +8704,7 @@ class PhotoShelfWindow(QMainWindow):
 
         self.sources_list.clear()
         for r in self.roots_by_id.values():
-            cnt = sum(1 for f in active if f['rootId'] == r['rootId'])
+            cnt = self.db_counts['by_root'].get(r['rootId'], 0) if (self.db_counts and self._older_remaining > 0) else sum(1 for f in active if f['rootId'] == r['rootId'])
             dot = '🟢' if r['status'] == 'connected' else '🔴'
             it = QListWidgetItem(f'{dot}  {r["name"]} ({fmt_num(cnt)})')
             it.setData(Qt.ItemDataRole.UserRole, r['rootId'])
@@ -8911,12 +9004,19 @@ class PhotoShelfWindow(QMainWindow):
                     b_ren.clicked.connect(lambda: self._rename_city(k))
                     self.hdr_actions.addWidget(b_ren)
 
-            if v in ('albumDetail', 'dateAlbumDetail', 'catDetail'):
-                b_sort = QPushButton('↑ Oldest First' if self.album_sort_asc else '↓ Newest First')
+            if v == 'timeline' and self._older_remaining > 0:
+                b_older = QPushButton(f'+ Load Older ({fmt_num(self._older_remaining)})')
+                b_older.setObjectName('tonalBtn')
+                b_older.setToolTip('Load the next 6 months of older photos')
+                b_older.clicked.connect(lambda: self._load_more_history(load_all=False))
+                self.hdr_actions.addWidget(b_older)
+            if v in ('timeline', 'albumDetail', 'dateAlbumDetail', 'catDetail'):
+                is_asc = self.timeline_sort_asc if v == 'timeline' else self.album_sort_asc
+                b_sort = QPushButton('↑ Oldest First' if is_asc else '↓ Newest First')
                 b_sort.setObjectName('chipBtn')
                 b_sort.setProperty('active', 'true')
-                b_sort.setToolTip('Toggle ascending / descending date order')
-                b_sort.clicked.connect(self._toggle_album_sort)
+                b_sort.setToolTip('Toggle descending (newest first) / ascending (oldest first) date order')
+                b_sort.clicked.connect(self._toggle_timeline_sort if v == 'timeline' else self._toggle_album_sort)
                 self.hdr_actions.addWidget(b_sort)
             for gk, glbl in [('year', 'Year'), ('month', 'Month'), ('day', 'Day')]:
                 bg = QPushButton(glbl)
@@ -8927,8 +9027,15 @@ class PhotoShelfWindow(QMainWindow):
             filtered = self._apply_filters(base)
             if v in ('albumDetail', 'dateAlbumDetail', 'catDetail'):
                 filtered.sort(key=lambda x: x.get('dateTaken') or 0, reverse=(not self.album_sort_asc))
+            else:
+                filtered.sort(key=lambda x: x.get('dateTaken') or 0, reverse=(not self.timeline_sort_asc))
             self.grid_view.set_items(filtered, group_by=self.timeline_group_by, reset_scroll=reset_scroll)
-            self.lbl_view_sub.setText(f'{fmt_num(len(filtered))} items across {len(self.roots_by_id)} folder(s)')
+            if v == 'timeline' and self.db_counts and self._older_remaining > 0 and not self._has_active_filters():
+                self.lbl_view_sub.setText(
+                    f'{fmt_num(self.db_counts["active"])} total items ({fmt_num(len(filtered))} loaded) across {len(self.roots_by_id)} folder(s)'
+                )
+            else:
+                self.lbl_view_sub.setText(f'{fmt_num(len(filtered))} items across {len(self.roots_by_id)} folder(s)')
             self._sync_bulk_bar()
             return
 
@@ -12281,16 +12388,16 @@ class PhotoShelfWindow(QMainWindow):
     def open_albums_dialog(self, recs):
         if not recs:
             return
-        active = self.active_files()
         alb_thumb = {}
         alb_cnt = {}
-        for f in active:
-            for aid in f['albums']:
-                alb_cnt[aid] = alb_cnt.get(aid, 0) + 1
-                if aid not in alb_thumb:
-                    tp = thumb_path_for(f['id'])
-                    if os.path.exists(tp):
-                        alb_thumb[aid] = tp
+        with get_db() as conn:
+            for row in conn.execute("SELECT id, albums FROM files WHERE trashed = 0 AND albums IS NOT NULL AND albums != '[]'").fetchall():
+                for aid in parse_json_list(row['albums']):
+                    alb_cnt[aid] = alb_cnt.get(aid, 0) + 1
+                    if aid not in alb_thumb:
+                        tp = thumb_path_for(row['id'])
+                        if os.path.exists(tp):
+                            alb_thumb[aid] = tp
         all_items = [
             (a['albumId'], a['name'], alb_cnt.get(a['albumId'], 0), alb_thumb.get(a['albumId'], ''))
             for a in self.albums_by_id.values()
@@ -12321,7 +12428,8 @@ class PhotoShelfWindow(QMainWindow):
                 r['albums'] = sorted(s)
                 updates.append((json.dumps(r['albums']), r['id']))
             conn.executemany('UPDATE files SET albums = ? WHERE id = ?', updates)
-        self._refresh_nav_badges()
+        if 'albums' in self.nav_items:
+            self.nav_items['albums'].set_count(fmt_num(len(self.albums_by_id) + len(self.date_albums_by_id)))
         self.statusBar().showMessage(f'Updated albums for {fmt_num(len(recs))} item(s).', 3500)
 
     def open_tags_dialog(self, recs):
@@ -12458,6 +12566,10 @@ class PhotoShelfWindow(QMainWindow):
         self.statusBar().showMessage(f'Exported {fmt_num(copied)} file(s) to "{out_dir}" ({skipped} skipped).', 6000)
         open_in_explorer(out_dir)
 
+
+    def _toggle_timeline_sort(self):
+        self.timeline_sort_asc = not self.timeline_sort_asc
+        self.refresh_view(reset_scroll=True)
 
     def _toggle_album_sort(self):
         self.album_sort_asc = not self.album_sort_asc
