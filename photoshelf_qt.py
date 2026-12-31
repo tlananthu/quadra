@@ -138,6 +138,24 @@ if __name__ == '__main__' and '--video-thumb-worker' in sys.argv:
     sys.exit(_run_isolated_video_thumb_worker())
 
 from PIL import Image, ImageOps
+Image.MAX_IMAGE_PIXELS = 250_000_000
+
+
+def _open_pil_scaled(path, max_dim):
+    '''Open an image with JPEG draft() downscaling first so 100MP panoramas use minimal RAM and never crash.'''
+    with Image.open(path) as img:
+        try:
+            if getattr(img, 'format', None) == 'JPEG':
+                img.draft('RGB', (max_dim * 2, max_dim * 2))
+        except Exception:
+            pass
+        w, h = img.size
+        if max(w, h) > max_dim * 2:
+            img.thumbnail((max_dim * 2, max_dim * 2))
+        img = ImageOps.exif_transpose(img)
+        if max(img.size) > max_dim:
+            img.thumbnail((max_dim, max_dim))
+        return img.copy()
 from PySide6.QtCore import (
     Qt, QSize, QRect, QPoint, QDate, QEvent, QTimer, QObject, Signal, Slot,
     QAbstractListModel, QModelIndex, QRunnable, QThreadPool, QThread
@@ -195,7 +213,7 @@ except ImportError:
     pdfium = None
     HAS_PDFIUM = False
 
-APP_VERSION = 'v55 Qt'
+APP_VERSION = 'v56 Qt'
 IMAGE_EXTS = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif', 'tif', 'tiff'}
 VIDEO_EXTS = {'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', '3gp', 'mts', 'm2ts'}
 PDF_EXTS = {'pdf'}
@@ -1255,9 +1273,8 @@ def ensure_thumb_file(file_id, full_path):
         with sem:
             if os.path.exists(tpath):
                 return tpath
-            with Image.open(full_path) as img:
-                img = ImageOps.exif_transpose(img)
-                return _save_pil_thumb(img, tpath)
+            img = _open_pil_scaled(full_path, 320)
+            return _save_pil_thumb(img, tpath)
     except Exception:
         return None
 
@@ -3058,12 +3075,10 @@ class FaceScanWorker(QThread):
                 done_files_buf.append((r['id'],))
                 continue
             try:
-                with Image.open(decode_src) as pil_im:
-                    pil_im = ImageOps.exif_transpose(pil_im)
-                    if pil_im.mode != 'RGB':
-                        pil_im = pil_im.convert('RGB')
-                    pil_im.thumbnail((960, 960))
-                    bgr = cv2.cvtColor(np.array(pil_im), cv2.COLOR_RGB2BGR)
+                pil_im = _open_pil_scaled(decode_src, 960)
+                if pil_im.mode != 'RGB':
+                    pil_im = pil_im.convert('RGB')
+                bgr = cv2.cvtColor(np.array(pil_im), cv2.COLOR_RGB2BGR)
             except Exception:
                 done_files_buf.append((r['id'],))
                 continue
@@ -3622,12 +3637,10 @@ class OcrScanWorker(QThread):
                     extracted = ''
                 elif ocr_engine is not None:
                     try:
-                        with Image.open(fp) as im:
-                            im = ImageOps.exif_transpose(im)
-                            if im.mode != 'RGB':
-                                im = im.convert('RGB')
-                            im.thumbnail((1280, 1280))
-                            arr = np.array(im) if np is not None else im
+                        im = _open_pil_scaled(fp, 1280)
+                        if im.mode != 'RGB':
+                            im = im.convert('RGB')
+                        arr = np.array(im) if np is not None else im
                         res, _ = ocr_engine(arr)
                         if res:
                             extracted = ' '.join(str(item[1]) for item in res if len(item) >= 2 and item[1])[:4000]
@@ -3635,10 +3648,8 @@ class OcrScanWorker(QThread):
                         extracted = ''
                 elif HAS_TESSERACT:
                     try:
-                        with Image.open(fp) as im:
-                            im = ImageOps.exif_transpose(im)
-                            im.thumbnail((1280, 1280))
-                            extracted = (pytesseract.image_to_string(im) or '').strip()[:4000]
+                        im = _open_pil_scaled(fp, 1280)
+                        extracted = (pytesseract.image_to_string(im) or '').strip()[:4000]
                     except Exception:
                         extracted = ''
 
@@ -7424,12 +7435,9 @@ class _LightboxDecodeTask(QRunnable):
         if not self.full_path or not os.path.isfile(self.full_path):
             return
         try:
-            with Image.open(self.full_path) as im:
-                im = ImageOps.exif_transpose(im)
-                if max(im.width, im.height) > 2800:
-                    im.thumbnail((2800, 2800))
-                if im.mode != 'RGB':
-                    im = im.convert('RGB')
+            im = _open_pil_scaled(self.full_path, 2800)
+            if im.mode != 'RGB':
+                im = im.convert('RGB')
                 data = im.tobytes('raw', 'RGB')
                 qimg = QImage(data, im.width, im.height, im.width * 3, QImage.Format.Format_RGB888).copy()
                 if not qimg.isNull():
