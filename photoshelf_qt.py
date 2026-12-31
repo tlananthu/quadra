@@ -176,7 +176,7 @@ except ImportError:
     pdfium = None
     HAS_PDFIUM = False
 
-APP_VERSION = 'v38 Qt'
+APP_VERSION = 'v39 Qt'
 IMAGE_EXTS = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif', 'tif', 'tiff'}
 VIDEO_EXTS = {'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', '3gp', 'mts', 'm2ts'}
 PDF_EXTS = {'pdf'}
@@ -1446,6 +1446,18 @@ def init_db():
             CREATE INDEX IF NOT EXISTS idx_faces_pid_ign_conf ON faces(personId, ignored, confirmed);
             CREATE INDEX IF NOT EXISTS idx_files_trashed_type ON files(trashed, type);
             CREATE INDEX IF NOT EXISTS idx_files_trashed_date ON files(trashed, dateTaken DESC);
+            CREATE TABLE IF NOT EXISTS file_albums (
+                fileId TEXT NOT NULL,
+                albumId TEXT NOT NULL,
+                PRIMARY KEY (fileId, albumId)
+            );
+            CREATE INDEX IF NOT EXISTS idx_fa_album ON file_albums(albumId);
+            CREATE TABLE IF NOT EXISTS file_tags (
+                fileId TEXT NOT NULL,
+                tag TEXT NOT NULL,
+                PRIMARY KEY (fileId, tag)
+            );
+            CREATE INDEX IF NOT EXISTS idx_ft_tag ON file_tags(tag);
         ''')
         cols = {r['name'] for r in conn.execute('PRAGMA table_info(files)').fetchall()}
         migrations = [
@@ -1486,6 +1498,12 @@ def init_db():
         f_cols_check = {r['name'] for r in conn.execute('PRAGMA table_info(files)').fetchall()}
         if 'editRecipe' not in f_cols_check:
             conn.execute("ALTER TABLE files ADD COLUMN editRecipe TEXT DEFAULT '{}'")
+        if 'mmdd' not in f_cols_check:
+            conn.execute("ALTER TABLE files ADD COLUMN mmdd INTEGER DEFAULT 0")
+        if 'yr' not in f_cols_check:
+            conn.execute("ALTER TABLE files ADD COLUMN yr INTEGER DEFAULT 0")
+        conn.execute('CREATE INDEX IF NOT EXISTS idx_files_mmdd ON files(trashed, mmdd, yr)')
+        conn.execute('CREATE INDEX IF NOT EXISTS idx_files_place ON files(trashed, placeCity)')
 
 
 # ==================== FAST ASYNC THUMBNAIL CACHE ====================
@@ -1746,6 +1764,35 @@ class StartupLoadWorker(QThread):
             date_albums = [dict(da) for da in conn.execute('SELECT * FROM date_albums ORDER BY createdAt DESC').fetchall()]
             people = [dict(p) for p in conn.execute('SELECT * FROM people ORDER BY name ASC').fetchall()]
             smap = {r['key']: r['value'] for r in conn.execute('SELECT key, value FROM settings').fetchall()}
+
+            # One-time fast backfill for Phase 1 SQLite indexes (file_albums, file_tags, mmdd/yr)
+            if smap.get('phase1_idx_v1') != '1':
+                self.progress.emit('Building fast album/tag/date indexes (one-time)...', 20)
+                fa_rows = []
+                ft_rows = []
+                md_rows = []
+                for fid, dt_ms, tags_raw, albs_raw in conn.execute('SELECT id, dateTaken, tags, albums FROM files').fetchall():
+                    if dt_ms:
+                        ymd = ts_ms_to_ymd(dt_ms)
+                        if ymd:
+                            md_rows.append((ymd[1] * 100 + ymd[2], ymd[0], fid))
+                    if albs_raw and albs_raw != '[]':
+                        for aid in parse_json_list(albs_raw):
+                            if aid:
+                                fa_rows.append((fid, aid))
+                    if tags_raw and tags_raw != '[]':
+                        for tg in parse_json_list(tags_raw):
+                            if tg:
+                                ft_rows.append((fid, tg))
+                if fa_rows:
+                    conn.executemany('INSERT OR IGNORE INTO file_albums (fileId, albumId) VALUES (?, ?)', fa_rows)
+                if ft_rows:
+                    conn.executemany('INSERT OR IGNORE INTO file_tags (fileId, tag) VALUES (?, ?)', ft_rows)
+                if md_rows:
+                    conn.executemany('UPDATE files SET mmdd = ?, yr = ? WHERE id = ?', md_rows)
+                conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('phase1_idx_v1', '1')")
+                conn.commit()
+                smap['phase1_idx_v1'] = '1'
 
             roots_by_id = {}
             for d in roots:
@@ -8502,6 +8549,43 @@ class PhotoShelfWindow(QMainWindow):
     def active_files(self):
         return [f for f in self.files_by_id.values() if not f['trashed']]
 
+    def _query_files_sql(self, where_sql, params=(), order_sql='dateTaken DESC'):
+        '''Phase 1: Direct SQLite query for any view (Albums, Tags, Places, Favourites, Docs, Trash)
+        so older items outside the 6-month RAM window load instantly on demand.'''
+        with get_db() as conn:
+            conn.row_factory = None
+            cur = conn.execute(f'SELECT * FROM files WHERE {where_sql} ORDER BY {order_sql}', tuple(params))
+            col_names = [d[0] for d in cur.description]
+            col_idx = {c: i for i, c in enumerate(col_names)}
+            idx_id = col_idx['id']
+            idx_fav = col_idx.get('fav')
+            idx_tr = col_idx.get('trashed')
+            idx_tags = col_idx.get('tags')
+            idx_albs = col_idx.get('albums')
+            n_cols = len(col_names)
+            rows = cur.fetchall()
+        out = []
+        for row in rows:
+            fid = row[idx_id]
+            existing = self.files_by_id.get(fid)
+            if existing is not None:
+                out.append(existing)
+                continue
+            d = {col_names[j]: row[j] for j in range(n_cols)}
+            if idx_fav is not None:
+                d['fav'] = bool(row[idx_fav])
+            if idx_tr is not None:
+                d['trashed'] = bool(row[idx_tr])
+            if idx_tags is not None:
+                tv = row[idx_tags]
+                d['tags'] = [] if (not tv or tv == '[]') else parse_json_list(tv)
+            if idx_albs is not None:
+                av = row[idx_albs]
+                d['albums'] = [] if (not av or av == '[]') else parse_json_list(av)
+            self.files_by_id[fid] = d
+            out.append(d)
+        return out
+
     def people_names_for_file(self, file_id):
         names = []
         seen = set()
@@ -8846,9 +8930,8 @@ class PhotoShelfWindow(QMainWindow):
 
         if is_grid:
             self.stack.setCurrentIndex(0)
-            base = self.active_files()
             if v == 'timeline':
-                base = [f for f in base if HIDDEN_ALBUM_ID not in f['albums']]
+                base = [f for f in self.active_files() if HIDDEN_ALBUM_ID not in f['albums']]
                 self.lbl_view_title.setText('Timeline')
             elif v == 'catDetail':
                 cat = self.active_category
@@ -8864,22 +8947,25 @@ class PhotoShelfWindow(QMainWindow):
                     bm.clicked.connect(lambda _=False, m=mk: self._set_cat_match_mode(m))
                     self.hdr_actions.addWidget(bm)
             elif v == 'favourites':
-                base = [f for f in base if f['fav']]
+                base = self._query_files_sql('trashed = 0 AND fav = 1')
                 self.lbl_view_title.setText('Favourites')
             elif v == 'documents':
                 self.lbl_view_title.setText('Docs & PDFs')
                 if self.doc_filter == 'pdf':
-                    base = [f for f in base if f['type'] == 'pdf']
+                    base = self._query_files_sql("trashed = 0 AND type = 'pdf'")
                 elif self.doc_filter == 'id':
-                    base = [f for f in base if 'id_document' in f['tags']]
+                    base = self._query_files_sql("trashed = 0 AND id IN (SELECT fileId FROM file_tags WHERE tag = 'id_document')")
                 elif self.doc_filter == 'screenshot':
-                    base = [f for f in base if 'screenshot' in f['tags']]
+                    base = self._query_files_sql("trashed = 0 AND id IN (SELECT fileId FROM file_tags WHERE tag = 'screenshot')")
                 elif self.doc_filter == 'ocr':
-                    base = [f for f in base if (f.get('ocrText') or '').strip()]
+                    base = self._query_files_sql("trashed = 0 AND COALESCE(ocrText, '') != ''")
                 elif self.doc_filter == 'doc':
-                    base = [f for f in base if 'document' in f['tags'] and f['type'] != 'pdf']
+                    base = self._query_files_sql("trashed = 0 AND type != 'pdf' AND id IN (SELECT fileId FROM file_tags WHERE tag = 'document')")
                 else:
-                    base = [f for f in base if f['type'] == 'pdf' or any(t in ('document', 'id_document', 'screenshot', 'pdf') for t in f['tags']) or (f.get('ocrText') or '').strip()]
+                    base = self._query_files_sql(
+                        "trashed = 0 AND (type = 'pdf' OR COALESCE(ocrText, '') != '' "
+                        "OR id IN (SELECT fileId FROM file_tags WHERE tag IN ('document', 'id_document', 'screenshot', 'pdf')))"
+                    )
                 for dk, dlbl in [('all', 'All'), ('pdf', 'PDFs'), ('doc', 'Docs'), ('id', 'ID Docs'), ('screenshot', 'Screenshots'), ('ocr', 'Has Text')]:
                     bd = QPushButton(dlbl)
                     bd.setObjectName('chipBtn')
@@ -8920,7 +9006,10 @@ class PhotoShelfWindow(QMainWindow):
                 alb = self.albums_by_id.get(self.active_album_id)
                 if not alb:
                     return self.set_view('albums')
-                base = [f for f in base if self.active_album_id in f['albums']]
+                base = self._query_files_sql(
+                    'trashed = 0 AND id IN (SELECT fileId FROM file_albums WHERE albumId = ?)',
+                    (self.active_album_id,)
+                )
                 self.lbl_view_title.setText(alb['name'])
                 for lbl, fn, obj in [
                     ('← Albums', lambda: self.set_view('albums'), ''),
@@ -8934,7 +9023,10 @@ class PhotoShelfWindow(QMainWindow):
                     b.clicked.connect(fn)
                     self.hdr_actions.addWidget(b)
             elif v == 'tagDetail':
-                base = [f for f in base if self.active_tag in f['tags']]
+                base = self._query_files_sql(
+                    'trashed = 0 AND id IN (SELECT fileId FROM file_tags WHERE tag = ?)',
+                    (self.active_tag,)
+                )
                 self.lbl_view_title.setText(f'#{self.active_tag}')
                 b_back = QPushButton('← Tags')
                 b_back.clicked.connect(lambda: self.set_view('tags'))
@@ -8950,23 +9042,17 @@ class PhotoShelfWindow(QMainWindow):
                 if not p:
                     return self.set_view('people')
                 if is_ignored_p:
-                    fids = {
-                        self.ignored_faces_by_id[fid]['fileId']
-                        for fid in self.ignored_faces_by_person.get(pid, ())
-                        if fid in self.ignored_faces_by_id
-                    }
                     self.lbl_view_title.setText(f'{p["name"]} (Ignored)')
                     p_btns = [
                         ('← Ignored People', lambda: self._back_to_people('ignored'), ''),
                         ('Restore Person', lambda: self._restore_people([pid]), 'primaryBtn'),
                         ('Rename', lambda: self._rename_person(pid), ''),
                     ]
+                    base = self._query_files_sql(
+                        'trashed = 0 AND id IN (SELECT DISTINCT fileId FROM faces WHERE personId = ?)',
+                        (pid,)
+                    )
                 else:
-                    fids = {
-                        self.faces_by_id[fid]['fileId']
-                        for fid in self.faces_by_person.get(pid, ())
-                        if fid in self.faces_by_id
-                    }
                     self.lbl_view_title.setText(p['name'])
                     p_btns = [
                         ('← People', lambda: self.set_view('people'), ''),
@@ -8975,7 +9061,10 @@ class PhotoShelfWindow(QMainWindow):
                         ('Merge Into...', lambda: self._open_merge_into_dialog([pid]), 'tonalBtn'),
                         ('Ignore Cluster', lambda: self._ignore_people([pid]), 'dangerBtn'),
                     ]
-                base = [f for f in base if f['id'] in fids]
+                    base = self._query_files_sql(
+                        'trashed = 0 AND id IN (SELECT DISTINCT fileId FROM faces WHERE personId = ? AND ignored = 0)',
+                        (pid,)
+                    )
                 for lbl, fn, obj in p_btns:
                     b = QPushButton(lbl)
                     if obj:
@@ -8985,15 +9074,21 @@ class PhotoShelfWindow(QMainWindow):
             elif v == 'placeDetail':
                 k = self.active_place_key
                 if self.place_group_by == 'country':
-                    base = [f for f in base if (country_full_name(f.get('placeCountry') or '') or 'Unknown') == k]
+                    base = [
+                        f for f in self._query_files_sql("trashed = 0 AND COALESCE(placeCountry, '') != ''")
+                        if (country_full_name(f.get('placeCountry') or '') or 'Unknown') == k
+                    ]
                 elif self.place_group_by == 'state':
                     def _st_key(f):
                         st_nm = f.get('placeState') or ''
                         cn = country_full_name(f.get('placeCountry') or '')
                         return f'{st_nm}, {cn}' if (st_nm and cn) else (st_nm or cn or 'Unknown')
-                    base = [f for f in base if _st_key(f) == k]
+                    base = [
+                        f for f in self._query_files_sql("trashed = 0 AND (COALESCE(placeState, '') != '' OR COALESCE(placeCountry, '') != '')")
+                        if _st_key(f) == k
+                    ]
                 else:
-                    base = [f for f in base if f.get('placeCity') == k]
+                    base = self._query_files_sql('trashed = 0 AND placeCity = ?', (k,))
                 self.lbl_view_title.setText(f'📍 {k}')
                 b_back = QPushButton('← Places')
                 b_back.clicked.connect(lambda: self.set_view('places'))
@@ -9111,24 +9206,15 @@ class PhotoShelfWindow(QMainWindow):
         return sorted(cats)
 
     def _photos_for_category(self, cat, match_mode='any'):
-        pids = {pid for pid, p in self.people_by_id.items() if cat in p.get('categories', [])}
+        pids = [pid for pid, p in self.people_by_id.items() if cat in p.get('categories', [])]
         if not pids:
             return []
-        file_people = {}
-        for fc in self.faces_by_id.values():
-            if fc.get('personId') in pids:
-                file_people.setdefault(fc['fileId'], set()).add(fc['personId'])
-        out = []
-        for fid, pset in file_people.items():
-            rec = self.files_by_id.get(fid)
-            if not rec or rec['trashed']:
-                continue
-            if match_mode == 'two' and len(pset) < 2:
-                continue
-            if match_mode == 'all' and len(pset) < len(pids):
-                continue
-            out.append(rec)
-        return out
+        qm = ','.join('?' for _ in pids)
+        min_cnt = len(pids) if match_mode == 'all' else (2 if match_mode == 'two' else 1)
+        return self._query_files_sql(
+            f'trashed = 0 AND id IN (SELECT fileId FROM faces WHERE ignored = 0 AND personId IN ({qm}) GROUP BY fileId HAVING COUNT(DISTINCT personId) >= ?)',
+            tuple(pids) + (min_cnt,)
+        )
 
     def _render_albums_page(self):
         self.lbl_view_title.setText('Albums')
@@ -9192,15 +9278,23 @@ class PhotoShelfWindow(QMainWindow):
             self.page_layout.addStretch(1)
             return
 
-        active = self.active_files()
+        alb_fids = {}
+        with get_db() as conn:
+            for r in conn.execute('''
+                SELECT fa.albumId, fa.fileId
+                FROM file_albums fa
+                JOIN files f ON f.id = fa.fileId AND f.trashed = 0
+                ORDER BY f.dateTaken DESC
+            ''').fetchall():
+                alb_fids.setdefault(r['albumId'], []).append(r['fileId'])
         specs = []
         for alb in sorted(self.albums_by_id.values(), key=lambda a: (1 if a['albumId'] == HIDDEN_ALBUM_ID else 0, a['name'].lower())):
-            photos = [f for f in active if alb['albumId'] in f['albums']]
+            fids = alb_fids.get(alb['albumId'], [])
             title = f'🔒 {alb["name"]}' if alb['albumId'] == HIDDEN_ALBUM_ID else alb['name']
             specs.append((
                 title,
-                f'{fmt_num(len(photos))} photo(s)',
-                [f['id'] for f in photos[:4]],
+                f'{fmt_num(len(fids))} photo(s)',
+                fids[:4],
                 lambda aid=alb['albumId']: self.set_view('albumDetail', album_id=aid)
             ))
         self._add_collage_card_grid(specs)
@@ -9219,9 +9313,14 @@ class PhotoShelfWindow(QMainWindow):
         self.hdr_actions.addWidget(b_scan_things)
 
         by_tag = {}
-        for f in self.active_files():
-            for t in f['tags']:
-                by_tag.setdefault(t, []).append(f['id'])
+        with get_db() as conn:
+            for r in conn.execute('''
+                SELECT ft.tag, ft.fileId
+                FROM file_tags ft
+                JOIN files f ON f.id = ft.fileId AND f.trashed = 0
+                ORDER BY f.dateTaken DESC
+            ''').fetchall():
+                by_tag.setdefault(r['tag'], []).append(r['fileId'])
         self.lbl_view_sub.setText(f'{fmt_num(len(by_tag))} tag(s) · Manual + Auto-detected Things')
 
         if not by_tag:
@@ -10956,7 +11055,7 @@ class PhotoShelfWindow(QMainWindow):
         self.page_layout.addStretch(1)
 
     def _render_trash_page(self):
-        trashed = [f for f in self.files_by_id.values() if f['trashed']]
+        trashed = self._query_files_sql('trashed = 1')
         self.lbl_view_title.setText('Trash (_Trash)')
         self.lbl_view_sub.setText(f'{fmt_num(len(trashed))} item(s)')
 
@@ -12229,26 +12328,24 @@ class PhotoShelfWindow(QMainWindow):
         every_yr = bool(da.get('everyYear', 1))
         yf, yt = int(da.get('yearFrom') or 0), int(da.get('yearTo') or 0)
         excl = da.get('excludedIds') or set()
-        s_md = (sm, sd)
-        e_md = (em, ed)
+        s_md = sm * 100 + sd
+        e_md = em * 100 + ed
         wraps = s_md > e_md
-        out = []
-        for f in self.active_files():
-            if f['id'] in excl:
-                continue
-            ts = f.get('dateTaken')
-            if not ts:
-                continue
-            try:
-                dt = datetime.fromtimestamp(ts / 1000.0)
-            except Exception:
-                continue
-            if not every_yr and yf and yt and not (yf <= dt.year <= yt):
-                continue
-            md = (dt.month, dt.day)
-            if (not wraps and s_md <= md <= e_md) or (wraps and (md >= s_md or md <= e_md)):
-                out.append(f)
-        return out
+        clauses = ['trashed = 0', 'mmdd > 0']
+        params = []
+        if not wraps:
+            clauses.append('mmdd >= ? AND mmdd <= ?')
+            params.extend([s_md, e_md])
+        else:
+            clauses.append('(mmdd >= ? OR mmdd <= ?)')
+            params.extend([s_md, e_md])
+        if not every_yr and yf and yt:
+            clauses.append('yr >= ? AND yr <= ?')
+            params.extend([yf, yt])
+        rows = self._query_files_sql(' AND '.join(clauses), params)
+        if excl:
+            rows = [f for f in rows if f['id'] not in excl]
+        return rows
 
     def _create_date_album_prompt(self):
         dlg = DateAlbumDialog(parent=self)
@@ -12381,6 +12478,10 @@ class PhotoShelfWindow(QMainWindow):
         with get_db() as conn:
             if updates:
                 conn.executemany('UPDATE files SET albums = ? WHERE id = ?', updates)
+            conn.executemany('DELETE FROM file_albums WHERE fileId = ?', [(r['id'],) for r in recs])
+            fa_ins = [(r['id'], aid) for r in recs for aid in r['albums']]
+            if fa_ins:
+                conn.executemany('INSERT OR IGNORE INTO file_albums (fileId, albumId) VALUES (?, ?)', fa_ins)
             conn.execute('DELETE FROM albums WHERE albumId = ?', (album_id,))
         self.albums_by_id.pop(album_id, None)
         self.set_view('albums')
@@ -12464,6 +12565,10 @@ class PhotoShelfWindow(QMainWindow):
             updates.append((json.dumps(r['tags']), r['id']))
         with get_db() as conn:
             conn.executemany('UPDATE files SET tags = ? WHERE id = ?', updates)
+            conn.executemany('DELETE FROM file_tags WHERE fileId = ?', [(r['id'],) for r in recs])
+            ft_ins = [(r['id'], tg) for r in recs for tg in r['tags']]
+            if ft_ins:
+                conn.executemany('INSERT OR IGNORE INTO file_tags (fileId, tag) VALUES (?, ?)', ft_ins)
         self._refresh_nav_badges()
         self.statusBar().showMessage(f'Updated tags for {fmt_num(len(recs))} item(s).', 3500)
 
