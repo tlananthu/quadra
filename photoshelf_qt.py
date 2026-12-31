@@ -176,7 +176,7 @@ except ImportError:
     pdfium = None
     HAS_PDFIUM = False
 
-APP_VERSION = 'v45 Qt'
+APP_VERSION = 'v46 Qt'
 IMAGE_EXTS = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif', 'tif', 'tiff'}
 VIDEO_EXTS = {'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', '3gp', 'mts', 'm2ts'}
 PDF_EXTS = {'pdf'}
@@ -2144,6 +2144,139 @@ class TimelineWindowWorker(QThread):
                 fetched[row[idx_id]] = d
             if not self._cancel:
                 self.loaded_window.emit(fetched, self.ym_pairs)
+        finally:
+            conn.close()
+
+
+class PersonFacesLoadWorker(QThread):
+    '''Background worker for People right panel: hydrates files from SQLite, computes cosine match
+    scores from embeddings, and pre-computes date group headers off the UI thread.'''
+    loaded = Signal(str, bool, dict, dict, list, bool)  # pid, is_ignored, new_files, scores_map, ordered_fids, reset_scroll
+
+    def __init__(self, pid, is_ignored, existing_file_ids, reset_scroll=True):
+        super().__init__()
+        self.pid = pid
+        self.is_ignored = bool(is_ignored)
+        self.existing_file_ids = set(existing_file_ids)
+        self.reset_scroll = bool(reset_scroll)
+        self._cancel = False
+
+    def cancel(self):
+        self._cancel = True
+
+    def run(self):
+        conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+        conn.execute('PRAGMA journal_mode=WAL;')
+        conn.execute('PRAGMA synchronous=NORMAL;')
+        conn.execute('PRAGMA cache_size=-65536;')
+        conn.execute('PRAGMA temp_store=MEMORY;')
+        try:
+            if self._cancel:
+                return
+            # 1. Fetch all non-trashed files for this person
+            if self.is_ignored:
+                cur = conn.execute(
+                    'SELECT * FROM files WHERE trashed = 0 AND id IN (SELECT DISTINCT fileId FROM faces WHERE personId = ?)',
+                    (self.pid,)
+                )
+            else:
+                cur = conn.execute(
+                    'SELECT * FROM files WHERE trashed = 0 AND id IN (SELECT DISTINCT fileId FROM faces WHERE personId = ? AND ignored = 0)',
+                    (self.pid,)
+                )
+            col_names = [d[0] for d in cur.description]
+            col_idx = {c: i for i, c in enumerate(col_names)}
+            idx_id = col_idx['id']
+            idx_fav = col_idx.get('fav')
+            idx_tr = col_idx.get('trashed')
+            idx_tags = col_idx.get('tags')
+            idx_albs = col_idx.get('albums')
+            idx_dt = col_idx.get('dateTaken')
+            n_cols = len(col_names)
+
+            new_files = {}
+            file_dates = {}
+            for row in cur.fetchall():
+                if self._cancel:
+                    return
+                fid = row[idx_id]
+                file_dates[fid] = int(row[idx_dt] or 0) if idx_dt is not None else 0
+                if fid in self.existing_file_ids:
+                    continue
+                d = {col_names[j]: row[j] for j in range(n_cols)}
+                if idx_fav is not None:
+                    d['fav'] = bool(row[idx_fav])
+                if idx_tr is not None:
+                    d['trashed'] = bool(row[idx_tr])
+                if idx_tags is not None:
+                    tv = row[idx_tags]
+                    d['tags'] = [] if (not tv or tv == '[]') else parse_json_list(tv)
+                if idx_albs is not None:
+                    av = row[idx_albs]
+                    d['albums'] = [] if (not av or av == '[]') else parse_json_list(av)
+                new_files[fid] = d
+
+            if self._cancel:
+                return
+
+            # 2. Fetch faces & embeddings for this person and compute cosine match scores off the UI thread
+            ign_clause = '' if self.is_ignored else ' AND ignored = 0'
+            frows = conn.execute(
+                f'SELECT faceId, fileId, score, COALESCE(confirmed, 1), embedding FROM faces WHERE personId = ?{ign_clause}',
+                (self.pid,)
+            ).fetchall()
+
+            valid_faces = []
+            vecs = {}
+            conf_vecs = []
+            for face_id, file_id, sc, conf, emb_raw in frows:
+                if self._cancel:
+                    return
+                if file_id not in file_dates:
+                    continue
+                base_sc = float(sc or 0.5)
+                valid_faces.append((face_id, file_id, base_sc, bool(conf)))
+                if emb_raw and np is not None:
+                    try:
+                        v = np.array(json.loads(emb_raw), dtype=np.float32)
+                        nrm = float(np.linalg.norm(v))
+                        if nrm > 0:
+                            vn = v / nrm
+                            vecs[face_id] = vn
+                            if conf:
+                                conf_vecs.append(vn)
+                    except Exception:
+                        pass
+
+            scores_map = {}
+            if valid_faces and np is not None and vecs:
+                ref_vecs = conf_vecs if conf_vecs else list(vecs.values())
+                cent = np.mean(ref_vecs, axis=0)
+                cn = float(np.linalg.norm(cent))
+                if cn > 0:
+                    cent = cent / cn
+                for face_id, _file_id, base_sc, _conf in valid_faces:
+                    v = vecs.get(face_id)
+                    if v is not None:
+                        sim = float(np.dot(v, cent))
+                        scores_map[face_id] = max(0.0, min(1.0, sim))
+                    else:
+                        scores_map[face_id] = base_sc
+            else:
+                for face_id, _file_id, base_sc, _conf in valid_faces:
+                    scores_map[face_id] = base_sc
+
+            if self._cancel:
+                return
+
+            # 3. Sort descending by dateTaken (newest first), tie-broken by matchScore then faceId
+            valid_faces.sort(
+                key=lambda x: (-file_dates.get(x[1], 0), -round(scores_map.get(x[0], 0.5), 6), x[0])
+            )
+            ordered_fids = [x[0] for x in valid_faces]
+
+            if not self._cancel:
+                self.loaded.emit(self.pid, self.is_ignored, new_files, scores_map, ordered_fids, self.reset_scroll)
         finally:
             conn.close()
 
@@ -4790,6 +4923,10 @@ class PeopleFacesView(QAbstractScrollArea):
         self._rows = []
         self._row_ys = []
         self._total_h = 0
+        self._cached_date_groups = []
+        self._groups_dirty = True
+        self._loading_msg = ''
+        self._last_layout_vp_w = -1
         self._cols = 4
         self._cell = 156
         self._gap = 10
@@ -4841,9 +4978,23 @@ class PeopleFacesView(QAbstractScrollArea):
         self._drag_active = False
         self._drag_base_sel = set()
 
+    def set_loading(self, person_name):
+        self._reset_drag_state()
+        self.person_name = person_name or ''
+        self._loading_msg = f'Loading photos for {self.person_name}...' if self.person_name else 'Loading...'
+        self.items = []
+        self._cached_date_groups = []
+        self._groups_dirty = False
+        self._rows = []
+        self._row_ys = []
+        self._total_h = 0
+        self.verticalScrollBar().setRange(0, 0)
+        self.viewport().update()
+
     def set_data(self, person_name, all_items, is_ignored=False, reset_scroll=True, suggestions_only=False):
         prev = self.verticalScrollBar().value()
         self._reset_drag_state()
+        self._loading_msg = ''
         self.person_name = person_name or ''
         self.is_ignored_person = bool(is_ignored)
         self.suggestions_only_mode = bool(suggestions_only) and (not self.is_ignored_person)
@@ -4853,6 +5004,7 @@ class PeopleFacesView(QAbstractScrollArea):
         if not self.selected_face_ids:
             self.last_sel_idx = -1
         self._hover_key = None
+        self._groups_dirty = True
         self._rebuild_layout()
         sb = self.verticalScrollBar()
         sb.setValue(0 if reset_scroll else min(prev, sb.maximum()))
@@ -4901,32 +5053,36 @@ class PeopleFacesView(QAbstractScrollArea):
             rows.append({'type': 'header', 'y': y, 'h': 28, 'label': hdr_lbl, 'amber': hdr_amber})
             y += 32
 
-            # Group contiguous date-sorted items by exact date (descending)
-            date_groups = []
-            cur_key = None
-            cur_lbl = None
-            cur_start = 0
-            for idx, it in enumerate(self.items):
-                ts_ms = (it.get('file') or {}).get('dateTaken')
-                if ts_ms:
-                    try:
-                        dt = datetime.fromtimestamp(ts_ms / 1000.0)
-                        dk = dt.strftime('%Y-%m-%d')
-                        dlbl = dt.strftime('%a, %d %b %Y')
-                    except Exception:
+            if self._groups_dirty:
+                # Compute date groups once per set_data (never re-computed on resize/show)
+                date_groups = []
+                cur_key = None
+                cur_lbl = None
+                cur_start = 0
+                fromtimestamp = datetime.fromtimestamp
+                for idx, it in enumerate(self.items):
+                    ts_ms = (it.get('file') or {}).get('dateTaken')
+                    if ts_ms:
+                        try:
+                            dt = fromtimestamp(ts_ms / 1000.0)
+                            dk = dt.strftime('%Y-%m-%d')
+                            dlbl = dt.strftime('%a, %d %b %Y')
+                        except Exception:
+                            dk, dlbl = '0000-00-00', 'Unknown Date'
+                    else:
                         dk, dlbl = '0000-00-00', 'Unknown Date'
-                else:
-                    dk, dlbl = '0000-00-00', 'Unknown Date'
-                if dk != cur_key:
-                    if cur_key is not None:
-                        date_groups.append((cur_lbl, cur_start, idx))
-                    cur_key = dk
-                    cur_lbl = dlbl
-                    cur_start = idx
-            if cur_key is not None:
-                date_groups.append((cur_lbl, cur_start, len(self.items)))
+                    if dk != cur_key:
+                        if cur_key is not None:
+                            date_groups.append((cur_lbl, cur_start, idx))
+                        cur_key = dk
+                        cur_lbl = dlbl
+                        cur_start = idx
+                if cur_key is not None:
+                    date_groups.append((cur_lbl, cur_start, len(self.items)))
+                self._cached_date_groups = date_groups
+                self._groups_dirty = False
 
-            for dlbl, g_start, g_end in date_groups:
+            for dlbl, g_start, g_end in self._cached_date_groups:
                 cnt = g_end - g_start
                 rows.append({
                     'type': 'header', 'y': y, 'h': 28,
@@ -4952,8 +5108,11 @@ class PeopleFacesView(QAbstractScrollArea):
 
     def showEvent(self, event):
         super().showEvent(event)
-        self._rebuild_layout()
-        self.viewport().update()
+        vp_w = self.viewport().width()
+        if self.items and (not self._rows or vp_w != self._last_layout_vp_w):
+            self._last_layout_vp_w = vp_w
+            self._rebuild_layout()
+            self.viewport().update()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -5035,7 +5194,10 @@ class PeopleFacesView(QAbstractScrollArea):
 
         if not self.items:
             p.setPen(sub_col)
-            msg = 'Select a person on the left to review their face thumbnails.' if not self.person_name else 'No face thumbnails for this person.'
+            if self._loading_msg:
+                msg = self._loading_msg
+            else:
+                msg = 'Select a person on the left to review their face thumbnails.' if not self.person_name else 'No face thumbnails for this person.'
             p.drawText(QRect(0, 0, vp_w, vp_h), Qt.AlignmentFlag.AlignCenter, msg)
             p.end()
             return
@@ -8075,6 +8237,8 @@ class PhotoShelfWindow(QMainWindow):
         self._loaded_yms = set()
         self._loading_yms = set()
         self._window_worker = None
+        self._person_load_worker = None
+        self._trashed_ids_cache = None
         self.active_category = None
         self.cat_match_mode = 'any'
         self.people_filter = 'all'
@@ -9257,8 +9421,10 @@ class PhotoShelfWindow(QMainWindow):
         return names
 
     def _trashed_file_ids_sql(self):
-        with get_db() as conn:
-            return {r[0] for r in conn.execute('SELECT id FROM files WHERE trashed = 1').fetchall()}
+        if self._trashed_ids_cache is None:
+            with get_db() as conn:
+                self._trashed_ids_cache = {r[0] for r in conn.execute('SELECT id FROM files WHERE trashed = 1').fetchall()}
+        return self._trashed_ids_cache
 
     def _count_people_with_media(self, ignored=False):
         pmap = self.ignored_people_by_id if ignored else self.people_by_id
@@ -10307,17 +10473,18 @@ class PhotoShelfWindow(QMainWindow):
         unticking/removing a face never reorganizes the remaining stack.'''
         fby_p = self.ignored_faces_by_person if is_ignored else self.faces_by_person
         fmap = self.ignored_faces_by_id if is_ignored else self.faces_by_id
-        # Hydrate all non-trashed photos for this person from SQLite so older photos load & scroll immediately
-        if is_ignored:
-            self._query_files_sql(
-                'trashed = 0 AND id IN (SELECT DISTINCT fileId FROM faces WHERE personId = ?)',
-                (pid,)
-            )
-        else:
-            self._query_files_sql(
-                'trashed = 0 AND id IN (SELECT DISTINCT fileId FROM faces WHERE personId = ? AND ignored = 0)',
-                (pid,)
-            )
+        lock = self._people_face_lock
+        if not (preserve_order and lock and lock['pid'] == pid and lock['is_ignored'] == is_ignored):
+            if is_ignored:
+                self._query_files_sql(
+                    'trashed = 0 AND id IN (SELECT DISTINCT fileId FROM faces WHERE personId = ?)',
+                    (pid,)
+                )
+            else:
+                self._query_files_sql(
+                    'trashed = 0 AND id IN (SELECT DISTINCT fileId FROM faces WHERE personId = ? AND ignored = 0)',
+                    (pid,)
+                )
         by_fid = {}
         for fid in fby_p.get(pid, ()):
             fc = fmap.get(fid)
@@ -10518,6 +10685,35 @@ class PhotoShelfWindow(QMainWindow):
             self.people_faces_view.set_data('', [], is_ignored=False, reset_scroll=True, suggestions_only=False)
             return
 
+        lock = self._people_face_lock
+        has_warm_lock = bool(lock and lock['pid'] == pid and lock['is_ignored'] == is_ign)
+        if not has_warm_lock:
+            # Show person header immediately & load SQLite files + embeddings on a background thread
+            fby_p = self.ignored_faces_by_person if is_ign else self.faces_by_person
+            fmap = self.ignored_faces_by_id if is_ign else self.faces_by_id
+            cov_id = p.get('coverFaceId')
+            cov_path = ''
+            if cov_id and cov_id in fmap:
+                cov_path = face_thumb_path_for(cov_id, fmap[cov_id].get('thumbPath') or '')
+            elif fby_p.get(pid):
+                first_fid = fby_p[pid][0]
+                if first_fid in fmap:
+                    cov_path = face_thumb_path_for(first_fid, fmap[first_fid].get('thumbPath') or '')
+            self.lbl_pr_avatar.setPixmap(make_circle_avatar(cov_path, 78))
+            self.lbl_pr_name.setText(f'{p["name"]} (Ignored)' if is_ign else p['name'])
+            self.lbl_pr_sub.setText('Loading photos & date groups...')
+            self.people_sug_toggle_wrap.setVisible(False)
+            self.people_faces_view.set_loading(p['name'])
+
+            if self._person_load_worker is not None and self._person_load_worker.isRunning():
+                self._person_load_worker.cancel()
+            self._person_load_worker = PersonFacesLoadWorker(
+                pid, is_ign, self.files_by_id.keys(), reset_scroll=reset_scroll
+            )
+            self._person_load_worker.loaded.connect(self._on_person_faces_loaded_async)
+            self._person_load_worker.start()
+            return
+
         all_items = self._build_right_face_items(pid, is_ignored=is_ign)
         self._people_right_all_items = all_items
         sug_items = [it for it in all_items if not it.get('confirmed', True)]
@@ -10567,6 +10763,23 @@ class PhotoShelfWindow(QMainWindow):
             p['name'], display_items, is_ignored=is_ign, reset_scroll=reset_scroll, suggestions_only=show_sug_only
         )
         self._rebuild_people_right_header_buttons(pid, is_ign, all_items)
+
+    @Slot(str, bool, dict, dict, list, bool)
+    def _on_person_faces_loaded_async(self, pid, is_ign, new_files, scores_map, ordered_fids, reset_scroll):
+        if new_files:
+            for fid, rec in new_files.items():
+                if fid not in self.files_by_id:
+                    self.files_by_id[fid] = rec
+        # Ignore stale background results if user already clicked a different person
+        if self.current_view != 'people' or self.selected_people_pid != pid:
+            return
+        self._people_face_lock = {
+            'pid': pid,
+            'is_ignored': is_ign,
+            'order': list(ordered_fids),
+            'scores': dict(scores_map),
+        }
+        self._render_people_right_panel(pid, reset_scroll=reset_scroll)
 
     def _toggle_people_zoom_mode(self):
         self.people_zoom_to_faces = not self.people_zoom_to_faces
