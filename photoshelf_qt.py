@@ -176,7 +176,7 @@ except ImportError:
     pdfium = None
     HAS_PDFIUM = False
 
-APP_VERSION = 'v43 Qt'
+APP_VERSION = 'v44 Qt'
 IMAGE_EXTS = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif', 'tif', 'tiff'}
 VIDEO_EXTS = {'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', '3gp', 'mts', 'm2ts'}
 PDF_EXTS = {'pdf'}
@@ -4912,6 +4912,11 @@ class PeopleFacesView(QAbstractScrollArea):
         sb.setPageStep(self.viewport().height())
         sb.setSingleStep(48)
 
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._rebuild_layout()
+        self.viewport().update()
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self._resize_timer.start()
@@ -9213,11 +9218,15 @@ class PhotoShelfWindow(QMainWindow):
                 names.append(self.people_by_id[fc['personId']]['name'])
         return names
 
+    def _trashed_file_ids_sql(self):
+        with get_db() as conn:
+            return {r[0] for r in conn.execute('SELECT id FROM files WHERE trashed = 1').fetchall()}
+
     def _count_people_with_media(self, ignored=False):
         pmap = self.ignored_people_by_id if ignored else self.people_by_id
         fby_p = self.ignored_faces_by_person if ignored else self.faces_by_person
         fmap = self.ignored_faces_by_id if ignored else self.faces_by_id
-        files = self.files_by_id
+        trashed_ids = self._trashed_file_ids_sql()
         cnt = 0
         for pid in pmap:
             fids = fby_p.get(pid)
@@ -9225,18 +9234,16 @@ class PhotoShelfWindow(QMainWindow):
                 continue
             for fid in fids:
                 fc = fmap.get(fid)
-                if fc:
-                    rec = files.get(fc['fileId'])
-                    if rec and not rec['trashed']:
-                        cnt += 1
-                        break
+                if fc and fc['fileId'] not in trashed_ids:
+                    cnt += 1
+                    break
         return cnt
 
     def _build_people_entries(self, ignored=False, with_centroids=False):
         pmap = self.ignored_people_by_id if ignored else self.people_by_id
         fby_p = self.ignored_faces_by_person if ignored else self.faces_by_person
         fmap = self.ignored_faces_by_id if ignored else self.faces_by_id
-        files = self.files_by_id
+        trashed_ids = self._trashed_file_ids_sql()
 
         entries = []
         for pid, p in pmap.items():
@@ -9252,8 +9259,7 @@ class PhotoShelfWindow(QMainWindow):
                 if not fc:
                     continue
                 file_id = fc['fileId']
-                rec = files.get(file_id)
-                if not rec or rec['trashed']:
+                if file_id in trashed_ids:
                     continue
                 flist.append(fc)
                 seen_files.add(file_id)
@@ -10263,6 +10269,17 @@ class PhotoShelfWindow(QMainWindow):
         unticking/removing a face never reorganizes the remaining stack.'''
         fby_p = self.ignored_faces_by_person if is_ignored else self.faces_by_person
         fmap = self.ignored_faces_by_id if is_ignored else self.faces_by_id
+        # Hydrate all non-trashed photos for this person from SQLite so older photos load & scroll immediately
+        if is_ignored:
+            self._query_files_sql(
+                'trashed = 0 AND id IN (SELECT DISTINCT fileId FROM faces WHERE personId = ?)',
+                (pid,)
+            )
+        else:
+            self._query_files_sql(
+                'trashed = 0 AND id IN (SELECT DISTINCT fileId FROM faces WHERE personId = ? AND ignored = 0)',
+                (pid,)
+            )
         by_fid = {}
         for fid in fby_p.get(pid, ()):
             fc = fmap.get(fid)
