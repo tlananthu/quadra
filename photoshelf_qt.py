@@ -176,7 +176,7 @@ except ImportError:
     pdfium = None
     HAS_PDFIUM = False
 
-APP_VERSION = 'v34 Qt'
+APP_VERSION = 'v35 Qt'
 IMAGE_EXTS = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif', 'tif', 'tiff'}
 VIDEO_EXTS = {'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', '3gp', 'mts', 'm2ts'}
 PDF_EXTS = {'pdf'}
@@ -1443,6 +1443,9 @@ def init_db():
             CREATE INDEX IF NOT EXISTS idx_files_trashed ON files(trashed);
             CREATE INDEX IF NOT EXISTS idx_faces_person ON faces(personId);
             CREATE INDEX IF NOT EXISTS idx_faces_file ON faces(fileId);
+            CREATE INDEX IF NOT EXISTS idx_faces_pid_ign_conf ON faces(personId, ignored, confirmed);
+            CREATE INDEX IF NOT EXISTS idx_files_trashed_type ON files(trashed, type);
+            CREATE INDEX IF NOT EXISTS idx_files_trashed_date ON files(trashed, dateTaken DESC);
         ''')
         cols = {r['name'] for r in conn.execute('PRAGMA table_info(files)').fetchall()}
         migrations = [
@@ -1984,9 +1987,13 @@ class ThumbPregenWorker(QThread):
         super().__init__()
         self.gentle_delay = gentle_delay
         self._cancel = False
+        self._pause_until = 0.0
 
     def cancel(self):
         self._cancel = True
+
+    def pause_for(self, seconds=1.8):
+        self._pause_until = max(self._pause_until, time.monotonic() + float(seconds))
 
     def run(self):
         with get_db() as conn:
@@ -2011,6 +2018,10 @@ class ThumbPregenWorker(QThread):
         skipped = 0
         last_emit = 0.0
         for idx, r in enumerate(missing, 1):
+            if self._cancel:
+                break
+            while not self._cancel and time.monotonic() < self._pause_until:
+                time.sleep(0.15)
             if self._cancel:
                 break
             full_path = os.path.normpath(os.path.join(r['rootPath'], r['relPath']))
@@ -3109,7 +3120,31 @@ class GroupedPhotoView(QAbstractScrollArea):
         self.viewport().setMouseTracking(True)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.thumb_cache.ready.connect(lambda _fid: self.viewport().update())
+        self._cached_groups = []
+        self._groups_dirty = True
+        self._repaint_timer = QTimer(self)
+        self._repaint_timer.setSingleShot(True)
+        self._repaint_timer.setInterval(33)
+        self._repaint_timer.timeout.connect(self.viewport().update)
+        self._resize_timer = QTimer(self)
+        self._resize_timer.setSingleShot(True)
+        self._resize_timer.setInterval(90)
+        self._resize_timer.timeout.connect(self._on_debounced_resize)
+        self.thumb_cache.ready.connect(self._schedule_repaint)
+        self.verticalScrollBar().valueChanged.connect(self._on_scroll_activity)
+
+    def _schedule_repaint(self, _fid=None):
+        if not self._repaint_timer.isActive():
+            self._repaint_timer.start()
+
+    def _on_debounced_resize(self):
+        self._rebuild_layout()
+        self.viewport().update()
+
+    def _on_scroll_activity(self, _val=0):
+        pw = getattr(self.parent(), 'pregen_worker', None)
+        if pw is not None and pw.isRunning():
+            pw.pause_for(1.8)
 
     def set_items(self, items, group_by=None, reset_scroll=False):
         prev_scroll = self.verticalScrollBar().value()
@@ -3119,6 +3154,7 @@ class GroupedPhotoView(QAbstractScrollArea):
         self.selected_ids.intersection_update(valid)
         if group_by is not None:
             self.group_by = group_by
+        self._groups_dirty = True
         self._rebuild_layout()
         if reset_scroll:
             self.verticalScrollBar().setValue(0)
@@ -3156,30 +3192,55 @@ class GroupedPhotoView(QAbstractScrollArea):
         except Exception:
             return ('0000', 'Unknown Date')
 
+    def _rebuild_groups(self):
+        groups = OrderedDict()
+        gb = self.group_by
+        fromtimestamp = datetime.fromtimestamp
+        for idx, rec in enumerate(self.items):
+            ts_ms = rec.get('dateTaken')
+            if not ts_ms:
+                gk, glbl = '0000', 'Unknown Date'
+            else:
+                try:
+                    dt = fromtimestamp(ts_ms / 1000.0)
+                    if gb == 'year':
+                        gk = glbl = dt.strftime('%Y')
+                    elif gb == 'day':
+                        gk, glbl = dt.strftime('%Y-%m-%d'), dt.strftime('%a, %d %b %Y')
+                    else:
+                        gk, glbl = dt.strftime('%Y-%m'), dt.strftime('%B %Y')
+                except Exception:
+                    gk, glbl = '0000', 'Unknown Date'
+            g = groups.get(gk)
+            if g is None:
+                g = {'label': glbl, 'indices': [], 'ids': []}
+                groups[gk] = g
+            g['indices'].append(idx)
+            g['ids'].append(rec['id'])
+        self._cached_groups = list(groups.values())
+        self._groups_dirty = False
+
     def _rebuild_layout(self):
+        if self._groups_dirty:
+            self._rebuild_groups()
         vp_w = max(240, self.viewport().width())
         usable_w = vp_w - self._pad * 2
         self._cols = max(2, int((usable_w + self._gap) // (self.tile_size + self._gap)))
         self._cell = int((usable_w - self._gap * (self._cols - 1)) / self._cols)
 
-        groups = OrderedDict()
-        for idx, rec in enumerate(self.items):
-            gk, glbl = self._group_key_label(rec.get('dateTaken'))
-            if gk not in groups:
-                groups[gk] = {'label': glbl, 'indices': [], 'ids': []}
-            groups[gk]['indices'].append(idx)
-            groups[gk]['ids'].append(rec['id'])
-
         rows = []
         y = self._pad
         hdr_h = 34
-        for g in groups.values():
-            rows.append({'type': 'header', 'y': y, 'h': hdr_h, 'label': g['label'], 'count': len(g['indices']), 'ids': g['ids']})
-            y += hdr_h
+        cols = self._cols
+        cell = self._cell
+        gap = self._gap
+        for g in self._cached_groups:
             idxs = g['indices']
-            for i in range(0, len(idxs), self._cols):
-                rows.append({'type': 'tiles', 'y': y, 'h': self._cell, 'indices': idxs[i:i + self._cols]})
-                y += self._cell + self._gap
+            rows.append({'type': 'header', 'y': y, 'h': hdr_h, 'label': g['label'], 'count': len(idxs), 'ids': g['ids']})
+            y += hdr_h
+            for i in range(0, len(idxs), cols):
+                rows.append({'type': 'tiles', 'y': y, 'h': cell, 'indices': idxs[i:i + cols]})
+                y += cell + gap
             y += 10
 
         self._rows = rows
@@ -3199,8 +3260,7 @@ class GroupedPhotoView(QAbstractScrollArea):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self._rebuild_layout()
-        self.viewport().update()
+        self._resize_timer.start()
 
     def wheelEvent(self, event):
         if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
@@ -3283,7 +3343,7 @@ class GroupedPhotoView(QAbstractScrollArea):
                 cnt_txt = f"{fmt_num(row['count'])} item{'s' if row['count'] != 1 else ''}"
                 p.drawText(QRect(vp_w - self._pad - 210, sy, 115, row['h']), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, cnt_txt)
 
-                all_sel = all(fid in self.selected_ids for fid in row['ids'])
+                all_sel = bool(self.selected_ids) and len(self.selected_ids) >= len(row['ids']) and all(fid in self.selected_ids for fid in row['ids'])
                 btn_r = QRect(vp_w - self._pad - 86, sy + 5, 86, 23)
                 p.setBrush(QColor(99, 145, 255, 40) if all_sel else card_bg)
                 p.setPen(QPen(accent if all_sel else QColor('#2a313f'), 1))
@@ -4055,8 +4115,24 @@ class PeopleFacesView(QAbstractScrollArea):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.face_cache.ready.connect(lambda _k: self.viewport().update())
-        self.thumb_cache.ready.connect(lambda _k: self.viewport().update())
+        self._repaint_timer = QTimer(self)
+        self._repaint_timer.setSingleShot(True)
+        self._repaint_timer.setInterval(33)
+        self._repaint_timer.timeout.connect(self.viewport().update)
+        self._resize_timer = QTimer(self)
+        self._resize_timer.setSingleShot(True)
+        self._resize_timer.setInterval(90)
+        self._resize_timer.timeout.connect(self._on_debounced_resize)
+        self.face_cache.ready.connect(self._schedule_repaint)
+        self.thumb_cache.ready.connect(self._schedule_repaint)
+
+    def _schedule_repaint(self, _k=None):
+        if not self._repaint_timer.isActive():
+            self._repaint_timer.start()
+
+    def _on_debounced_resize(self):
+        self._rebuild_layout()
+        self.viewport().update()
 
     def _reset_drag_state(self):
         self._drag_scroll_timer.stop()
@@ -4140,8 +4216,7 @@ class PeopleFacesView(QAbstractScrollArea):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self._rebuild_layout()
-        self.viewport().update()
+        self._resize_timer.start()
 
     def wheelEvent(self, event):
         if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
@@ -7394,7 +7469,11 @@ class PhotoShelfWindow(QMainWindow):
         self.people_list_view.clicked.connect(self._on_people_list_clicked)
         self.people_list_view.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.people_list_view.customContextMenuRequested.connect(self._on_people_list_context_menu)
-        self.face_thumb_cache.ready.connect(lambda _k: self.people_list_view.viewport().update())
+        self._people_list_repaint_timer = QTimer(self)
+        self._people_list_repaint_timer.setSingleShot(True)
+        self._people_list_repaint_timer.setInterval(33)
+        self._people_list_repaint_timer.timeout.connect(self.people_list_view.viewport().update)
+        self.face_thumb_cache.ready.connect(lambda _k: self._people_list_repaint_timer.start() if not self._people_list_repaint_timer.isActive() else None)
         lp_lay.addWidget(self.people_list_view, 1)
 
         # Right Panel: Right-side header with Person info & ALL action buttons + 60 FPS face thumbnails view
@@ -10881,9 +10960,21 @@ class PhotoShelfWindow(QMainWindow):
         menu.exec(self.sources_list.viewport().mapToGlobal(pos))
 
     def _on_zoom_changed(self, val):
-        self.grid_view.set_tile_size(val)
-        self.people_faces_view.set_tile_size(val)
         self.lbl_zoom.setText(f'{val}px')
+        self._pending_zoom_val = val
+        if not hasattr(self, '_zoom_timer'):
+            self._zoom_timer = QTimer(self)
+            self._zoom_timer.setSingleShot(True)
+            self._zoom_timer.setInterval(80)
+            self._zoom_timer.timeout.connect(self._apply_pending_zoom)
+        self._zoom_timer.start()
+
+    def _apply_pending_zoom(self):
+        val = getattr(self, '_pending_zoom_val', 168)
+        if self.current_view == 'people':
+            self.people_faces_view.set_tile_size(val)
+        else:
+            self.grid_view.set_tile_size(val)
 
     def _selected_records(self):
         return self.grid_view.selected_records()
