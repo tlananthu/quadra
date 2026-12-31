@@ -176,7 +176,7 @@ except ImportError:
     pdfium = None
     HAS_PDFIUM = False
 
-APP_VERSION = 'v42 Qt'
+APP_VERSION = 'v43 Qt'
 IMAGE_EXTS = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif', 'tif', 'tiff'}
 VIDEO_EXTS = {'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', '3gp', 'mts', 'm2ts'}
 PDF_EXTS = {'pdf'}
@@ -2745,6 +2745,8 @@ class FaceScanWorker(QThread):
 
             if dets is not None and len(dets) > 0:
                 photo_ymd = ts_ms_to_ymd(r['dateTaken'])
+                # Extract all valid faces in this photo first for Same-Photo Mutual Exclusion
+                photo_faces = []
                 for det in dets:
                     bx, by, bw, bh = int(det[0]), int(det[1]), int(det[2]), int(det[3])
                     score = float(det[-1])
@@ -2759,20 +2761,37 @@ class FaceScanWorker(QThread):
                         feat = feat / nrm
                     except Exception:
                         continue
+                    photo_faces.append((bx, by, bw, bh, score, feat))
 
-                    best_entry = None
-                    best_sim = 0.0
-                    for entry in centroids:
+                # Score all (face, person) pairs & track top-2 scores per face for Ambiguity Margin Guard
+                all_pairs = []
+                face_top2 = {}
+                for fi, (_bx, _by, _bw, _bh, _sc, feat) in enumerate(photo_faces):
+                    sims_here = []
+                    for ei, entry in enumerate(centroids):
                         if photo_ymd is not None and entry[5] is not None and photo_ymd < entry[5]:
                             continue
                         sim_c = float(np.dot(feat, entry[1]))
                         ex_list = entry[3]
                         sim_ex = max((float(np.dot(feat, ex)) for ex in ex_list), default=0.0) if ex_list else 0.0
                         sim = max(sim_c, sim_ex * 0.96)
-                        if sim >= suggest_thr and sim > best_sim:
-                            best_sim = sim
-                            best_entry = entry
+                        if sim >= suggest_thr:
+                            all_pairs.append((sim, fi, ei))
+                            sims_here.append(sim)
+                    sims_here.sort(reverse=True)
+                    face_top2[fi] = (sims_here[0] if len(sims_here) > 0 else 0.0, sims_here[1] if len(sims_here) > 1 else 0.0)
 
+                # Greedy highest-similarity assignment enforcing Same-Photo Mutual Exclusion
+                all_pairs.sort(key=lambda x: x[0], reverse=True)
+                assigned_face = {}
+                used_entry_idxs = set()
+                for sim, fi, ei in all_pairs:
+                    if fi in assigned_face or ei in used_entry_idxs:
+                        continue
+                    assigned_face[fi] = (ei, sim)
+                    used_entry_idxs.add(ei)
+
+                for fi, (bx, by, bw, bh, score, feat) in enumerate(photo_faces):
                     fid_key = f"{r['id']}_{bx}_{by}_{now_ms}"
                     face_id = 'face_' + hashlib.md5(fid_key.encode('utf-8')).hexdigest()[:12]
                     pad = int(max(bw, bh) * 0.28)
@@ -2786,16 +2805,21 @@ class FaceScanWorker(QThread):
                         c_pil.thumbnail((160, 160))
                         c_pil.save(fthumb, 'JPEG', quality=84)
 
-                    if best_entry is None:
+                    match_info = assigned_face.get(fi)
+                    if match_info is None:
                         max_num += 1
                         pid = 'person_' + hashlib.md5(face_id.encode('utf-8')).hexdigest()[:10]
                         new_people_buf.append((pid, f'Person {max_num}', face_id, now_ms))
                         centroids.append([pid, feat.copy(), 1, [feat.copy()], False, None])
                         is_confirmed = 1
                     else:
+                        ei, best_sim = match_info
+                        best_entry = centroids[ei]
                         pid = best_entry[0]
-                        is_confirmed = 1 if best_sim >= confirm_thr else 0
-                        # Only update centroid & exemplars with high-confidence confirmed faces (prevents drift!)
+                        top1, top2 = face_top2.get(fi, (best_sim, 0.0))
+                        ambiguous = (top2 > 0.0) and ((best_sim - top2) < 0.05)
+                        is_confirmed = 1 if (best_sim >= confirm_thr and not ambiguous) else 0
+                        # Only update centroid & exemplars with high-confidence non-ambiguous confirmed faces
                         if is_confirmed:
                             n = best_entry[2]
                             updated_c = (best_entry[1] * n + feat) / (n + 1)
@@ -2883,9 +2907,13 @@ class FaceSuggestWorker(QThread):
 
         # Build multi-exemplar profiles for target people using confirmed faces only
         vecs_by_pid = {}
+        used_pids_by_file = {}
         candidates = []
         for fc in faces:
             pid = fc['personId']
+            file_id = fc['fileId']
+            if pid and pid in named_pids:
+                used_pids_by_file.setdefault(file_id, set()).add(pid)
             try:
                 v = np.array(json.loads(fc['embedding']), dtype=np.float32)
                 nrm = float(np.linalg.norm(v))
@@ -2898,7 +2926,7 @@ class FaceSuggestWorker(QThread):
                 vecs_by_pid.setdefault(pid, []).append(v)
             elif pid in unnamed_pids or pid is None:
                 rej = set(parse_json_list(fc['rejectedPids']))
-                candidates.append((fc['faceId'], pid, v, rej, ts_ms_to_ymd(fc['dateTaken'])))
+                candidates.append((fc['faceId'], file_id, pid, v, rej, ts_ms_to_ymd(fc['dateTaken'])))
 
         profiles = []
         for pid in target_set:
@@ -2924,13 +2952,14 @@ class FaceSuggestWorker(QThread):
         total = len(candidates)
         updates = []
         last_emit = 0.0
-        for idx, (fid, old_pid, vec, rej, photo_ymd) in enumerate(candidates, 1):
+        for idx, (fid, file_id, old_pid, vec, rej, photo_ymd) in enumerate(candidates, 1):
             if self._cancel:
                 break
+            used_here = used_pids_by_file.get(file_id, set())
             best_pid = None
             best_sim = 0.0
             for pid, cent, ex_mat, dob_ymd in profiles:
-                if pid == old_pid or pid in rej:
+                if pid == old_pid or pid in rej or pid in used_here:
                     continue
                 if photo_ymd is not None and dob_ymd is not None and photo_ymd < dob_ymd:
                     continue
@@ -2941,6 +2970,7 @@ class FaceSuggestWorker(QThread):
                     best_sim = sim
                     best_pid = pid
             if best_pid:
+                used_pids_by_file.setdefault(file_id, set()).add(best_pid)
                 updates.append((best_pid, fid))
             now = time.monotonic()
             if idx == 1 or idx == total or (now - last_emit) >= 0.18:
@@ -6973,6 +7003,7 @@ class _SinglePhotoFaceTask(QRunnable):
                 suggest_thr = max(self.threshold - 0.04, 0.31)
                 photo_ymd = ts_ms_to_ymd(self.rec.get('dateTaken'))
 
+                photo_faces = []
                 for det in dets:
                     bx, by, bw, bh = int(det[0]), int(det[1]), int(det[2]), int(det[3])
                     score = float(det[-1])
@@ -6987,19 +7018,34 @@ class _SinglePhotoFaceTask(QRunnable):
                         feat = feat / nrm
                     except Exception:
                         continue
+                    photo_faces.append((bx, by, bw, bh, score, feat))
 
-                    best_pid = None
-                    best_sim = 0.0
-                    for pid, cent, ex_list, dob_ymd in centroids:
+                all_pairs = []
+                face_top2 = {}
+                for fi, (_bx, _by, _bw, _bh, _sc, feat) in enumerate(photo_faces):
+                    sims_here = []
+                    for ei, (pid, cent, ex_list, dob_ymd) in enumerate(centroids):
                         if photo_ymd is not None and dob_ymd is not None and photo_ymd < dob_ymd:
                             continue
                         sim_c = float(np.dot(feat, cent))
                         sim_ex = max((float(np.dot(feat, ex)) for ex in ex_list), default=0.0) if ex_list else 0.0
                         sim = max(sim_c, sim_ex * 0.96)
-                        if sim >= suggest_thr and sim > best_sim:
-                            best_sim = sim
-                            best_pid = pid
+                        if sim >= suggest_thr:
+                            all_pairs.append((sim, fi, ei))
+                            sims_here.append(sim)
+                    sims_here.sort(reverse=True)
+                    face_top2[fi] = (sims_here[0] if len(sims_here) > 0 else 0.0, sims_here[1] if len(sims_here) > 1 else 0.0)
 
+                all_pairs.sort(key=lambda x: x[0], reverse=True)
+                assigned_face = {}
+                used_entry_idxs = set()
+                for sim, fi, ei in all_pairs:
+                    if fi in assigned_face or ei in used_entry_idxs:
+                        continue
+                    assigned_face[fi] = (ei, sim)
+                    used_entry_idxs.add(ei)
+
+                for fi, (bx, by, bw, bh, score, feat) in enumerate(photo_faces):
                     fid_key = f'{fid}_{bx}_{by}_{now_ms}'
                     face_id = 'face_' + hashlib.md5(fid_key.encode('utf-8')).hexdigest()[:12]
                     pad = int(max(bw, bh) * 0.28)
@@ -7013,7 +7059,8 @@ class _SinglePhotoFaceTask(QRunnable):
                         c_pil.thumbnail((160, 160))
                         c_pil.save(fthumb, 'JPEG', quality=84)
 
-                    if best_pid is None:
+                    match_info = assigned_face.get(fi)
+                    if match_info is None:
                         max_num += 1
                         pid = 'person_' + hashlib.md5(face_id.encode('utf-8')).hexdigest()[:10]
                         pname = f'Person {max_num}'
@@ -7028,8 +7075,11 @@ class _SinglePhotoFaceTask(QRunnable):
                         centroids.append([pid, feat.copy(), [feat.copy()], None])
                         is_conf = 1
                     else:
-                        pid = best_pid
-                        is_conf = 1 if best_sim >= confirm_thr else 0
+                        ei, best_sim = match_info
+                        pid = centroids[ei][0]
+                        top1, top2 = face_top2.get(fi, (best_sim, 0.0))
+                        ambiguous = (top2 > 0.0) and ((best_sim - top2) < 0.05)
+                        is_conf = 1 if (best_sim >= confirm_thr and not ambiguous) else 0
 
                     conn.execute(
                         'INSERT OR IGNORE INTO faces (faceId, fileId, personId, embedding, thumbPath, score, ignored, confirmed, rejectedPids, createdAt) '
