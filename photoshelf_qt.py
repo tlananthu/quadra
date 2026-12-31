@@ -195,7 +195,7 @@ except ImportError:
     pdfium = None
     HAS_PDFIUM = False
 
-APP_VERSION = 'v54 Qt'
+APP_VERSION = 'v55 Qt'
 IMAGE_EXTS = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif', 'tif', 'tiff'}
 VIDEO_EXTS = {'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', '3gp', 'mts', 'm2ts'}
 PDF_EXTS = {'pdf'}
@@ -2037,6 +2037,18 @@ class StartupLoadWorker(QThread):
                 'places': int((cnt_row[4] if cnt_row else 0) or 0),
                 'by_root': root_counts,
             }
+            # Repair any newly scanned rows that have dateTaken but missing yr/mmdd
+            fix_md = []
+            for fid, dt_ms in conn.execute(
+                'SELECT id, dateTaken FROM files WHERE dateTaken > 0 AND (COALESCE(yr, 0) = 0 OR COALESCE(mmdd, 0) = 0)'
+            ).fetchall():
+                ymd = ts_ms_to_ymd(dt_ms)
+                if ymd:
+                    fix_md.append((ymd[1] * 100 + ymd[2], ymd[0], fid))
+            if fix_md:
+                conn.executemany('UPDATE files SET mmdd = ?, yr = ? WHERE id = ?', fix_md)
+                conn.commit()
+
             skel_rows = conn.execute('''
                 SELECT COALESCE(yr, 0) AS y, COALESCE(mmdd / 100, 0) AS m, COUNT(*) AS c
                 FROM files
@@ -2540,12 +2552,14 @@ class ScanWorker(QThread):
                     conn.executemany('''
                         INSERT INTO files
                         (id, rootId, relPath, name, folder, ext, type, size, lastModified, dateTaken,
-                         camera, width, height, trashed, dateSource, lat, lon, placeCity, placeState, placeCountry, tags, ocrText, ocrScanned)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                         camera, width, height, trashed, dateSource, lat, lon, placeCity, placeState, placeCountry, tags, ocrText, ocrScanned, mmdd, yr)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         ON CONFLICT(id) DO UPDATE SET
                             size=excluded.size,
                             lastModified=excluded.lastModified,
                             dateTaken=COALESCE(excluded.dateTaken, files.dateTaken),
+                            mmdd=CASE WHEN excluded.mmdd > 0 THEN excluded.mmdd ELSE files.mmdd END,
+                            yr=CASE WHEN excluded.yr > 0 THEN excluded.yr ELSE files.yr END,
                             camera=COALESCE(excluded.camera, files.camera),
                             width=CASE WHEN excluded.width > 0 THEN excluded.width ELSE files.width END,
                             height=CASE WHEN excluded.height > 0 THEN excluded.height ELSE files.height END,
@@ -2607,6 +2621,9 @@ class ScanWorker(QThread):
                         if ocr_txt:
                             r_tags.update(tags_from_text(ocr_txt))
                             ocr_done = 1
+                    _ymd = ts_ms_to_ymd(dt_ms)
+                    _mmdd = (_ymd[1] * 100 + _ymd[2]) if _ymd else 0
+                    _yr = _ymd[0] if _ymd else 0
                     batch.append((
                         fid, root_id, rel_path, name, folder, ext, ftype,
                         st.st_size, mtime_ms, dt_ms, exif['camera'],
@@ -2616,7 +2633,7 @@ class ScanWorker(QThread):
                         place['state'] if place else '',
                         place['country'] if place else '',
                         json.dumps(sorted(r_tags)),
-                        ocr_txt, ocr_done
+                        ocr_txt, ocr_done, _mmdd, _yr
                     ))
                     added += 1
 
@@ -2631,7 +2648,8 @@ class ScanWorker(QThread):
                         'dateSource': b[13], 'sha256': None, 'lat': b[14], 'lon': b[15],
                         'placeCity': b[16], 'placeState': b[17], 'placeCountry': b[18],
                         'faceScanned': 0, 'thingsScanned': 0, 'docScanned': 0,
-                        'ocrText': b[20], 'ocrScanned': b[21]
+                        'ocrText': b[20], 'ocrScanned': b[21],
+                        'mmdd': b[22], 'yr': b[23]
                     } for b in batch]
                     flush()
                     self.batch_added.emit(live_items)
