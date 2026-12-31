@@ -176,7 +176,7 @@ except ImportError:
     pdfium = None
     HAS_PDFIUM = False
 
-APP_VERSION = 'v51 Qt'
+APP_VERSION = 'v52 Qt'
 IMAGE_EXTS = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif', 'tif', 'tiff'}
 VIDEO_EXTS = {'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', '3gp', 'mts', 'm2ts'}
 PDF_EXTS = {'pdf'}
@@ -8642,6 +8642,11 @@ class NavItemWidget(QFrame):
     def set_collapsed(self, collapsed):
         self.lbl_text.setVisible(not collapsed)
         self.lbl_badge.setVisible(not collapsed)
+        lay = self.layout()
+        if lay is not None:
+            lay.setContentsMargins(0 if collapsed else 11, 7, 0 if collapsed else 10, 7)
+            lay.setSpacing(0 if collapsed else 10)
+        self.lbl_icon.setAlignment(Qt.AlignmentFlag.AlignCenter if collapsed else (Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter))
         self.setToolTip(self.lbl_text.text() if collapsed else '')
 
     def set_active(self, active, dark=True):
@@ -8796,10 +8801,12 @@ class PhotoShelfWindow(QMainWindow):
         bl = QHBoxLayout(brand_wrap)
         bl.setContentsMargins(0, 0, 0, 0)
         bl.setSpacing(9)
-        mark = QLabel('🖼')
+        mark = QPushButton('🖼')
         mark.setFixedSize(28, 28)
-        mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        mark.setStyleSheet('border-radius: 8px; background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 #6391ff, stop:1 #8b5cf6); color: #fff; font-size: 14px;')
+        mark.setCursor(Qt.CursorShape.PointingHandCursor)
+        mark.setToolTip('Click to collapse / expand sidebar')
+        mark.setStyleSheet('QPushButton { border: none; border-radius: 8px; padding: 0px; background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 #6391ff, stop:1 #8b5cf6); color: #fff; font-size: 14px; } QPushButton:hover { background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 #7ea5ff, stop:1 #9f7aea); }')
+        mark.clicked.connect(self._toggle_sidebar_collapsed)
         b_txt = QLabel('PhotoShelf')
         b_txt.setStyleSheet('font-weight: 700; font-size: 16px;')
         b_ver = QLabel(APP_VERSION)
@@ -8874,15 +8881,6 @@ class PhotoShelfWindow(QMainWindow):
         sb.setContentsMargins(8, 8, 8, 10)
         sb.setSpacing(2)
 
-        sb_tog_row = QHBoxLayout()
-        sb_tog_row.setContentsMargins(4, 0, 4, 4)
-        self.btn_sb_toggle = QPushButton('☰')
-        self.btn_sb_toggle.setFixedSize(32, 28)
-        self.btn_sb_toggle.setToolTip('Collapse / expand sidebar')
-        self.btn_sb_toggle.clicked.connect(self._toggle_sidebar_collapsed)
-        sb_tog_row.addWidget(self.btn_sb_toggle)
-        sb_tog_row.addStretch(1)
-        sb.addLayout(sb_tog_row)
 
         self.nav_items = {}
         top_nav = [
@@ -9323,9 +9321,9 @@ class PhotoShelfWindow(QMainWindow):
             ni.set_collapsed(col)
         self.src_hdr_wrap.setVisible(not col)
         self.sources_list.setVisible(not col)
-        if col and self.task_dock.isVisible():
+        if col:
             self.task_dock.setVisible(False)
-        elif not col and any(t.get('running') for t in self.tasks_state.values()):
+        elif any(t.get('status') == 'running' for t in self.tasks_state.values()):
             self.task_dock.setVisible(True)
 
     def _apply_theme(self, dark, save=False):
@@ -13359,7 +13357,7 @@ class PhotoShelfWindow(QMainWindow):
             self.lbl_task_thumb.setVisible(False)
             return
 
-        self.task_dock.setVisible(True)
+        self.task_dock.setVisible(not self.sidebar_collapsed)
         tot_done = sum(s.get('done', 0) for _, s in running if s.get('total', 0) > 0)
         tot_all = sum(s.get('total', 0) for _, s in running if s.get('total', 0) > 0)
 
