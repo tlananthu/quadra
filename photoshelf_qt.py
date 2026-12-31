@@ -176,7 +176,7 @@ except ImportError:
     pdfium = None
     HAS_PDFIUM = False
 
-APP_VERSION = 'v41 Qt'
+APP_VERSION = 'v42 Qt'
 IMAGE_EXTS = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif', 'tif', 'tiff'}
 VIDEO_EXTS = {'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', '3gp', 'mts', 'm2ts'}
 PDF_EXTS = {'pdf'}
@@ -6879,6 +6879,174 @@ class _LightboxDecodeTask(QRunnable):
             self.signals.ready.emit(self.file_id, qimg)
 
 
+class _SinglePhotoFaceSignals(QObject):
+    done = Signal(str, list, list)  # file_id, new_people_dicts, new_face_dicts
+
+
+class _SinglePhotoFaceTask(QRunnable):
+    '''Asynchronous single-photo face scan on open: detects faces & auto-assigns names from existing people.'''
+    def __init__(self, rec, full_path, threshold, signals):
+        super().__init__()
+        self.rec = dict(rec)
+        self.full_path = full_path
+        self.threshold = float(threshold)
+        self.signals = signals
+
+    def run(self):
+        if not HAS_CV2 or np is None:
+            return
+        if not (os.path.exists(YUNET_PATH) and os.path.exists(SFACE_PATH)):
+            return
+        fid = self.rec['id']
+        decode_src = self.full_path if (self.full_path and os.path.isfile(self.full_path)) else thumb_path_for(fid)
+        if not decode_src or not os.path.isfile(decode_src):
+            return
+        try:
+            with Image.open(decode_src) as pil_im:
+                pil_im = ImageOps.exif_transpose(pil_im)
+                if pil_im.mode != 'RGB':
+                    pil_im = pil_im.convert('RGB')
+                pil_im.thumbnail((960, 960))
+                bgr = cv2.cvtColor(np.array(pil_im), cv2.COLOR_RGB2BGR)
+        except Exception:
+            return
+
+        h_img, w_img = bgr.shape[:2]
+        if w_img < 32 or h_img < 32:
+            return
+
+        try:
+            detector = cv2.FaceDetectorYN.create(YUNET_PATH, '', (w_img, h_img), 0.78, 0.3, 25)
+            recognizer = cv2.FaceRecognizerSF.create(SFACE_PATH, '')
+            _, dets = detector.detect(bgr)
+        except Exception:
+            return
+
+        new_people_dicts = []
+        new_face_dicts = []
+        now_ms = int(time.time() * 1000)
+
+        with get_db() as conn:
+            # Skip if already scanned by another worker
+            chk = conn.execute('SELECT COALESCE(faceScanned, 0) FROM files WHERE id = ?', (fid,)).fetchone()
+            if chk and int(chk[0] or 0) == 1:
+                return
+
+            if dets is not None and len(dets) > 0:
+                existing_people = conn.execute('SELECT personId, name, COALESCE(dob, "") AS dob FROM people WHERE ignored = 0').fetchall()
+                existing_faces = conn.execute(
+                    'SELECT personId, embedding FROM faces WHERE ignored = 0 AND COALESCE(confirmed, 1) = 1 AND personId IS NOT NULL AND embedding IS NOT NULL'
+                ).fetchall()
+
+                by_pid = {}
+                for ef in existing_faces:
+                    try:
+                        v = np.array(json.loads(ef['embedding']), dtype=np.float32)
+                        nrm = float(np.linalg.norm(v))
+                        if nrm > 0:
+                            by_pid.setdefault(ef['personId'], []).append(v / nrm)
+                    except Exception:
+                        pass
+
+                centroids = []
+                max_num = 0
+                for p in existing_people:
+                    nm = p['name'] or ''
+                    if nm.startswith('Person ') and nm[7:].isdigit():
+                        max_num = max(max_num, int(nm[7:]))
+                    dob_ymd = dob_to_ymd(p['dob'])
+                    vecs = by_pid.get(p['personId'], [])
+                    if vecs:
+                        c = np.mean(vecs, axis=0)
+                        cn = float(np.linalg.norm(c))
+                        if cn > 0:
+                            c = c / cn
+                        exemplars = [vecs[0]]
+                        for v in vecs[1:]:
+                            if len(exemplars) >= 12:
+                                break
+                            if max(float(np.dot(v, ex)) for ex in exemplars) < 0.82:
+                                exemplars.append(v)
+                        centroids.append([p['personId'], c, exemplars, dob_ymd])
+
+                confirm_thr = max(self.threshold + 0.07, 0.45)
+                suggest_thr = max(self.threshold - 0.04, 0.31)
+                photo_ymd = ts_ms_to_ymd(self.rec.get('dateTaken'))
+
+                for det in dets:
+                    bx, by, bw, bh = int(det[0]), int(det[1]), int(det[2]), int(det[3])
+                    score = float(det[-1])
+                    if bw < 28 or bh < 28 or score < 0.78:
+                        continue
+                    try:
+                        aligned = recognizer.alignCrop(bgr, det)
+                        feat = recognizer.feature(aligned).flatten().astype(np.float32)
+                        nrm = float(np.linalg.norm(feat))
+                        if nrm <= 0:
+                            continue
+                        feat = feat / nrm
+                    except Exception:
+                        continue
+
+                    best_pid = None
+                    best_sim = 0.0
+                    for pid, cent, ex_list, dob_ymd in centroids:
+                        if photo_ymd is not None and dob_ymd is not None and photo_ymd < dob_ymd:
+                            continue
+                        sim_c = float(np.dot(feat, cent))
+                        sim_ex = max((float(np.dot(feat, ex)) for ex in ex_list), default=0.0) if ex_list else 0.0
+                        sim = max(sim_c, sim_ex * 0.96)
+                        if sim >= suggest_thr and sim > best_sim:
+                            best_sim = sim
+                            best_pid = pid
+
+                    fid_key = f'{fid}_{bx}_{by}_{now_ms}'
+                    face_id = 'face_' + hashlib.md5(fid_key.encode('utf-8')).hexdigest()[:12]
+                    pad = int(max(bw, bh) * 0.28)
+                    x1, y1 = max(0, bx - pad), max(0, by - pad)
+                    x2, y2 = min(w_img, bx + bw + pad), min(h_img, by + bh + pad)
+                    crop = bgr[y1:y2, x1:x2]
+                    fthumb = os.path.join(FACE_DIR, f'{face_id}.jpg')
+                    if crop.size > 0:
+                        crop_rgb = cv2.cvtColor(crop, cv2.COLOR_BGR2RGB)
+                        c_pil = Image.fromarray(crop_rgb)
+                        c_pil.thumbnail((160, 160))
+                        c_pil.save(fthumb, 'JPEG', quality=84)
+
+                    if best_pid is None:
+                        max_num += 1
+                        pid = 'person_' + hashlib.md5(face_id.encode('utf-8')).hexdigest()[:10]
+                        pname = f'Person {max_num}'
+                        conn.execute(
+                            'INSERT OR IGNORE INTO people (personId, name, coverFaceId, ignored, createdAt) VALUES (?, ?, ?, 0, ?)',
+                            (pid, pname, face_id, now_ms)
+                        )
+                        new_people_dicts.append({
+                            'personId': pid, 'name': pname, 'coverFaceId': face_id,
+                            'categories': [], 'dob': '', 'ignored': False, 'createdAt': now_ms
+                        })
+                        centroids.append([pid, feat.copy(), [feat.copy()], None])
+                        is_conf = 1
+                    else:
+                        pid = best_pid
+                        is_conf = 1 if best_sim >= confirm_thr else 0
+
+                    conn.execute(
+                        'INSERT OR IGNORE INTO faces (faceId, fileId, personId, embedding, thumbPath, score, ignored, confirmed, rejectedPids, createdAt) '
+                        'VALUES (?, ?, ?, ?, ?, ?, 0, ?, "[]", ?)',
+                        (face_id, fid, pid, json.dumps(feat.tolist()), f'{face_id}.jpg', score, is_conf, now_ms)
+                    )
+                    new_face_dicts.append({
+                        'faceId': face_id, 'fileId': fid, 'personId': pid,
+                        'thumbPath': f'{face_id}.jpg', 'score': score, 'ignored': False,
+                        'confirmed': bool(is_conf), 'rejectedPids': [], 'createdAt': now_ms
+                    })
+
+            conn.execute('UPDATE files SET faceScanned = 1 WHERE id = ?', (fid,))
+
+        self.signals.done.emit(fid, new_people_dicts, new_face_dicts)
+
+
 class InlinePhotoViewer(QWidget):
     '''Picasa-style inline photo viewer embedded directly inside the main window with a Back button to the previous view.'''
     back_requested = Signal()
@@ -6901,6 +7069,11 @@ class InlinePhotoViewer(QWidget):
         self._decode_pool.setMaxThreadCount(2)
         self._decode_signals = _LightboxDecodeSignals()
         self._decode_signals.ready.connect(self._on_full_decoded)
+        self._face_scan_pool = QThreadPool()
+        self._face_scan_pool.setMaxThreadCount(1)
+        self._face_scan_pending = set()
+        self._face_scan_signals = _SinglePhotoFaceSignals()
+        self._face_scan_signals.done.connect(self._on_single_photo_face_scanned)
 
         self.setObjectName('pageBg')
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -6949,6 +7122,9 @@ class InlinePhotoViewer(QWidget):
         self.btn_zin = QPushButton('+')
         self.btn_zin.setFixedWidth(30)
         self.btn_zin.clicked.connect(lambda: self._set_zoom(self.zoom + 0.25))
+        self.btn_copy_path = QPushButton('📋 Copy Path')
+        self.btn_copy_path.setToolTip('Copy full file path (with folder location) to clipboard')
+        self.btn_copy_path.clicked.connect(self._copy_path)
         self.btn_explorer = QPushButton('Explorer')
         self.btn_explorer.clicked.connect(self._open_explorer)
         self.btn_info = QPushButton('ⓘ Info')
@@ -6960,7 +7136,7 @@ class InlinePhotoViewer(QWidget):
         self.btn_trash.clicked.connect(self._trash_current)
 
         for w in (self.btn_fav, self.btn_tags, self.btn_albums, self.btn_loc, self.btn_edit, self.btn_hide, self.btn_zout,
-                  self.btn_zreset, self.btn_zin, self.btn_explorer, self.btn_info, self.btn_trash):
+                  self.btn_zreset, self.btn_zin, self.btn_copy_path, self.btn_explorer, self.btn_info, self.btn_trash):
             bar_lay.addWidget(w)
         root_lay.addWidget(bar)
 
@@ -7322,6 +7498,37 @@ class InlinePhotoViewer(QWidget):
         if self.orig_pm is not None and not self.orig_pm.isNull():
             self._render_pixmap()
         self._refresh_info(rec)
+        if rec['type'] == 'image' and not rec.get('faceScanned') and HAS_CV2:
+            if rec['id'] not in self._face_scan_pending and os.path.exists(YUNET_PATH) and os.path.exists(SFACE_PATH):
+                self._face_scan_pending.add(rec['id'])
+                self._face_scan_pool.start(
+                    _SinglePhotoFaceTask(rec, full_path, self.main_win.face_threshold, self._face_scan_signals)
+                )
+
+    @Slot(str, list, list)
+    def _on_single_photo_face_scanned(self, file_id, new_people, new_faces):
+        self._face_scan_pending.discard(file_id)
+        rec_ref = self.main_win.files_by_id.get(file_id)
+        if rec_ref is not None:
+            rec_ref['faceScanned'] = 1
+        for p in new_people:
+            self.main_win.people_by_id[p['personId']] = p
+        for fc in new_faces:
+            self.main_win.faces_by_id[fc['faceId']] = fc
+            self.main_win.faces_by_file.setdefault(fc['fileId'], []).append(fc['faceId'])
+            if fc.get('personId'):
+                self.main_win.faces_by_person.setdefault(fc['personId'], []).append(fc['faceId'])
+        if new_faces:
+            self.dirty = True
+            names = self.main_win.people_names_for_file(file_id)
+            self.main_win.statusBar().showMessage(
+                f'Auto-tagged {len(new_faces)} face(s): {", ".join(names)}' if names else f'Auto-tagged {len(new_faces)} face(s).',
+                4000
+            )
+        cur = self._current()
+        if cur and cur['id'] == file_id:
+            cur['faceScanned'] = 1
+            self._refresh_info(cur)
 
     def _request_decode(self, file_id, full_path):
         if file_id in self._full_cache or file_id in self._pending_decode:
@@ -7542,6 +7749,11 @@ class InlinePhotoViewer(QWidget):
                 conn.execute('UPDATE files SET notes = ? WHERE id = ?', (rec['notes'], rec['id']))
                 sync_fts_for_ids(conn, [rec['id']])
             self.main_win.statusBar().showMessage('Notes saved.', 2500)
+
+    def _copy_path(self):
+        rec = self._current()
+        if rec:
+            self.main_win.copy_paths_to_clipboard([rec])
 
     def _open_explorer(self):
         rec = self._current()
@@ -8140,6 +8352,7 @@ class PhotoShelfWindow(QMainWindow):
             ('♥ Fav', self._bulk_fav, ''),
             ('Hide', self._bulk_hide, ''),
             ('Export', self._bulk_export, ''),
+            ('📋 Copy Path', self._bulk_copy_path, ''),
             ('Explorer', self._bulk_explorer, ''),
             ('🗑 Trash', self._bulk_trash, 'dangerBtn'),
             ('Clear', lambda: self.grid_view.clear_selection(), ''),
@@ -12104,6 +12317,7 @@ class PhotoShelfWindow(QMainWindow):
         idx = self.grid_view.id_to_idx.get(sel[0]['id'], 0)
         menu = QMenu(self)
         menu.addAction('Open Viewer', lambda: self._on_grid_open_idx(idx))
+        menu.addAction('Copy Full Path', lambda: self.copy_paths_to_clipboard(sel))
         menu.addAction('Show in Explorer', lambda: open_in_explorer(self.full_path_for(sel[0])))
         menu.addSeparator()
         menu.addAction('Add / Remove Albums...', lambda: self.open_albums_dialog(sel))
@@ -13272,6 +13486,19 @@ class PhotoShelfWindow(QMainWindow):
     def _bulk_fav(self): self.toggle_favourite(self._selected_records())
     def _bulk_export(self): self.export_files(self._selected_records(), 'PhotoShelf_Selection')
     def _bulk_trash(self): self.move_to_trash(self._selected_records())
+    def copy_paths_to_clipboard(self, recs):
+        paths = [self.full_path_for(r) for r in (recs or []) if self.full_path_for(r)]
+        if not paths:
+            return
+        QApplication.clipboard().setText('\n'.join(paths))
+        if len(paths) == 1:
+            self.statusBar().showMessage(f'Copied path: {paths[0]}', 3500)
+        else:
+            self.statusBar().showMessage(f'Copied {fmt_num(len(paths))} file path(s) to clipboard.', 3500)
+
+    def _bulk_copy_path(self):
+        self.copy_paths_to_clipboard(self._selected_records())
+
     def _bulk_explorer(self):
         sel = self._selected_records()
         if sel:
