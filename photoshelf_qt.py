@@ -176,7 +176,7 @@ except ImportError:
     pdfium = None
     HAS_PDFIUM = False
 
-APP_VERSION = 'v47 Qt'
+APP_VERSION = 'v48 Qt'
 IMAGE_EXTS = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif', 'tif', 'tiff'}
 VIDEO_EXTS = {'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', '3gp', 'mts', 'm2ts'}
 PDF_EXTS = {'pdf'}
@@ -1610,6 +1610,20 @@ class ThumbCache(QObject):
     def set_hdd_mode(self, enabled):
         self._pool.setMaxThreadCount(1 if enabled else 4)
 
+    def has(self, file_id):
+        return file_id in self._cache
+
+    @Slot(str, QImage)
+    def put_preloaded(self, file_id, qimg):
+        if file_id in self._cache or qimg.isNull():
+            return
+        pm = QPixmap.fromImage(qimg)
+        if pm.isNull():
+            return
+        self._cache[file_id] = pm
+        while len(self._cache) > self.max_items:
+            self._cache.popitem(last=False)
+
     def clear_pending(self):
         self._pool.clear()
         self._pending.clear()
@@ -1676,6 +1690,20 @@ class FaceThumbCache(QObject):
             self._seq += 1
             self._pool.start(FaceThumbTask(key, img_path, False, size, self._signals), self._seq)
         return None
+
+    def has(self, face_id, size=180):
+        return f'{face_id}:{size}' in self._cache
+
+    @Slot(str, QImage)
+    def put_preloaded(self, key, qimg):
+        if key in self._cache or qimg.isNull():
+            return
+        pm = QPixmap.fromImage(qimg)
+        if pm.isNull():
+            return
+        self._cache[key] = pm
+        while len(self._cache) > self.max_items:
+            self._cache.popitem(last=False)
 
     def clear_pending(self):
         self._pool.clear()
@@ -4908,6 +4936,61 @@ class PeopleListDelegate(QStyledItemDelegate):
         painter.restore()
 
 
+class PeoplePrefetchWorker(QThread):
+    '''Background predictive prefetcher for PeopleFacesView: aggressively decodes batches of 240+
+    upcoming face or photo thumbnails ahead of the current scroll position so scrolling is 60 FPS.'''
+    face_ready = Signal(str, QImage)
+    photo_ready = Signal(str, QImage)
+
+    def __init__(self, tasks, zoom_to_faces=True, parent=None):
+        super().__init__(parent)
+        self.tasks = list(tasks)  # [(key_or_fid, path, size)]
+        self.zoom_to_faces = bool(zoom_to_faces)
+        self._cancel = False
+
+    def cancel(self):
+        self._cancel = True
+
+    def run(self):
+        for key, path, sz in self.tasks:
+            if self._cancel:
+                return
+            if not path:
+                continue
+            try:
+                if self.zoom_to_faces:
+                    if not os.path.exists(path):
+                        continue
+                    img = QImage(path)
+                    if img.isNull():
+                        continue
+                    w, h = img.width(), img.height()
+                    side = min(w, h)
+                    if side > 0 and w != h:
+                        img = img.copy((w - side) // 2, (h - side) // 2, side, side)
+                    if img.width() != sz:
+                        img = img.scaled(sz, sz, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+                    if not self._cancel:
+                        self.face_ready.emit(key, img)
+                else:
+                    tpath = ensure_thumb_file(key, path)
+                    if not tpath or self._cancel:
+                        continue
+                    img = QImage(tpath)
+                    if img.isNull():
+                        continue
+                    w, h = img.width(), img.height()
+                    side = min(w, h)
+                    if side > 0 and w != h:
+                        img = img.copy((w - side) // 2, (h - side) // 2, side, side)
+                    if img.width() > 260:
+                        img = img.scaled(260, 260, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+                    if not self._cancel:
+                        self.photo_ready.emit(key, img)
+            except Exception:
+                continue
+
+
 class PeopleFacesView(QAbstractScrollArea):
     '''60 FPS virtualized right-side Picasa face grid:
     - Shows ALL confirmed + suggested faces (never hides confirmed photos), sorted highest match -> lowest match
@@ -4972,6 +5055,13 @@ class PeopleFacesView(QAbstractScrollArea):
         self._resize_timer.setSingleShot(True)
         self._resize_timer.setInterval(90)
         self._resize_timer.timeout.connect(self._on_debounced_resize)
+        self._prefetch_worker = None
+        self._prefetch_batch_size = 240
+        self._prefetch_timer = QTimer(self)
+        self._prefetch_timer.setSingleShot(True)
+        self._prefetch_timer.setInterval(55)
+        self._prefetch_timer.timeout.connect(self._kick_prefetch)
+        self.verticalScrollBar().valueChanged.connect(self._on_scroll_changed)
         self.face_cache.ready.connect(self._schedule_repaint)
         self.thumb_cache.ready.connect(self._schedule_repaint)
 
@@ -4992,7 +5082,63 @@ class PeopleFacesView(QAbstractScrollArea):
         self._drag_active = False
         self._drag_base_sel = set()
 
+    def stop_prefetch(self):
+        self._prefetch_timer.stop()
+        if self._prefetch_worker is not None and self._prefetch_worker.isRunning():
+            self._prefetch_worker.cancel()
+
+    def _on_scroll_changed(self, _val=0):
+        if self.items:
+            self._prefetch_timer.start()
+
+    def _first_visible_item_idx(self):
+        if not self._rows or not self.items:
+            return 0
+        scroll_y = self.verticalScrollBar().value()
+        r_idx = max(0, bisect.bisect_right(self._row_ys, scroll_y) - 1)
+        for row in self._rows[r_idx:]:
+            if row['type'] == 'tiles':
+                return row['start']
+        return max(0, len(self.items) - 1)
+
+    def _kick_prefetch(self):
+        if not self.items:
+            return
+        if self._prefetch_worker is not None and self._prefetch_worker.isRunning():
+            self._prefetch_worker.cancel()
+        anchor = self._first_visible_item_idx()
+        # Anticipate scroll-down: preload next 240 items ahead + 24 items just above viewport
+        lo = max(0, anchor - 24)
+        hi = min(len(self.items), anchor + self._prefetch_batch_size)
+        order_idxs = list(range(anchor, hi)) + list(range(anchor - 1, lo - 1, -1))
+        tasks = []
+        if self.zoom_to_faces:
+            for i in order_idxs:
+                it = self.items[i]
+                fid = it['faceId']
+                if not self.face_cache.has(fid, 180):
+                    tp = it.get('faceThumb') or ''
+                    if tp:
+                        tasks.append((f'{fid}:180', tp, 180))
+        else:
+            for i in order_idxs:
+                rec = self.items[i]['file']
+                file_id = rec['id']
+                if not self.thumb_cache.has(file_id):
+                    rinfo = self.roots_map.get(rec['rootId'], {})
+                    fp = os.path.normpath(os.path.join(rinfo.get('path', ''), rec['relPath'])) if rinfo.get('path') else ''
+                    if fp:
+                        tasks.append((file_id, fp, 260))
+        if not tasks:
+            return
+        w = PeoplePrefetchWorker(tasks, zoom_to_faces=self.zoom_to_faces, parent=self)
+        w.face_ready.connect(self.face_cache.put_preloaded)
+        w.photo_ready.connect(self.thumb_cache.put_preloaded)
+        self._prefetch_worker = w
+        w.start()
+
     def set_loading(self, person_name):
+        self.stop_prefetch()
         self._reset_drag_state()
         self.person_name = person_name or ''
         self._loading_msg = f'Loading photos for {self.person_name}...' if self.person_name else 'Loading...'
@@ -5023,6 +5169,10 @@ class PeopleFacesView(QAbstractScrollArea):
         sb = self.verticalScrollBar()
         sb.setValue(0 if reset_scroll else min(prev, sb.maximum()))
         self.viewport().update()
+        if self.items:
+            self._prefetch_timer.start()
+        else:
+            self.stop_prefetch()
 
     def clear_selection(self):
         if self.selected_face_ids:
@@ -5035,8 +5185,11 @@ class PeopleFacesView(QAbstractScrollArea):
         return [it for it in self.items if it['faceId'] in self.selected_face_ids]
 
     def set_zoom_to_faces(self, enabled):
+        changed = (self.zoom_to_faces != bool(enabled))
         self.zoom_to_faces = bool(enabled)
         self.viewport().update()
+        if changed and self.items:
+            self._prefetch_timer.start()
 
     def set_tile_size(self, sz):
         self.tile_size = max(110, min(250, int(sz)))
@@ -8310,8 +8463,8 @@ class PhotoShelfWindow(QMainWindow):
         self._live_scan_refresh_timer.timeout.connect(self._flush_live_scan_refresh)
         self._live_scan_pending = False
 
-        self.thumb_cache = ThumbCache(max_items=1200)
-        self.face_thumb_cache = FaceThumbCache(max_items=2400)
+        self.thumb_cache = ThumbCache(max_items=2000)
+        self.face_thumb_cache = FaceThumbCache(max_items=3000)
         self.collage_cache = CollageCache(max_items=400)
         self.model = PhotoListModel(self.thumb_cache, self.roots_by_id)
 
@@ -9754,6 +9907,8 @@ class PhotoShelfWindow(QMainWindow):
     def set_view(self, view_name, **kwargs):
         self.thumb_cache.clear_pending()
         self.face_thumb_cache.clear_pending()
+        if view_name != 'people' and hasattr(self, 'people_faces_view'):
+            self.people_faces_view.stop_prefetch()
         if self.stack.currentIndex() == 3:
             self.inline_viewer.clear_pending()
             self.view_header.setVisible(True)
