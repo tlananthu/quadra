@@ -176,7 +176,7 @@ except ImportError:
     pdfium = None
     HAS_PDFIUM = False
 
-APP_VERSION = 'v39 Qt'
+APP_VERSION = 'v41 Qt'
 IMAGE_EXTS = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif', 'tif', 'tiff'}
 VIDEO_EXTS = {'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', '3gp', 'mts', 'm2ts'}
 PDF_EXTS = {'pdf'}
@@ -1504,6 +1504,40 @@ def init_db():
             conn.execute("ALTER TABLE files ADD COLUMN yr INTEGER DEFAULT 0")
         conn.execute('CREATE INDEX IF NOT EXISTS idx_files_mmdd ON files(trashed, mmdd, yr)')
         conn.execute('CREATE INDEX IF NOT EXISTS idx_files_place ON files(trashed, placeCity)')
+        try:
+            conn.execute('''
+                CREATE VIRTUAL TABLE IF NOT EXISTS files_fts USING fts5(
+                    fileId UNINDEXED,
+                    name,
+                    folder,
+                    placeCity,
+                    camera,
+                    notes,
+                    ocrText,
+                    tags,
+                    tokenize='unicode61'
+                )
+            ''')
+        except Exception:
+            pass
+
+
+def sync_fts_for_ids(conn, file_ids):
+    '''Keep FTS5 search index in sync for specific file IDs after edits.'''
+    if not file_ids:
+        return
+    try:
+        ids = list(dict.fromkeys(file_ids))
+        conn.executemany('DELETE FROM files_fts WHERE fileId = ?', [(fid,) for fid in ids])
+        qm = ','.join('?' for _ in ids)
+        conn.execute(f'''
+            INSERT INTO files_fts (fileId, name, folder, placeCity, camera, notes, ocrText, tags)
+            SELECT id, COALESCE(name,''), COALESCE(folder,''), COALESCE(placeCity,''),
+                   COALESCE(camera,''), COALESCE(notes,''), COALESCE(ocrText,''), COALESCE(tags,'')
+            FROM files WHERE id IN ({qm})
+        ''', tuple(ids))
+    except Exception:
+        pass
 
 
 # ==================== FAST ASYNC THUMBNAIL CACHE ====================
@@ -1794,6 +1828,23 @@ class StartupLoadWorker(QThread):
                 conn.commit()
                 smap['phase1_idx_v1'] = '1'
 
+            # One-time fast backfill for Phase 3 FTS5 global search index
+            if smap.get('phase3_fts_v1') != '1':
+                self.progress.emit('Building global search index (one-time)...', 24)
+                try:
+                    conn.execute('DELETE FROM files_fts')
+                    conn.execute('''
+                        INSERT INTO files_fts (fileId, name, folder, placeCity, camera, notes, ocrText, tags)
+                        SELECT id, COALESCE(name,''), COALESCE(folder,''), COALESCE(placeCity,''),
+                               COALESCE(camera,''), COALESCE(notes,''), COALESCE(ocrText,''), COALESCE(tags,'')
+                        FROM files
+                    ''')
+                    conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('phase3_fts_v1', '1')")
+                    conn.commit()
+                    smap['phase3_fts_v1'] = '1'
+                except Exception:
+                    pass
+
             roots_by_id = {}
             for d in roots:
                 d['status'] = 'connected' if os.path.isdir(d['path']) else 'missing'
@@ -1852,6 +1903,23 @@ class StartupLoadWorker(QThread):
                 'places': int((cnt_row[4] if cnt_row else 0) or 0),
                 'by_root': root_counts,
             }
+            skel_rows = conn.execute('''
+                SELECT COALESCE(yr, 0) AS y, COALESCE(mmdd / 100, 0) AS m, COUNT(*) AS c
+                FROM files
+                WHERE trashed = 0 AND id NOT IN (SELECT fileId FROM file_albums WHERE albumId = ?)
+                GROUP BY y, m
+                ORDER BY y DESC, m DESC
+            ''', (HIDDEN_ALBUM_ID,)).fetchall()
+            timeline_skeleton = [{'yr': int(r[0] or 0), 'mo': int(r[1] or 0), 'count': int(r[2] or 0)} for r in skel_rows]
+            place_facets = [
+                (r[0], int(r[1] or 0))
+                for r in conn.execute("SELECT placeCity, COUNT(*) FROM files WHERE trashed = 0 AND placeCity != '' GROUP BY placeCity ORDER BY COUNT(*) DESC, placeCity ASC").fetchall()
+            ]
+            camera_facets = [
+                (r[0], int(r[1] or 0))
+                for r in conn.execute("SELECT camera, COUNT(*) FROM files WHERE trashed = 0 AND COALESCE(camera, '') != '' GROUP BY camera ORDER BY COUNT(*) DESC, camera ASC").fetchall()
+            ]
+            db_facets = {'places': place_facets, 'cameras': camera_facets}
             self.progress.emit(f'Preparing {fmt_num(total_f)} recent items...', 55)
 
             files_by_id = {}
@@ -1936,6 +2004,8 @@ class StartupLoadWorker(QThread):
                 'cutoff_ts': cutoff_ts,
                 'older_cnt': older_cnt,
                 'db_counts': db_counts,
+                'timeline_skeleton': timeline_skeleton,
+                'db_facets': db_facets,
             })
         finally:
             conn.close()
@@ -2016,6 +2086,64 @@ class HistoryLoadWorker(QThread):
                 rem_cnt = int(rem_row[0] or 0) if rem_row else 0
             if not self._cancel:
                 self.loaded_chunk.emit(older, new_cutoff, rem_cnt)
+        finally:
+            conn.close()
+
+
+class TimelineWindowWorker(QThread):
+    '''Phase 2: Fetches only the visible (yr, mo) months from SQLite on demand in ~15 ms.'''
+    loaded_window = Signal(dict, list)
+
+    def __init__(self, ym_pairs):
+        super().__init__()
+        self.ym_pairs = [(int(y), int(m)) for (y, m) in ym_pairs]
+        self._cancel = False
+
+    def cancel(self):
+        self._cancel = True
+
+    def run(self):
+        if not self.ym_pairs:
+            return
+        conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+        conn.execute('PRAGMA journal_mode=WAL;')
+        conn.execute('PRAGMA synchronous=NORMAL;')
+        conn.execute('PRAGMA cache_size=-65536;')
+        conn.execute('PRAGMA temp_store=MEMORY;')
+        try:
+            or_parts = []
+            params = []
+            for y, m in self.ym_pairs:
+                or_parts.append('(COALESCE(yr, 0) = ? AND COALESCE(mmdd / 100, 0) = ?)')
+                params.extend([y, m])
+            sql = f"SELECT * FROM files WHERE trashed = 0 AND ({' OR '.join(or_parts)}) ORDER BY dateTaken DESC"
+            cur = conn.execute(sql, tuple(params))
+            col_names = [d[0] for d in cur.description]
+            col_idx = {c: i for i, c in enumerate(col_names)}
+            idx_id = col_idx['id']
+            idx_fav = col_idx.get('fav')
+            idx_tr = col_idx.get('trashed')
+            idx_tags = col_idx.get('tags')
+            idx_albs = col_idx.get('albums')
+            n_cols = len(col_names)
+            fetched = {}
+            for row in cur.fetchall():
+                if self._cancel:
+                    return
+                d = {col_names[j]: row[j] for j in range(n_cols)}
+                if idx_fav is not None:
+                    d['fav'] = bool(row[idx_fav])
+                if idx_tr is not None:
+                    d['trashed'] = bool(row[idx_tr])
+                if idx_tags is not None:
+                    tv = row[idx_tags]
+                    d['tags'] = [] if (not tv or tv == '[]') else parse_json_list(tv)
+                if idx_albs is not None:
+                    av = row[idx_albs]
+                    d['albums'] = [] if (not av or av == '[]') else parse_json_list(av)
+                fetched[row[idx_id]] = d
+            if not self._cancel:
+                self.loaded_window.emit(fetched, self.ym_pairs)
         finally:
             conn.close()
 
@@ -3384,6 +3512,7 @@ class GroupedPhotoView(QAbstractScrollArea):
     selection_changed = Signal()
     context_menu_requested = Signal(object, list)
     near_bottom = Signal()
+    need_months = Signal(list)
 
     def __init__(self, thumb_cache, roots_map, parent=None):
         super().__init__(parent)
@@ -3428,6 +3557,13 @@ class GroupedPhotoView(QAbstractScrollArea):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._cached_groups = []
         self._groups_dirty = True
+        self._skeleton = None
+        self._skeleton_sort_asc = False
+        self._pending_need_yms = set()
+        self._need_months_timer = QTimer(self)
+        self._need_months_timer.setSingleShot(True)
+        self._need_months_timer.setInterval(45)
+        self._need_months_timer.timeout.connect(self._flush_need_months)
         self._repaint_timer = QTimer(self)
         self._repaint_timer.setSingleShot(True)
         self._repaint_timer.setInterval(33)
@@ -3455,14 +3591,40 @@ class GroupedPhotoView(QAbstractScrollArea):
         if sb.maximum() > 0 and (sb.maximum() - val) < 700:
             self.near_bottom.emit()
 
+    def _flush_need_months(self):
+        if self._pending_need_yms:
+            yms = sorted(self._pending_need_yms)
+            self._pending_need_yms.clear()
+            self.need_months.emit(yms)
+
     def set_items(self, items, group_by=None, reset_scroll=False):
         prev_scroll = self.verticalScrollBar().value()
+        self._skeleton = None
         self.items = list(items)
         self.id_to_idx = {r['id']: i for i, r in enumerate(self.items)}
         valid = set(self.id_to_idx.keys())
         self.selected_ids.intersection_update(valid)
         if group_by is not None:
             self.group_by = group_by
+        self._groups_dirty = True
+        self._rebuild_layout()
+        if reset_scroll:
+            self.verticalScrollBar().setValue(0)
+        else:
+            sb = self.verticalScrollBar()
+            sb.setValue(min(prev_scroll, sb.maximum()))
+        self.viewport().update()
+        self.selection_changed.emit()
+
+    def set_timeline_skeleton(self, skeleton, loaded_items, group_by='month', sort_asc=False, reset_scroll=False):
+        prev_scroll = self.verticalScrollBar().value()
+        self._skeleton = list(skeleton or [])
+        self._skeleton_sort_asc = bool(sort_asc)
+        self.items = list(loaded_items)
+        self.id_to_idx = {r['id']: i for i, r in enumerate(self.items)}
+        valid = set(self.id_to_idx.keys())
+        self.selected_ids.intersection_update(valid)
+        self.group_by = group_by
         self._groups_dirty = True
         self._rebuild_layout()
         if reset_scroll:
@@ -3505,6 +3667,72 @@ class GroupedPhotoView(QAbstractScrollArea):
             return ('0000', 'Unknown Date')
 
     def _rebuild_groups(self):
+        if self._skeleton is not None:
+            # Build full-library virtual groups from SQLite skeleton + loaded items
+            by_ym = {}
+            for idx, rec in enumerate(self.items):
+                y = int(rec.get('yr') or 0)
+                m = int((rec.get('mmdd') or 0) // 100)
+                if y == 0 and rec.get('dateTaken'):
+                    ymd = ts_ms_to_ymd(rec['dateTaken'])
+                    if ymd:
+                        y, m = ymd[0], ymd[1]
+                by_ym.setdefault((y, m), []).append(idx)
+
+            skel_sorted = sorted(
+                self._skeleton,
+                key=lambda s: (s['yr'], s['mo']),
+                reverse=(not self._skeleton_sort_asc)
+            )
+            groups = OrderedDict()
+            gb = self.group_by
+            for s in skel_sorted:
+                y, m, cnt = s['yr'], s['mo'], s['count']
+                if cnt <= 0:
+                    continue
+                loaded_idxs = by_ym.get((y, m), [])
+                missing = max(0, cnt - len(loaded_idxs))
+                if gb == 'year':
+                    gk = str(y) if y else '0000'
+                    glbl = str(y) if y else 'Unknown Date'
+                elif gb == 'day' and loaded_idxs and missing == 0:
+                    # Sub-group fully loaded months by day
+                    for idx in loaded_idxs:
+                        ts_ms = self.items[idx].get('dateTaken')
+                        try:
+                            dt = datetime.fromtimestamp(ts_ms / 1000.0)
+                            dk, dlbl = dt.strftime('%Y-%m-%d'), dt.strftime('%a, %d %b %Y')
+                        except Exception:
+                            dk, dlbl = '0000', 'Unknown Date'
+                        g = groups.get(dk)
+                        if g is None:
+                            g = {'label': dlbl, 'indices': [], 'ids': [], 'ym': (y, m)}
+                            groups[dk] = g
+                        g['indices'].append(idx)
+                        g['ids'].append(self.items[idx]['id'])
+                    continue
+                else:
+                    gk = f'{y:04d}-{m:02d}' if (y and m) else '0000'
+                    try:
+                        glbl = datetime(y, m, 1).strftime('%B %Y') if (y and 1 <= m <= 12) else 'Unknown Date'
+                    except Exception:
+                        glbl = 'Unknown Date'
+
+                g = groups.get(gk)
+                if g is None:
+                    g = {'label': glbl, 'indices': [], 'ids': [], 'ym': (y, m)}
+                    groups[gk] = g
+                for idx in loaded_idxs:
+                    g['indices'].append(idx)
+                    g['ids'].append(self.items[idx]['id'])
+                if missing > 0:
+                    # Encode unloaded placeholder as negative tuple marker (-1, y, m)
+                    g['indices'].extend([(-1, y, m)] * missing)
+
+            self._cached_groups = list(groups.values())
+            self._groups_dirty = False
+            return
+
         groups = OrderedDict()
         gb = self.group_by
         fromtimestamp = datetime.fromtimestamp
@@ -3602,8 +3830,11 @@ class GroupedPhotoView(QAbstractScrollArea):
                 if 0 <= col < len(row['indices']):
                     tx = self._pad + col * (self._cell + self._gap)
                     if tx <= mx <= tx + self._cell:
+                        val_idx = row['indices'][col]
+                        if not isinstance(val_idx, int) or val_idx < 0:
+                            return (None, None, False)
                         in_cb = (mx - tx) <= 32 and (my - row['y']) <= 32
-                        return ('tile', row['indices'][col], in_cb)
+                        return ('tile', val_idx, in_cb)
         return (None, None, False)
 
     def paintEvent(self, event):
@@ -3665,9 +3896,18 @@ class GroupedPhotoView(QAbstractScrollArea):
                 continue
 
             for col, idx in enumerate(row['indices']):
-                rec = self.items[idx]
                 tx = self._pad + col * (self._cell + self._gap)
                 rect = QRect(tx, sy, self._cell, self._cell)
+                if not isinstance(idx, int) or idx < 0:
+                    path = QPainterPath()
+                    path.addRoundedRect(rect, 6, 6)
+                    p.fillPath(path, card_bg)
+                    if isinstance(idx, tuple) and len(idx) == 3:
+                        self._pending_need_yms.add((idx[1], idx[2]))
+                        if not self._need_months_timer.isActive():
+                            self._need_months_timer.start()
+                    continue
+                rec = self.items[idx]
                 is_sel = rec['id'] in self.selected_ids
                 is_hov = (idx == self.hovered_idx)
 
@@ -3873,6 +4113,8 @@ class GroupedPhotoView(QAbstractScrollArea):
             if row['type'] != 'tiles' or row['y'] + row['h'] < sel_doc_r.top():
                 continue
             for col, idx in enumerate(row['indices']):
+                if not isinstance(idx, int) or idx < 0:
+                    continue
                 tx = self._pad + col * (self._cell + self._gap)
                 tile_r = QRect(tx, row['y'], self._cell, self._cell)
                 if tile_r.intersects(sel_doc_r):
@@ -7298,6 +7540,7 @@ class InlinePhotoViewer(QWidget):
             rec['notes'] = self.notes_edit.toPlainText().strip()
             with get_db() as conn:
                 conn.execute('UPDATE files SET notes = ? WHERE id = ?', (rec['notes'], rec['id']))
+                sync_fts_for_ids(conn, [rec['id']])
             self.main_win.statusBar().showMessage('Notes saved.', 2500)
 
     def _open_explorer(self):
@@ -7522,6 +7765,11 @@ class PhotoShelfWindow(QMainWindow):
         self._older_remaining = 0
         self._history_loading = False
         self._history_worker = None
+        self.timeline_skeleton = []
+        self.db_facets = None
+        self._loaded_yms = set()
+        self._loading_yms = set()
+        self._window_worker = None
         self.active_category = None
         self.cat_match_mode = 'any'
         self.people_filter = 'all'
@@ -7862,7 +8110,7 @@ class PhotoShelfWindow(QMainWindow):
         self.grid_view.open_item.connect(self._on_grid_open_idx)
         self.grid_view.selection_changed.connect(self._sync_bulk_bar)
         self.grid_view.context_menu_requested.connect(self._on_grid_context_menu_at)
-        self.grid_view.near_bottom.connect(self._on_timeline_near_bottom)
+        self.grid_view.need_months.connect(self._on_need_timeline_months)
         gpl.addWidget(self.grid_view, 1)
 
         self.bulk_bar = QFrame()
@@ -8380,20 +8628,80 @@ class PhotoShelfWindow(QMainWindow):
                 self._apply_theme(want_dark, save=False)
 
         self.db_counts = data.get('db_counts')
+        self.timeline_skeleton = list(data.get('timeline_skeleton') or [])
+        self.db_facets = data.get('db_facets')
         self._loaded_cutoff_ts = int(data.get('cutoff_ts') or 0)
         self._older_remaining = int(data.get('older_cnt') or 0)
         self._history_loading = False
+        self._loaded_yms = set()
+        self._loading_yms = set()
+        # Mark months that are already fully loaded in the initial 6-month window
+        if self._older_remaining == 0:
+            self._loaded_yms = {(s['yr'], s['mo']) for s in self.timeline_skeleton}
+        else:
+            cutoff_ymd = ts_ms_to_ymd(self._loaded_cutoff_ts)
+            if cutoff_ymd:
+                cy, cm = cutoff_ymd[0], cutoff_ymd[1]
+                for s in self.timeline_skeleton:
+                    if (s['yr'], s['mo']) > (cy, cm):
+                        self._loaded_yms.add((s['yr'], s['mo']))
 
         self.view_header.setVisible(True)
         self._refresh_combos_and_sidebar()
         self.refresh_view(reset_scroll=True)
         if self._older_remaining > 0:
             self.statusBar().showMessage(
-                f'Loaded recent 6 months ({fmt_num(len(self.files_by_id))} of {fmt_num(self.db_counts["active"])} items) · Scroll down to load older photos.',
-                6000
+                f'Timeline ready ({fmt_num(self.db_counts["active"])} items) · Scroll or scrub to any year to load on demand.',
+                5000
             )
         QTimer.singleShot(400, self._sweep_dot_trash_files)
         QTimer.singleShot(1500, self.start_thumb_pregen)
+
+    @Slot(list)
+    def _on_need_timeline_months(self, ym_list):
+        if self.current_view != 'timeline' or not ym_list:
+            return
+        # Prefetch +-1 adjacent month from skeleton for butter-smooth scrolling
+        skel_yms = [(s['yr'], s['mo']) for s in self.timeline_skeleton]
+        ym_to_pos = {ym: i for i, ym in enumerate(skel_yms)}
+        want = set()
+        for ym in ym_list:
+            pos = ym_to_pos.get(ym)
+            if pos is not None:
+                for dp in (-1, 0, 1):
+                    np_i = pos + dp
+                    if 0 <= np_i < len(skel_yms):
+                        want.add(skel_yms[np_i])
+            else:
+                want.add(ym)
+        to_fetch = [ym for ym in sorted(want, reverse=True) if ym not in self._loaded_yms and ym not in self._loading_yms]
+        if not to_fetch:
+            return
+        if self._window_worker is not None and self._window_worker.isRunning():
+            return
+        self._loading_yms.update(to_fetch)
+        self._window_worker = TimelineWindowWorker(to_fetch)
+        self._window_worker.loaded_window.connect(self._on_timeline_window_loaded)
+        self._window_worker.start()
+
+    @Slot(dict, list)
+    def _on_timeline_window_loaded(self, fetched_files, ym_pairs):
+        for ym in ym_pairs:
+            self._loading_yms.discard(ym)
+            self._loaded_yms.add(ym)
+        if fetched_files:
+            for fid, rec in fetched_files.items():
+                if fid not in self.files_by_id:
+                    self.files_by_id[fid] = rec
+            if self.current_view == 'timeline' and self.stack.currentIndex() == 0:
+                base = [f for f in self.active_files() if HIDDEN_ALBUM_ID not in f['albums']]
+                base.sort(key=lambda x: x.get('dateTaken') or 0, reverse=(not self.timeline_sort_asc))
+                self.grid_view.set_timeline_skeleton(
+                    self.timeline_skeleton, base,
+                    group_by=self.timeline_group_by,
+                    sort_asc=self.timeline_sort_asc,
+                    reset_scroll=False
+                )
 
     def _on_timeline_near_bottom(self):
         if self.current_view == 'timeline' and self._older_remaining > 0 and not self._history_loading:
@@ -8586,6 +8894,52 @@ class PhotoShelfWindow(QMainWindow):
             out.append(d)
         return out
 
+    def _search_timeline_sql(self):
+        '''Phase 3: Instant global search & filter across the entire SQLite library using FTS5 + indexes.'''
+        q = self.search_inp.text().strip()
+        t_idx = self.cmb_type.currentIndex()
+        tf = 'image' if t_idx == 1 else ('video' if t_idx == 2 else ('pdf' if t_idx == 3 else 'all'))
+        sf, pf, cf = self.source_filter, self.place_filter, self.camera_filter
+        self.btn_clear_filters.setVisible(self._has_active_filters())
+
+        clauses = ['trashed = 0', 'id NOT IN (SELECT fileId FROM file_albums WHERE albumId = ?)']
+        params = [HIDDEN_ALBUM_ID]
+        if tf != 'all':
+            clauses.append('type = ?')
+            params.append(tf)
+        if sf != 'all':
+            clauses.append('rootId = ?')
+            params.append(sf)
+        if pf != 'all':
+            clauses.append('placeCity = ?')
+            params.append(pf)
+        if cf != 'all':
+            clauses.append('camera = ?')
+            params.append(cf)
+
+        if q:
+            tokens = [tok.replace('"', ' ').strip() for tok in q.split() if tok.strip()]
+            fts_q = ' '.join(f'"{t}"*' for t in tokens if t)
+            like_q = f'%{q.lower()}%'
+            or_sub = []
+            sub_params = []
+            if fts_q:
+                or_sub.append('id IN (SELECT fileId FROM files_fts WHERE files_fts MATCH ?)')
+                sub_params.append(fts_q)
+            or_sub.append('id IN (SELECT fa.fileId FROM file_albums fa JOIN albums a ON a.albumId = fa.albumId WHERE LOWER(a.name) LIKE ?)')
+            sub_params.append(like_q)
+            or_sub.append('id IN (SELECT fc.fileId FROM faces fc JOIN people p ON p.personId = fc.personId WHERE fc.ignored = 0 AND p.ignored = 0 AND LOWER(p.name) LIKE ?)')
+            sub_params.append(like_q)
+            clauses.append('(' + ' OR '.join(or_sub) + ')')
+            params.extend(sub_params)
+
+        order_sql = 'dateTaken ASC' if self.timeline_sort_asc else 'dateTaken DESC'
+        try:
+            return self._query_files_sql(' AND '.join(clauses), params, order_sql=order_sql)
+        except Exception:
+            # Graceful fallback if FTS5 query syntax fails
+            return self._apply_filters([f for f in self.active_files() if HIDDEN_ALBUM_ID not in f['albums']])
+
     def people_names_for_file(self, file_id):
         names = []
         seen = set()
@@ -8762,18 +9116,24 @@ class PhotoShelfWindow(QMainWindow):
         self.cmb_source.setCurrentIndex(max(0, self.cmb_source.findData(self.source_filter)))
         self.cmb_source.blockSignals(False)
 
-        place_cnts = {}
-        cam_cnts = {}
-        for f in active:
-            if f.get('placeCity'):
-                place_cnts[f['placeCity']] = place_cnts.get(f['placeCity'], 0) + 1
-            if f.get('camera'):
-                cam_cnts[f['camera']] = cam_cnts.get(f['camera'], 0) + 1
+        if self.db_facets and self._older_remaining > 0:
+            place_items = self.db_facets.get('places', [])
+            cam_items = self.db_facets.get('cameras', [])
+        else:
+            place_cnts = {}
+            cam_cnts = {}
+            for f in active:
+                if f.get('placeCity'):
+                    place_cnts[f['placeCity']] = place_cnts.get(f['placeCity'], 0) + 1
+                if f.get('camera'):
+                    cam_cnts[f['camera']] = cam_cnts.get(f['camera'], 0) + 1
+            place_items = sorted(place_cnts.items(), key=lambda x: (-x[1], x[0]))
+            cam_items = sorted(cam_cnts.items(), key=lambda x: (-x[1], x[0]))
 
         self.cmb_place.blockSignals(True)
         self.cmb_place.clear()
         self.cmb_place.addItem('All places', 'all')
-        for city, c in sorted(place_cnts.items(), key=lambda x: (-x[1], x[0])):
+        for city, c in place_items:
             self.cmb_place.addItem(f'{city} ({fmt_num(c)})', city)
         self.cmb_place.setCurrentIndex(max(0, self.cmb_place.findData(self.place_filter)))
         self.cmb_place.blockSignals(False)
@@ -8781,7 +9141,7 @@ class PhotoShelfWindow(QMainWindow):
         self.cmb_camera.blockSignals(True)
         self.cmb_camera.clear()
         self.cmb_camera.addItem('All cameras', 'all')
-        for cam, c in sorted(cam_cnts.items(), key=lambda x: (-x[1], x[0])):
+        for cam, c in cam_items:
             self.cmb_camera.addItem(f'{cam} ({fmt_num(c)})', cam)
         self.cmb_camera.setCurrentIndex(max(0, self.cmb_camera.findData(self.camera_filter)))
         self.cmb_camera.blockSignals(False)
@@ -8931,7 +9291,10 @@ class PhotoShelfWindow(QMainWindow):
         if is_grid:
             self.stack.setCurrentIndex(0)
             if v == 'timeline':
-                base = [f for f in self.active_files() if HIDDEN_ALBUM_ID not in f['albums']]
+                if self._has_active_filters():
+                    base = self._search_timeline_sql()
+                else:
+                    base = [f for f in self.active_files() if HIDDEN_ALBUM_ID not in f['albums']]
                 self.lbl_view_title.setText('Timeline')
             elif v == 'catDetail':
                 cat = self.active_category
@@ -9099,12 +9462,6 @@ class PhotoShelfWindow(QMainWindow):
                     b_ren.clicked.connect(lambda: self._rename_city(k))
                     self.hdr_actions.addWidget(b_ren)
 
-            if v == 'timeline' and self._older_remaining > 0:
-                b_older = QPushButton(f'+ Load Older ({fmt_num(self._older_remaining)})')
-                b_older.setObjectName('tonalBtn')
-                b_older.setToolTip('Load the next 6 months of older photos')
-                b_older.clicked.connect(lambda: self._load_more_history(load_all=False))
-                self.hdr_actions.addWidget(b_older)
             if v in ('timeline', 'albumDetail', 'dateAlbumDetail', 'catDetail'):
                 is_asc = self.timeline_sort_asc if v == 'timeline' else self.album_sort_asc
                 b_sort = QPushButton('↑ Oldest First' if is_asc else '↓ Newest First')
@@ -9124,12 +9481,17 @@ class PhotoShelfWindow(QMainWindow):
                 filtered.sort(key=lambda x: x.get('dateTaken') or 0, reverse=(not self.album_sort_asc))
             else:
                 filtered.sort(key=lambda x: x.get('dateTaken') or 0, reverse=(not self.timeline_sort_asc))
-            self.grid_view.set_items(filtered, group_by=self.timeline_group_by, reset_scroll=reset_scroll)
-            if v == 'timeline' and self.db_counts and self._older_remaining > 0 and not self._has_active_filters():
-                self.lbl_view_sub.setText(
-                    f'{fmt_num(self.db_counts["active"])} total items ({fmt_num(len(filtered))} loaded) across {len(self.roots_by_id)} folder(s)'
+            if v == 'timeline' and self.timeline_skeleton and not self._has_active_filters():
+                self.grid_view.set_timeline_skeleton(
+                    self.timeline_skeleton, filtered,
+                    group_by=self.timeline_group_by,
+                    sort_asc=self.timeline_sort_asc,
+                    reset_scroll=reset_scroll
                 )
+                tot_cnt = self.db_counts['active'] if self.db_counts else len(filtered)
+                self.lbl_view_sub.setText(f'{fmt_num(tot_cnt)} items across {len(self.roots_by_id)} folder(s)')
             else:
+                self.grid_view.set_items(filtered, group_by=self.timeline_group_by, reset_scroll=reset_scroll)
                 self.lbl_view_sub.setText(f'{fmt_num(len(filtered))} items across {len(self.roots_by_id)} folder(s)')
             self._sync_bulk_bar()
             return
@@ -12569,6 +12931,7 @@ class PhotoShelfWindow(QMainWindow):
             ft_ins = [(r['id'], tg) for r in recs for tg in r['tags']]
             if ft_ins:
                 conn.executemany('INSERT OR IGNORE INTO file_tags (fileId, tag) VALUES (?, ?)', ft_ins)
+            sync_fts_for_ids(conn, [r['id'] for r in recs])
         self._refresh_nav_badges()
         self.statusBar().showMessage(f'Updated tags for {fmt_num(len(recs))} item(s).', 3500)
 
