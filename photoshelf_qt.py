@@ -176,7 +176,7 @@ except ImportError:
     pdfium = None
     HAS_PDFIUM = False
 
-APP_VERSION = 'v48 Qt'
+APP_VERSION = 'v49 Qt'
 IMAGE_EXTS = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif', 'tif', 'tiff'}
 VIDEO_EXTS = {'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', '3gp', 'mts', 'm2ts'}
 PDF_EXTS = {'pdf'}
@@ -1520,6 +1520,51 @@ def init_db():
             ''')
         except Exception:
             pass
+
+
+class AsyncDbWriter:
+    '''Single FIFO background thread for non-blocking SQLite writes (optimistic UI for People actions).
+    Guarantees strict write ordering, zero UI wait, and clean flush on shutdown or Undo.'''
+    def __init__(self):
+        self._q = queue.Queue()
+        self._thread = threading.Thread(target=self._run, name='PhotoShelfDbWriter', daemon=True)
+        self._thread.start()
+
+    def enqueue(self, ops):
+        '''ops: list of (sql, params, is_many) executed together in one atomic SQLite transaction.'''
+        if ops:
+            self._q.put(list(ops))
+
+    def flush(self, timeout=5.0):
+        done_ev = threading.Event()
+        self._q.put(done_ev)
+        done_ev.wait(timeout=timeout)
+
+    def shutdown(self):
+        self._q.put(None)
+        self._thread.join(timeout=3.0)
+
+    def _run(self):
+        while True:
+            item = self._q.get()
+            if item is None:
+                self._q.task_done()
+                break
+            if isinstance(item, threading.Event):
+                item.set()
+                self._q.task_done()
+                continue
+            try:
+                with get_db() as conn:
+                    for sql, params, is_many in item:
+                        if is_many:
+                            conn.executemany(sql, params)
+                        else:
+                            conn.execute(sql, params)
+            except Exception:
+                pass
+            finally:
+                self._q.task_done()
 
 
 def sync_fts_for_ids(conn, file_ids):
@@ -8463,6 +8508,7 @@ class PhotoShelfWindow(QMainWindow):
         self._live_scan_refresh_timer.timeout.connect(self._flush_live_scan_refresh)
         self._live_scan_pending = False
 
+        self.db_writer = AsyncDbWriter()
         self.thumb_cache = ThumbCache(max_items=2000)
         self.face_thumb_cache = FaceThumbCache(max_items=3000)
         self.collage_cache = CollageCache(max_items=400)
@@ -9142,6 +9188,7 @@ class PhotoShelfWindow(QMainWindow):
     def _undo_last_people_action(self):
         if not self._people_undo_stack:
             return
+        self.db_writer.flush()
         entry = self._people_undo_stack.pop()
         with get_db() as conn:
             if entry['people_before']:
@@ -10793,10 +10840,11 @@ class PhotoShelfWindow(QMainWindow):
             return
         lock_before = self._clone_people_face_lock()
         faces_before = [self._snapshot_face(self.faces_by_id[fid]) for fid in fids]
-        with get_db() as conn:
-            conn.executemany('UPDATE faces SET confirmed = 1 WHERE faceId = ?', [(f,) for f in fids])
         for fid in fids:
             self.faces_by_id[fid]['confirmed'] = True
+        self.db_writer.enqueue([
+            ('UPDATE faces SET confirmed = 1 WHERE faceId = ?', [(f,) for f in fids], True)
+        ])
         lbl = f'Confirmed {fmt_num(len(fids))} face(s)'
         self._push_people_undo(lbl, faces_before=faces_before, lock_before=lock_before)
         self.people_faces_view.clear_selection()
@@ -10984,8 +11032,9 @@ class PhotoShelfWindow(QMainWindow):
         lock_before = self._clone_people_face_lock()
         faces_before = [self._snapshot_face(fc)]
         fc['confirmed'] = True
-        with get_db() as conn:
-            conn.execute('UPDATE faces SET confirmed = 1 WHERE faceId = ?', (fid,))
+        self.db_writer.enqueue([
+            ('UPDATE faces SET confirmed = 1 WHERE faceId = ?', (fid,), False)
+        ])
         p_nm = self.people_by_id.get(pid, {}).get('name', 'Person')
         self._push_people_undo(f'Confirmed face for "{p_nm}"', faces_before=faces_before, lock_before=lock_before)
         self._refresh_people_after_face_action(pid)
@@ -11014,15 +11063,18 @@ class PhotoShelfWindow(QMainWindow):
         new_name = f'Person {max_num + 1}'
         now_ms = int(time.time() * 1000)
 
-        with get_db() as conn:
-            conn.execute(
+        self.db_writer.enqueue([
+            (
                 'INSERT INTO people (personId, name, coverFaceId, categories, ignored, createdAt) VALUES (?, ?, ?, "[]", 0, ?)',
-                (new_pid, new_name, fid, now_ms)
-            )
-            conn.execute(
+                (new_pid, new_name, fid, now_ms),
+                False
+            ),
+            (
                 'UPDATE faces SET personId = ?, confirmed = 1, rejectedPids = ? WHERE faceId = ?',
-                (new_pid, json.dumps(fc['rejectedPids']), fid)
-            )
+                (new_pid, json.dumps(fc['rejectedPids']), fid),
+                False
+            ),
+        ])
 
         old_list = self.faces_by_person.get(pid)
         if old_list and fid in old_list:
@@ -11253,11 +11305,9 @@ class PhotoShelfWindow(QMainWindow):
             fc['confirmed'] = True
             self.faces_by_person.setdefault(new_pid, []).append(fid)
 
-        with get_db() as conn:
-            conn.executemany(
-                'UPDATE faces SET personId = ?, confirmed = 1, rejectedPids = ? WHERE faceId = ?',
-                db_rows
-            )
+        self.db_writer.enqueue([
+            ('UPDATE faces SET personId = ?, confirmed = 1, rejectedPids = ? WHERE faceId = ?', db_rows, True)
+        ])
 
         target_name = self.people_by_id[new_pid]['name']
         lbl = f'Reassigned {fmt_num(len(targets))} face(s) to "{target_name}"'
@@ -11555,9 +11605,10 @@ class PhotoShelfWindow(QMainWindow):
             if fid in self.faces_by_id
         ]
         params = [(pid,) for pid in pids]
-        with get_db() as conn:
-            conn.executemany('UPDATE people SET ignored = 1 WHERE personId = ?', params)
-            conn.executemany('UPDATE faces SET ignored = 1 WHERE personId = ?', params)
+        self.db_writer.enqueue([
+            ('UPDATE people SET ignored = 1 WHERE personId = ?', params, True),
+            ('UPDATE faces SET ignored = 1 WHERE personId = ?', params, True),
+        ])
 
         for pid in pids:
             p = self.people_by_id.pop(pid, None)
@@ -11602,9 +11653,10 @@ class PhotoShelfWindow(QMainWindow):
             if fid in self.ignored_faces_by_id
         ]
         params = [(pid,) for pid in pids]
-        with get_db() as conn:
-            conn.executemany('UPDATE people SET ignored = 0 WHERE personId = ?', params)
-            conn.executemany('UPDATE faces SET ignored = 0 WHERE personId = ?', params)
+        self.db_writer.enqueue([
+            ('UPDATE people SET ignored = 0 WHERE personId = ?', params, True),
+            ('UPDATE faces SET ignored = 0 WHERE personId = ?', params, True),
+        ])
 
         for pid in pids:
             p = self.ignored_people_by_id.pop(pid, None)
@@ -14007,6 +14059,8 @@ class PhotoShelfWindow(QMainWindow):
             self.refresh_view()
 
     def closeEvent(self, event):
+        if hasattr(self, 'db_writer'):
+            self.db_writer.shutdown()
         self.cancel_active_tasks()
         for w in (self.scan_worker, self.pregen_worker, self.face_worker, self.suggest_worker, self.things_worker, self.doc_worker, self.ocr_worker, self.place_worker, self.map_worker, self.dup_worker):
             if w and w.isRunning():
