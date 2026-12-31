@@ -176,7 +176,7 @@ except ImportError:
     pdfium = None
     HAS_PDFIUM = False
 
-APP_VERSION = 'v50 Qt'
+APP_VERSION = 'v51 Qt'
 IMAGE_EXTS = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif', 'tif', 'tiff'}
 VIDEO_EXTS = {'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', '3gp', 'mts', 'm2ts'}
 PDF_EXTS = {'pdf'}
@@ -1686,6 +1686,30 @@ class FaceThumbSignals(QObject):
     loaded = Signal(str, QImage)
 
 
+def auto_lighten_dark_qimage(qimg):
+    '''Automatically lift shadows/brightness on dark face thumbnails without washing out well-lit faces.'''
+    if qimg is None or qimg.isNull() or np is None:
+        return qimg
+    try:
+        argb = qimg.convertToFormat(QImage.Format.Format_ARGB32)
+        h, w = argb.height(), argb.width()
+        arr = np.frombuffer(argb.constBits(), dtype=np.uint8).reshape((h, w, 4))
+        lum = 0.114 * arr[:, :, 0] + 0.587 * arr[:, :, 1] + 0.299 * arr[:, :, 2]
+        mean_lum = float(lum.mean())
+        if mean_lum >= 96.0:
+            return qimg
+        # Smooth gamma lift proportional to how dark the face is (gamma 0.48..0.85)
+        gamma = max(0.48, min(0.85, 0.45 + (mean_lum / 96.0) * 0.40))
+        lut = np.clip(((np.arange(256, dtype=np.float32) / 255.0) ** gamma) * 255.0, 0, 255).astype(np.uint8)
+        out_arr = arr.copy()
+        out_arr[:, :, 0] = lut[arr[:, :, 0]]
+        out_arr[:, :, 1] = lut[arr[:, :, 1]]
+        out_arr[:, :, 2] = lut[arr[:, :, 2]]
+        return QImage(out_arr.tobytes(), w, h, w * 4, QImage.Format.Format_ARGB32).copy()
+    except Exception:
+        return qimg
+
+
 class FaceThumbTask(QRunnable):
     def __init__(self, key, img_path, circle, size, signals):
         super().__init__()
@@ -1707,6 +1731,7 @@ class FaceThumbTask(QRunnable):
             img = img.copy((w - side) // 2, (h - side) // 2, side, side)
         if img.width() != self.size:
             img = img.scaled(self.size, self.size, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+        img = auto_lighten_dark_qimage(img)
         self.signals.loaded.emit(self.key, img)
 
 
@@ -2783,8 +2808,56 @@ class PlaceScanWorker(QThread):
                     'UPDATE files SET lat=?, lon=?, placeCity=?, placeState=?, placeCountry=? WHERE id=?',
                     batch
                 )
+
+        # Infer location for videos (without EXIF GPS) from nearest located photo within +-2 hours
+        vid_inferred = 0
+        if not self._cancel:
+            with get_db() as conn:
+                loc_photos = conn.execute(
+                    "SELECT dateTaken, lat, lon, placeCity, placeState, placeCountry "
+                    "FROM files WHERE trashed = 0 AND type = 'image' AND dateTaken > 0 AND placeCity != '' "
+                    "ORDER BY dateTaken ASC"
+                ).fetchall()
+                unloc_videos = conn.execute(
+                    "SELECT id, dateTaken FROM files "
+                    "WHERE trashed = 0 AND type = 'video' AND dateTaken > 0 AND (placeCity IS NULL OR placeCity = '')"
+                ).fetchall()
+            if loc_photos and unloc_videos:
+                ts_list = [int(r['dateTaken']) for r in loc_photos]
+                max_gap_ms = 2 * 3600 * 1000  # 2 hours
+                v_batch = []
+                for vr in unloc_videos:
+                    if self._cancel:
+                        break
+                    vts = int(vr['dateTaken'] or 0)
+                    if vts <= 0:
+                        continue
+                    pos = bisect.bisect_left(ts_list, vts)
+                    best_r = None
+                    best_d = max_gap_ms + 1
+                    for cand_i in (pos - 1, pos):
+                        if 0 <= cand_i < len(loc_photos):
+                            d = abs(ts_list[cand_i] - vts)
+                            if d < best_d:
+                                best_d = d
+                                best_r = loc_photos[cand_i]
+                    if best_r is not None and best_d <= max_gap_ms:
+                        v_batch.append((
+                            best_r['lat'], best_r['lon'],
+                            best_r['placeCity'], best_r['placeState'], best_r['placeCountry'],
+                            vr['id']
+                        ))
+                if v_batch:
+                    with get_db() as conn:
+                        conn.executemany(
+                            'UPDATE files SET lat=?, lon=?, placeCity=?, placeState=?, placeCountry=? WHERE id=?',
+                            v_batch
+                        )
+                    vid_inferred = len(v_batch)
+
+        v_txt = f', inferred {fmt_num(vid_inferred)} video(s) from nearby photos' if vid_inferred else ''
         self.finished_places.emit(
-            f'Places ready ({fmt_num(GEO_INDEX.city_count)} offline cities): located {fmt_num(updated)} photo(s).'
+            f'Places ready ({fmt_num(GEO_INDEX.city_count)} offline cities): located {fmt_num(updated)} photo(s){v_txt}.'
         )
 
 
@@ -4904,7 +4977,7 @@ class PeopleListDelegate(QStyledItemDelegate):
         self.dark_theme = True
 
     def sizeHint(self, option, index):
-        return QSize(230, 52)
+        return QSize(230, 68)
 
     def paint(self, painter, option, index):
         e = index.data(Qt.ItemDataRole.UserRole)
@@ -4931,9 +5004,9 @@ class PeopleListDelegate(QStyledItemDelegate):
             painter.setPen(Qt.PenStyle.NoPen)
             painter.drawRoundedRect(rect, 8, 8)
 
-        av_r = QRect(rect.left() + 8, rect.top() + (rect.height() - 36) // 2, 36, 36)
+        av_r = QRect(rect.left() + 8, rect.top() + (rect.height() - 52) // 2, 52, 52)
         cov_fid = e.get('cover_face_id') or e['person']['personId']
-        pm = self.face_cache.get(cov_fid, e.get('avatar') or '', size=72)
+        pm = self.face_cache.get(cov_fid, e.get('avatar') or '', size=104)
         painter.save()
         cp = QPainterPath()
         cp.addEllipse(av_r)
@@ -4972,7 +5045,7 @@ class PeopleListDelegate(QStyledItemDelegate):
         painter.setFont(nf)
         painter.setPen(accent if is_sel else text_col)
         name_el = QFontMetrics(nf).elidedText(e['person']['name'], Qt.TextElideMode.ElideRight, tw)
-        painter.drawText(QRect(tx, rect.top() + 5, tw, 20), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, name_el)
+        painter.drawText(QRect(tx, rect.top() + 12, tw, 22), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, name_el)
 
         sf = painter.font()
         sf.setPointSize(8)
@@ -4982,7 +5055,7 @@ class PeopleListDelegate(QStyledItemDelegate):
         conf_cnt = e.get('confirmed_count', e['photo_count'])
         sub_txt = f'{fmt_num(conf_cnt)} face(s)' if not sug_cnt else f'{fmt_num(conf_cnt)} confirmed · {fmt_num(sug_cnt)} suggested'
         sub_el = QFontMetrics(sf).elidedText(sub_txt, Qt.TextElideMode.ElideRight, tw)
-        painter.drawText(QRect(tx, rect.top() + 25, tw, 18), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, sub_el)
+        painter.drawText(QRect(tx, rect.top() + 34, tw, 18), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, sub_el)
         painter.restore()
 
 
@@ -5020,6 +5093,7 @@ class PeoplePrefetchWorker(QThread):
                         img = img.copy((w - side) // 2, (h - side) // 2, side, side)
                     if img.width() != sz:
                         img = img.scaled(sz, sz, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+                    img = auto_lighten_dark_qimage(img)
                     if not self._cancel:
                         self.face_ready.emit(key, img)
                 else:
@@ -7678,45 +7752,54 @@ class InlinePhotoViewer(QWidget):
         self.lbl_title.setStyleSheet('font-weight: 600; font-size: 13.5px; margin-left: 6px;')
         bar_lay.addWidget(self.lbl_title, 1)
 
-        self.btn_fav = QPushButton('♥ Fav')
+        self.btn_fav = QPushButton('♡')
+        self.btn_fav.setToolTip('Toggle Favourite (F)')
+        self.btn_fav.setFixedWidth(36)
         self.btn_fav.clicked.connect(self._toggle_fav)
-        self.btn_tags = QPushButton('Tags')
-        self.btn_tags.clicked.connect(self._edit_tags)
-        self.btn_albums = QPushButton('Albums')
-        self.btn_albums.clicked.connect(self._edit_albums)
-        self.btn_loc = QPushButton('📍 Location')
-        self.btn_loc.setToolTip('Edit photo location metadata (keeps original file dates untouched)')
-        self.btn_loc.clicked.connect(self._edit_location)
+
         self.btn_edit = QPushButton('🎛 Edit')
         self.btn_edit.setCheckable(True)
-        self.btn_edit.setToolTip('Non-destructive Picasa-style edits (Brightness, Contrast, Saturation, Warmth, Rotate)')
+        self.btn_edit.setToolTip('Non-destructive edits (Brightness, Contrast, Saturation, Warmth, Rotate)')
         self.btn_edit.toggled.connect(self._on_edit_panel_toggled)
-        self.btn_hide = QPushButton('Hide')
-        self.btn_hide.clicked.connect(self._toggle_hide)
+
         self.btn_zout = QPushButton('−')
-        self.btn_zout.setFixedWidth(30)
+        self.btn_zout.setFixedWidth(28)
+        self.btn_zout.setToolTip('Zoom Out')
         self.btn_zout.clicked.connect(lambda: self._set_zoom(self.zoom - 0.25))
         self.btn_zreset = QPushButton('Fit')
-        self.btn_zreset.setFixedWidth(48)
+        self.btn_zreset.setFixedWidth(44)
+        self.btn_zreset.setToolTip('Fit to Window')
         self.btn_zreset.clicked.connect(lambda: self._set_zoom(1.0))
         self.btn_zin = QPushButton('+')
-        self.btn_zin.setFixedWidth(30)
+        self.btn_zin.setFixedWidth(28)
+        self.btn_zin.setToolTip('Zoom In')
         self.btn_zin.clicked.connect(lambda: self._set_zoom(self.zoom + 0.25))
-        self.btn_copy_path = QPushButton('📋 Copy Path')
-        self.btn_copy_path.setToolTip('Copy full file path (with folder location) to clipboard')
-        self.btn_copy_path.clicked.connect(self._copy_path)
-        self.btn_explorer = QPushButton('Explorer')
-        self.btn_explorer.clicked.connect(self._open_explorer)
+
+        self.btn_more = QPushButton('⋯ More')
+        self.btn_more.setToolTip('Tags, Albums, Location, Hide, Copy Path, Explorer')
+        self._more_menu = QMenu(self)
+        self._more_menu.addAction('🏷 Edit Tags', self._edit_tags)
+        self._more_menu.addAction('◫ Edit Albums', self._edit_albums)
+        self._more_menu.addAction('📍 Edit Location', self._edit_location)
+        self._act_hide = self._more_menu.addAction('🙈 Hide Photo', self._toggle_hide)
+        self._more_menu.addSeparator()
+        self._more_menu.addAction('📋 Copy Full Path', self._copy_path)
+        self._more_menu.addAction('📂 Show in Explorer', self._open_explorer)
+        self.btn_more.setMenu(self._more_menu)
+
         self.btn_info = QPushButton('ⓘ Info')
         self.btn_info.setCheckable(True)
         self.btn_info.setChecked(True)
+        self.btn_info.setToolTip('Toggle Info Panel (I)')
         self.btn_info.toggled.connect(lambda on: self.info_panel.setVisible(on))
-        self.btn_trash = QPushButton('🗑 Trash')
+
+        self.btn_trash = QPushButton('🗑')
         self.btn_trash.setObjectName('dangerBtn')
+        self.btn_trash.setFixedWidth(36)
+        self.btn_trash.setToolTip('Move to Trash (Del)')
         self.btn_trash.clicked.connect(self._trash_current)
 
-        for w in (self.btn_fav, self.btn_tags, self.btn_albums, self.btn_loc, self.btn_edit, self.btn_hide, self.btn_zout,
-                  self.btn_zreset, self.btn_zin, self.btn_copy_path, self.btn_explorer, self.btn_info, self.btn_trash):
+        for w in (self.btn_fav, self.btn_edit, self.btn_zout, self.btn_zreset, self.btn_zin, self.btn_more, self.btn_info, self.btn_trash):
             bar_lay.addWidget(w)
         root_lay.addWidget(bar)
 
@@ -7877,7 +7960,8 @@ class InlinePhotoViewer(QWidget):
         self.idx = max(0, min(start_idx, len(self.items) - 1)) if self.items else 0
         self.zoom = 1.0
         self.dirty = False
-        self.btn_back.setText(f'← Back to {back_label}')
+        self.btn_back.setText('← Back')
+        self.btn_back.setToolTip(f'Back to {back_label} (Esc)')
         self.btn_zreset.setText('Fit')
         self._load_current()
         self.setFocus(Qt.FocusReason.OtherFocusReason)
@@ -8056,8 +8140,8 @@ class InlinePhotoViewer(QWidget):
             self.back_requested.emit()
             return
         self.lbl_title.setText(f'{rec["name"]}  ({self.idx + 1} / {fmt_num(len(self.items))})')
-        self.btn_fav.setText('♥ Fav' if rec.get('fav') else '♡ Fav')
-        self.btn_hide.setText('Unhide' if HIDDEN_ALBUM_ID in (rec.get('albums') or []) else 'Hide')
+        self.btn_fav.setText('♥' if rec.get('fav') else '♡')
+        self._act_hide.setText('👁 Unhide Photo' if HIDDEN_ALBUM_ID in (rec.get('albums') or []) else '🙈 Hide Photo')
         full_path = self._full_path(rec)
 
         self.orig_pm = None
@@ -8343,7 +8427,7 @@ class InlinePhotoViewer(QWidget):
         if rec:
             self.dirty = True
             self.main_win.toggle_hide_photos([rec], refresh=False)
-            self.btn_hide.setText('Unhide' if HIDDEN_ALBUM_ID in (rec.get('albums') or []) else 'Hide')
+            self._act_hide.setText('👁 Unhide Photo' if HIDDEN_ALBUM_ID in (rec.get('albums') or []) else '🙈 Hide Photo')
             self._refresh_info(rec)
 
     def _toggle_fav(self):
@@ -8351,7 +8435,7 @@ class InlinePhotoViewer(QWidget):
         if rec:
             self.dirty = True
             self.main_win.toggle_favourite([rec])
-            self.btn_fav.setText('♥ Fav' if rec.get('fav') else '♡ Fav')
+            self.btn_fav.setText('♥' if rec.get('fav') else '♡')
 
     def _edit_tags(self):
         rec = self._current()
@@ -8554,6 +8638,11 @@ class NavItemWidget(QFrame):
 
     def set_count(self, text):
         self.lbl_badge.setText(str(text))
+
+    def set_collapsed(self, collapsed):
+        self.lbl_text.setVisible(not collapsed)
+        self.lbl_badge.setVisible(not collapsed)
+        self.setToolTip(self.lbl_text.text() if collapsed else '')
 
     def set_active(self, active, dark=True):
         val = 'true' if active else 'false'
@@ -8776,12 +8865,24 @@ class PhotoShelfWindow(QMainWindow):
         body.setContentsMargins(0, 0, 0, 0)
         body.setSpacing(0)
 
-        sidebar = QFrame()
+        self.sidebar_collapsed = False
+        self.sidebar = QFrame()
+        sidebar = self.sidebar
         sidebar.setObjectName('sidebar')
         sidebar.setFixedWidth(244)
         sb = QVBoxLayout(sidebar)
-        sb.setContentsMargins(8, 10, 8, 10)
+        sb.setContentsMargins(8, 8, 8, 10)
         sb.setSpacing(2)
+
+        sb_tog_row = QHBoxLayout()
+        sb_tog_row.setContentsMargins(4, 0, 4, 4)
+        self.btn_sb_toggle = QPushButton('☰')
+        self.btn_sb_toggle.setFixedSize(32, 28)
+        self.btn_sb_toggle.setToolTip('Collapse / expand sidebar')
+        self.btn_sb_toggle.clicked.connect(self._toggle_sidebar_collapsed)
+        sb_tog_row.addWidget(self.btn_sb_toggle)
+        sb_tog_row.addStretch(1)
+        sb.addLayout(sb_tog_row)
 
         self.nav_items = {}
         top_nav = [
@@ -8822,7 +8923,9 @@ class PhotoShelfWindow(QMainWindow):
         sep2.setStyleSheet('color: #2a313f; margin: 6px 6px;')
         sb.addWidget(sep2)
 
-        src_hdr = QHBoxLayout()
+        self.src_hdr_wrap = QWidget()
+        self.src_hdr_wrap.setStyleSheet('background: transparent;')
+        src_hdr = QHBoxLayout(self.src_hdr_wrap)
         src_hdr.setContentsMargins(10, 2, 6, 2)
         l_src = QLabel('SOURCES')
         l_src.setStyleSheet('font-size: 11px; font-weight: 700; color: #6f7a8c;')
@@ -8833,7 +8936,7 @@ class PhotoShelfWindow(QMainWindow):
         src_hdr.addWidget(l_src)
         src_hdr.addStretch(1)
         src_hdr.addWidget(b_src_add)
-        sb.addLayout(src_hdr)
+        sb.addWidget(self.src_hdr_wrap)
 
         self.sources_list = QListWidget()
         self.sources_list.setMaximumHeight(165)
@@ -9049,12 +9152,10 @@ class PhotoShelfWindow(QMainWindow):
         lp_top.addWidget(self.cmb_people_sort)
         lp_lay.addLayout(lp_top)
 
-        self.people_chip_wrap = QWidget()
-        self.people_chip_wrap.setStyleSheet('background: transparent;')
-        self.people_chip_grid = QGridLayout(self.people_chip_wrap)
-        self.people_chip_grid.setContentsMargins(0, 0, 0, 0)
-        self.people_chip_grid.setSpacing(5)
-        lp_lay.addWidget(self.people_chip_wrap)
+        self.cmb_people_filter = QComboBox()
+        self.cmb_people_filter.setToolTip('Filter people by status or category')
+        self.cmb_people_filter.currentIndexChanged.connect(self._on_people_filter_combo_changed)
+        lp_lay.addWidget(self.cmb_people_filter)
 
         self.people_list_model = PeopleListModel(self)
         self.people_list_delegate = PeopleListDelegate(self.face_thumb_cache, self)
@@ -9213,6 +9314,19 @@ class PhotoShelfWindow(QMainWindow):
 
         hint = 'OpenCV active (Video Thumbs + Face AI + Things AI ready)' if HAS_CV2 else 'Install opencv-python-headless for Video Thumbs, Face AI & Things AI'
         self.statusBar().showMessage(f'Data: {DATA_DIR}  ·  {hint}')
+
+    def _toggle_sidebar_collapsed(self):
+        self.sidebar_collapsed = not self.sidebar_collapsed
+        col = self.sidebar_collapsed
+        self.sidebar.setFixedWidth(56 if col else 244)
+        for ni in self.nav_items.values():
+            ni.set_collapsed(col)
+        self.src_hdr_wrap.setVisible(not col)
+        self.sources_list.setVisible(not col)
+        if col and self.task_dock.isVisible():
+            self.task_dock.setVisible(False)
+        elif not col and any(t.get('running') for t in self.tasks_state.values()):
+            self.task_dock.setVisible(True)
 
     def _apply_theme(self, dark, save=False):
         self.dark_theme = bool(dark)
@@ -10652,39 +10766,38 @@ class PhotoShelfWindow(QMainWindow):
         self._people_ign_cache = ign_entries
         self._rebuild_people_top_header(act_entries, ign_cnt)
 
-        while self.people_chip_grid.count():
-            it = self.people_chip_grid.takeAt(0)
-            if it.widget():
-                it.widget().deleteLater()
-        self._people_chips.clear()
-
         named_cnt = sum(1 for e in act_entries if e['named'])
         unnamed_cnt = len(act_entries) - named_cnt
         sug_people_cnt = sum(1 for e in act_entries if e.get('suggested_count', 0) > 0)
         chips = [
-            ('all', f'All ({len(act_entries)})', ''),
-            ('named', f'Named ({named_cnt})', ''),
-            ('unnamed', f'Unnamed ({unnamed_cnt})', ''),
+            ('all', f'All People ({fmt_num(len(act_entries))})'),
+            ('named', f'Named ({fmt_num(named_cnt)})'),
+            ('unnamed', f'Unnamed ({fmt_num(unnamed_cnt)})'),
         ]
         if sug_people_cnt:
-            chips.append(('suggested', f'? Review ({sug_people_cnt})', 'ignored'))
+            chips.append(('suggested', f'? Review Suggestions ({fmt_num(sug_people_cnt)})'))
         for cat in self._all_people_categories():
             ccnt = sum(1 for e in act_entries if cat in e['person'].get('categories', []))
             if ccnt:
-                chips.append((f'cat:{cat}', f'{cat} ({ccnt})', ''))
-        chips.append(('ignored', f'Ignored ({ign_cnt})', 'ignored'))
+                chips.append((f'cat:{cat}', f'Category: {cat} ({fmt_num(ccnt)})'))
+        chips.append(('ignored', f'Ignored ({fmt_num(ign_cnt)})'))
 
-        for idx, (fk, flbl, kind) in enumerate(chips):
-            ch = QPushButton(flbl)
-            ch.setObjectName('chipBtn')
-            if kind:
-                ch.setProperty('kind', kind)
-            ch.setProperty('active', 'true' if self.people_filter == fk else 'false')
-            ch.clicked.connect(lambda _=False, k=fk: self._set_people_filter(k))
-            self.people_chip_grid.addWidget(ch, idx // 2, idx % 2)
-            self._people_chips[fk] = ch
+        self.cmb_people_filter.blockSignals(True)
+        self.cmb_people_filter.clear()
+        sel_idx = 0
+        for idx, (fk, flbl) in enumerate(chips):
+            self.cmb_people_filter.addItem(flbl, fk)
+            if self.people_filter == fk:
+                sel_idx = idx
+        self.cmb_people_filter.setCurrentIndex(sel_idx)
+        self.cmb_people_filter.blockSignals(False)
 
         self._refresh_people_split_list(reset_right_scroll=reset_scroll)
+
+    def _on_people_filter_combo_changed(self):
+        fk = self.cmb_people_filter.currentData()
+        if fk and fk != self.people_filter:
+            self._set_people_filter(fk)
 
     def _on_people_sort_changed(self):
         val = self.cmb_people_sort.currentData() or 'count'
