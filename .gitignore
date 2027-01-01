@@ -12,3 +12,5 @@ venv/
 Thumbs.db
 .DS_Store
 .vscode/
+credentials.json
+token.json
