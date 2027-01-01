@@ -213,7 +213,7 @@ except ImportError:
     pdfium = None
     HAS_PDFIUM = False
 
-APP_VERSION = 'v57 Qt'
+APP_VERSION = 'v58 Qt'
 IMAGE_EXTS = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif', 'tif', 'tiff'}
 VIDEO_EXTS = {'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', '3gp', 'mts', 'm2ts'}
 PDF_EXTS = {'pdf'}
@@ -441,6 +441,7 @@ AUTO_TAG_SET = {
 
 DEFAULT_CATEGORIES = ['Family', 'Friends', 'Work', 'Travel']
 HIDDEN_ALBUM_ID = 'sys_hidden'
+UNNAMED_GROUP_PID = '__unnamed_group__'
 ROOT_FILES_TOKEN = '__root_files__'
 
 
@@ -2019,16 +2020,11 @@ class StartupLoadWorker(QThread):
                 d['selectedSubfolders'] = parse_selected_subfolders(d.get('selectedSubfolders'))
                 roots_by_id[d['rootId']] = d
 
-            # Lazy-load: fetch only the latest ~6 months first so startup is near-instant
-            self.progress.emit('Loading recent 6 months of media...', 28)
+            # Fast indexed startup: load only the latest 800 items using idx_files_trashed_date
+            self.progress.emit('Loading recent media...', 28)
             conn.row_factory = None
-            max_dt_row = conn.execute('SELECT MAX(dateTaken) FROM files WHERE trashed = 0').fetchone()
-            max_dt = int(max_dt_row[0] or 0) if (max_dt_row and max_dt_row[0]) else int(time.time() * 1000)
-            cutoff_ts = max(0, max_dt - 183 * 86400 * 1000)
-
             cur = conn.execute(
-                'SELECT * FROM files WHERE COALESCE(dateTaken, 0) >= ? ORDER BY dateTaken DESC',
-                (cutoff_ts,)
+                'SELECT * FROM files WHERE trashed = 0 ORDER BY dateTaken DESC LIMIT 800'
             )
             col_names = [d[0] for d in cur.description]
             col_idx = {c: i for i, c in enumerate(col_names)}
@@ -2038,59 +2034,55 @@ class StartupLoadWorker(QThread):
             idx_tags = col_idx.get('tags')
             idx_albs = col_idx.get('albums')
             raw_files = cur.fetchall()
-            if len(raw_files) < 500:
-                cur = conn.execute('SELECT * FROM files ORDER BY dateTaken DESC LIMIT 2000')
-                raw_files = cur.fetchall()
-                cutoff_ts = int(raw_files[-1][col_idx['dateTaken']] or 0) if raw_files else 0
             total_f = len(raw_files)
-            older_cnt_row = conn.execute(
-                'SELECT COUNT(*) FROM files WHERE COALESCE(dateTaken, 0) < ?',
-                (cutoff_ts,)
-            ).fetchone()
-            older_cnt = int(older_cnt_row[0] or 0) if older_cnt_row else 0
+            cutoff_ts = int(raw_files[-1][col_idx['dateTaken']] or 0) if raw_files else 0
 
-            # Compute TRUE library-wide counts directly in SQLite (fast indexed pass, no need to load all rows)
-            cnt_row = conn.execute('''
-                SELECT
-                    SUM(CASE WHEN trashed = 0 THEN 1 ELSE 0 END) AS activeCnt,
-                    SUM(CASE WHEN trashed = 1 THEN 1 ELSE 0 END) AS trashedCnt,
-                    SUM(CASE WHEN trashed = 0 AND fav = 1 THEN 1 ELSE 0 END) AS favCnt,
-                    SUM(CASE WHEN trashed = 0 AND (type = 'pdf' OR tags LIKE '%"document"%' OR tags LIKE '%"id_document"%' OR tags LIKE '%"screenshot"%') THEN 1 ELSE 0 END) AS docCnt,
-                    COUNT(DISTINCT CASE WHEN trashed = 0 AND placeCity != '' THEN placeCity END) AS placeCnt
-                FROM files
-            ''').fetchone()
+            # One-time fast repair for yr/mmdd and file_tags (never re-scans entire DB on subsequent launches)
+            if smap.get('phase1_repairs_v2') != '1':
+                fix_md = []
+                for fid, dt_ms in conn.execute(
+                    'SELECT id, dateTaken FROM files WHERE dateTaken > 0 AND (yr = 0 OR yr IS NULL OR mmdd = 0 OR mmdd IS NULL)'
+                ).fetchall():
+                    ymd = ts_ms_to_ymd(dt_ms)
+                    if ymd:
+                        fix_md.append((ymd[1] * 100 + ymd[2], ymd[0], fid))
+                if fix_md:
+                    conn.executemany('UPDATE files SET mmdd = ?, yr = ? WHERE id = ?', fix_md)
+                missing_ft = conn.execute(
+                    "SELECT id, tags FROM files WHERE tags IS NOT NULL AND tags != '' AND tags != '[]' "
+                    "AND id NOT IN (SELECT DISTINCT fileId FROM file_tags)"
+                ).fetchall()
+                if missing_ft:
+                    sync_file_tags(conn, [(r[0], r[1]) for r in missing_ft])
+                conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('phase1_repairs_v2', '1')")
+                conn.commit()
+                smap['phase1_repairs_v2'] = '1'
+
+            # Compute TRUE library-wide counts via indexed queries (zero full-table text LIKE scans)
+            active_cnt = int((conn.execute('SELECT COUNT(*) FROM files WHERE trashed = 0').fetchone() or (0,))[0] or 0)
+            trashed_cnt = int((conn.execute('SELECT COUNT(*) FROM files WHERE trashed = 1').fetchone() or (0,))[0] or 0)
+            fav_cnt = int((conn.execute('SELECT COUNT(*) FROM files WHERE trashed = 0 AND fav = 1').fetchone() or (0,))[0] or 0)
+            doc_cnt = int((conn.execute(
+                "SELECT COUNT(DISTINCT ft.fileId) FROM file_tags ft "
+                "JOIN files f ON f.id = ft.fileId AND f.trashed = 0 "
+                "WHERE ft.tag IN ('document', 'id_document', 'screenshot', 'pdf')"
+            ).fetchone() or (0,))[0] or 0)
+            place_cnt = int((conn.execute(
+                "SELECT COUNT(DISTINCT placeCity) FROM files WHERE trashed = 0 AND placeCity != ''"
+            ).fetchone() or (0,))[0] or 0)
             root_counts = {
                 r[0]: int(r[1] or 0)
                 for r in conn.execute('SELECT rootId, COUNT(*) FROM files WHERE trashed = 0 GROUP BY rootId').fetchall()
             }
+            older_cnt = max(0, active_cnt - total_f)
             db_counts = {
-                'active': int((cnt_row[0] if cnt_row else 0) or 0),
-                'trashed': int((cnt_row[1] if cnt_row else 0) or 0),
-                'fav': int((cnt_row[2] if cnt_row else 0) or 0),
-                'documents': int((cnt_row[3] if cnt_row else 0) or 0),
-                'places': int((cnt_row[4] if cnt_row else 0) or 0),
+                'active': active_cnt,
+                'trashed': trashed_cnt,
+                'fav': fav_cnt,
+                'documents': doc_cnt,
+                'places': place_cnt,
                 'by_root': root_counts,
             }
-            # Repair any newly scanned rows that have dateTaken but missing yr/mmdd
-            fix_md = []
-            for fid, dt_ms in conn.execute(
-                'SELECT id, dateTaken FROM files WHERE dateTaken > 0 AND (COALESCE(yr, 0) = 0 OR COALESCE(mmdd, 0) = 0)'
-            ).fetchall():
-                ymd = ts_ms_to_ymd(dt_ms)
-                if ymd:
-                    fix_md.append((ymd[1] * 100 + ymd[2], ymd[0], fid))
-            if fix_md:
-                conn.executemany('UPDATE files SET mmdd = ?, yr = ? WHERE id = ?', fix_md)
-                conn.commit()
-
-            # Repair any files that have JSON tags but are missing from file_tags index
-            missing_ft = conn.execute(
-                "SELECT id, tags FROM files WHERE tags IS NOT NULL AND tags != '' AND tags != '[]' "
-                "AND id NOT IN (SELECT DISTINCT fileId FROM file_tags)"
-            ).fetchall()
-            if missing_ft:
-                sync_file_tags(conn, [(r[0], r[1]) for r in missing_ft])
-                conn.commit()
 
             skel_rows = conn.execute('''
                 SELECT COALESCE(yr, 0) AS y, COALESCE(mmdd / 100, 0) AS m, COUNT(*) AS c
@@ -2467,6 +2459,175 @@ class PersonFacesLoadWorker(QThread):
 
             if not self._cancel:
                 self.loaded.emit(self.pid, self.is_ignored, new_files, scores_map, ordered_fids, self.reset_scroll)
+        finally:
+            conn.close()
+
+
+class UnnamedFacesLoadWorker(QThread):
+    '''Background worker for the single Picasa-style "Unnamed People" group:
+    loads all unnamed faces across all unnamed clusters, computes best Named-person Picasa suggestions,
+    and orders them chronologically on a timeline (newest first).'''
+    loaded = Signal(dict, dict, dict, list, bool)  # new_files, scores_map, suggest_map, ordered_fids, reset_scroll
+
+    def __init__(self, unnamed_pids, threshold, existing_file_ids, reset_scroll=True):
+        super().__init__()
+        self.unnamed_pids = list(unnamed_pids or [])
+        self.threshold = float(threshold or 0.38)
+        self.existing_file_ids = set(existing_file_ids)
+        self.reset_scroll = bool(reset_scroll)
+        self._cancel = False
+
+    def cancel(self):
+        self._cancel = True
+
+    def run(self):
+        if not self.unnamed_pids:
+            self.loaded.emit({}, {}, {}, [], self.reset_scroll)
+            return
+        conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+        conn.execute('PRAGMA journal_mode=WAL;')
+        conn.execute('PRAGMA synchronous=NORMAL;')
+        conn.execute('PRAGMA cache_size=-65536;')
+        conn.execute('PRAGMA temp_store=MEMORY;')
+        try:
+            if self._cancel:
+                return
+            qm = ','.join('?' for _ in self.unnamed_pids)
+            cur = conn.execute(
+                f'SELECT * FROM files WHERE trashed = 0 AND id IN (SELECT DISTINCT fileId FROM faces WHERE ignored = 0 AND personId IN ({qm}))',
+                tuple(self.unnamed_pids)
+            )
+            col_names = [d[0] for d in cur.description]
+            col_idx = {c: i for i, c in enumerate(col_names)}
+            idx_id = col_idx['id']
+            idx_fav = col_idx.get('fav')
+            idx_tr = col_idx.get('trashed')
+            idx_tags = col_idx.get('tags')
+            idx_albs = col_idx.get('albums')
+            idx_dt = col_idx.get('dateTaken')
+            n_cols = len(col_names)
+
+            new_files = {}
+            file_dates = {}
+            for row in cur.fetchall():
+                if self._cancel:
+                    return
+                fid = row[idx_id]
+                file_dates[fid] = int(row[idx_dt] or 0) if idx_dt is not None else 0
+                if fid in self.existing_file_ids:
+                    continue
+                d = {col_names[j]: row[j] for j in range(n_cols)}
+                if idx_fav is not None:
+                    d['fav'] = bool(row[idx_fav])
+                if idx_tr is not None:
+                    d['trashed'] = bool(row[idx_tr])
+                if idx_tags is not None:
+                    tv = row[idx_tags]
+                    d['tags'] = [] if (not tv or tv == '[]') else parse_json_list(tv)
+                if idx_albs is not None:
+                    av = row[idx_albs]
+                    d['albums'] = [] if (not av or av == '[]') else parse_json_list(av)
+                new_files[fid] = d
+
+            if self._cancel:
+                return
+
+            # Build Named people confirmed profiles for Picasa-style suggestions
+            named_profiles = []
+            used_pids_by_file = {}
+            if np is not None:
+                p_rows = conn.execute('SELECT personId, name, COALESCE(dob, "") FROM people WHERE ignored = 0').fetchall()
+                named_meta = {}
+                for pid, nm, dob_s in p_rows:
+                    nm = nm or ''
+                    if not (nm.startswith('Person ') and nm[7:].isdigit()):
+                        named_meta[pid] = (nm, dob_to_ymd(dob_s))
+                if named_meta:
+                    vecs_by_pid = {}
+                    for f_pid, f_file, f_conf, emb_raw in conn.execute(
+                        'SELECT personId, fileId, COALESCE(confirmed, 1), embedding FROM faces WHERE ignored = 0 AND personId IS NOT NULL'
+                    ).fetchall():
+                        if f_pid not in named_meta:
+                            continue
+                        used_pids_by_file.setdefault(f_file, set()).add(f_pid)
+                        if not f_conf or not emb_raw:
+                            continue
+                        try:
+                            v = np.array(json.loads(emb_raw), dtype=np.float32)
+                            nrm = float(np.linalg.norm(v))
+                            if nrm > 0:
+                                vecs_by_pid.setdefault(f_pid, []).append(v / nrm)
+                        except Exception:
+                            pass
+                    for pid, (nm, dob_ymd) in named_meta.items():
+                        vlist = vecs_by_pid.get(pid, [])
+                        if not vlist:
+                            continue
+                        c = np.mean(vlist, axis=0)
+                        cn = float(np.linalg.norm(c))
+                        if cn > 0:
+                            c = c / cn
+                        exemplars = [vlist[0]]
+                        for v in vlist[1:]:
+                            if len(exemplars) >= 10:
+                                break
+                            if max(float(np.dot(v, ex)) for ex in exemplars) < 0.82:
+                                exemplars.append(v)
+                        named_profiles.append((pid, nm, c, np.stack(exemplars, axis=0), dob_ymd))
+
+            suggest_thr = max(self.threshold - 0.06, 0.28)
+            frows = conn.execute(
+                f'SELECT faceId, fileId, score, embedding, COALESCE(rejectedPids, "[]") '
+                f'FROM faces WHERE ignored = 0 AND personId IN ({qm})',
+                tuple(self.unnamed_pids)
+            ).fetchall()
+
+            valid_faces = []
+            scores_map = {}
+            suggest_map = {}  # faceId -> (suggestedPid, suggestedName, sim)
+            for face_id, file_id, sc, emb_raw, rej_raw in frows:
+                if self._cancel:
+                    return
+                if file_id not in file_dates:
+                    continue
+                base_sc = float(sc or 0.5)
+                scores_map[face_id] = base_sc
+                if named_profiles and emb_raw and np is not None:
+                    try:
+                        v = np.array(json.loads(emb_raw), dtype=np.float32)
+                        nrm = float(np.linalg.norm(v))
+                        if nrm > 0:
+                            v = v / nrm
+                            rej = set(parse_json_list(rej_raw)) if (rej_raw and rej_raw != '[]') else set()
+                            used_here = used_pids_by_file.get(file_id, set())
+                            photo_ymd = ts_ms_to_ymd(file_dates.get(file_id))
+                            best_pid = None
+                            best_nm = ''
+                            best_sim = 0.0
+                            for npid, nm, cent, ex_mat, dob_ymd in named_profiles:
+                                if npid in rej or npid in used_here:
+                                    continue
+                                if photo_ymd is not None and dob_ymd is not None and photo_ymd < dob_ymd:
+                                    continue
+                                sim = max(float(np.dot(v, cent)), float(np.max(ex_mat @ v)) * 0.96)
+                                if sim >= suggest_thr and sim > best_sim:
+                                    best_sim = sim
+                                    best_pid = npid
+                                    best_nm = nm
+                            if best_pid:
+                                scores_map[face_id] = max(0.0, min(1.0, best_sim))
+                                suggest_map[face_id] = (best_pid, best_nm, best_sim)
+                    except Exception:
+                        pass
+                valid_faces.append((face_id, file_id))
+
+            # Sort chronologically on a timeline (newest first), tie-broken by suggestion match score
+            valid_faces.sort(
+                key=lambda x: (-file_dates.get(x[1], 0), -round(scores_map.get(x[0], 0.0), 6), x[0])
+            )
+            ordered_fids = [x[0] for x in valid_faces]
+            if not self._cancel:
+                self.loaded.emit(new_files, scores_map, suggest_map, ordered_fids, self.reset_scroll)
         finally:
             conn.close()
 
@@ -4324,26 +4485,29 @@ class GroupedPhotoView(QAbstractScrollArea):
                 path.addRoundedRect(rect, 6, 6)
                 p.fillPath(path, card_bg)
 
-                rinfo = self.roots_map.get(rec['rootId'], {})
-                full_path = os.path.normpath(os.path.join(rinfo.get('path', ''), rec['relPath'])) if rinfo.get('path') else ''
-                pm = self.thumb_cache.get(rec['id'], full_path)
-
+                is_hidden = HIDDEN_ALBUM_ID in (rec.get('albums') or ())
                 draw_r = rect.adjusted(5, 5, -5, -5) if is_sel else rect
-                if pm and not pm.isNull():
-                    p.save()
-                    cp = QPainterPath()
-                    cp.addRoundedRect(draw_r, 5 if is_sel else 6, 5 if is_sel else 6)
-                    p.setClipPath(cp)
-                    p.drawPixmap(draw_r, pm)
-                    p.restore()
+                if is_hidden:
+                    _draw_confidential_mask(p, draw_r, dark_theme=self.dark_theme, show_hint=True)
                 else:
-                    p.setPen(sub_col)
-                    ff = p.font()
-                    ff.setBold(True)
-                    ff.setPointSize(10)
-                    p.setFont(ff)
-                    lbl = f'▶ {rec["ext"].upper()}' if rec['type'] == 'video' else rec['ext'].upper()
-                    p.drawText(rect, Qt.AlignmentFlag.AlignCenter, lbl)
+                    rinfo = self.roots_map.get(rec['rootId'], {})
+                    full_path = os.path.normpath(os.path.join(rinfo.get('path', ''), rec['relPath'])) if rinfo.get('path') else ''
+                    pm = self.thumb_cache.get(rec['id'], full_path)
+                    if pm and not pm.isNull():
+                        p.save()
+                        cp = QPainterPath()
+                        cp.addRoundedRect(draw_r, 5 if is_sel else 6, 5 if is_sel else 6)
+                        p.setClipPath(cp)
+                        p.drawPixmap(draw_r, pm)
+                        p.restore()
+                    else:
+                        p.setPen(sub_col)
+                        ff = p.font()
+                        ff.setBold(True)
+                        ff.setPointSize(10)
+                        p.setFont(ff)
+                        lbl = f'▶ {rec["ext"].upper()}' if rec['type'] == 'video' else rec['ext'].upper()
+                        p.drawText(rect, Qt.AlignmentFlag.AlignCenter, lbl)
 
                 bx = rect.right() - 6
                 by = rect.top() + 6
@@ -4961,6 +5125,53 @@ class PhotoTileDelegate(QStyledItemDelegate):
 
 
 # ==================== REUSABLE COLLAGE & AVATAR CARDS ====================
+def _draw_confidential_mask(painter, rect, dark_theme=True, show_hint=True):
+    '''Draw a privacy mask over hidden/confidential thumbnails until double-clicked to open.'''
+    painter.save()
+    cp = QPainterPath()
+    cp.addRoundedRect(rect, 6, 6)
+    painter.setClipPath(cp)
+    bg = QColor('#131720') if dark_theme else QColor('#262c38')
+    painter.fillRect(rect, bg)
+    painter.setPen(QPen(QColor(255, 255, 255, 11), 1))
+    step = 14
+    for x in range(rect.left() - rect.height(), rect.right() + step, step):
+        painter.drawLine(x, rect.bottom(), x + rect.height(), rect.top())
+    cy = rect.center().y()
+    f_ico = painter.font()
+    f_ico.setPointSize(16 if rect.height() >= 110 else 12)
+    f_ico.setBold(False)
+    painter.setFont(f_ico)
+    painter.setPen(QColor('#f5b041'))
+    painter.drawText(QRect(rect.left(), cy - 30, rect.width(), 24), Qt.AlignmentFlag.AlignCenter, '🔒')
+
+    f_lbl = painter.font()
+    f_lbl.setPointSize(9 if rect.width() >= 130 else 8)
+    f_lbl.setBold(True)
+    painter.setFont(f_lbl)
+    painter.setPen(QColor('#eef1f6'))
+    painter.drawText(QRect(rect.left() + 4, cy - 2, rect.width() - 8, 20), Qt.AlignmentFlag.AlignCenter, 'CONFIDENTIAL')
+
+    if show_hint and rect.height() >= 105:
+        f_sub = painter.font()
+        f_sub.setPointSize(7)
+        f_sub.setBold(False)
+        painter.setFont(f_sub)
+        painter.setPen(QColor('#98a2b3'))
+        painter.drawText(QRect(rect.left() + 4, cy + 18, rect.width() - 8, 16), Qt.AlignmentFlag.AlignCenter, 'Double-click to view')
+    painter.restore()
+
+
+def make_confidential_cover(width=218, height=136, dark_theme=True):
+    pm = QPixmap(width, height)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    _draw_confidential_mask(p, QRect(0, 0, width, height), dark_theme=dark_theme, show_hint=False)
+    p.end()
+    return pm
+
+
 def make_collage_pixmap(file_ids, width=220, height=136):
     pm = QPixmap(width, height)
     pm.fill(QColor('#1f242e'))
@@ -5202,6 +5413,7 @@ class PeopleFacesView(QAbstractScrollArea):
     - Only retains Cross (✕) on thumbnail + inline % match people dropdown (no tick mark, no checkboxes)
     - Single click selects, drag-and-select marquee multi-selects (like Explorer), double click opens inline'''
     open_face = Signal(dict)
+    accept_suggestion = Signal(dict)
     reject_face = Signal(dict)
     reassign_dropdown_requested = Signal(object, dict)
     selection_changed = Signal()
@@ -5214,6 +5426,7 @@ class PeopleFacesView(QAbstractScrollArea):
         self.roots_map = roots_map
         self.person_name = ''
         self.is_ignored_person = False
+        self.is_unnamed_group = False
         self.suggestions_only_mode = False
         self.items = []
         self.selected_face_ids = set()
@@ -5356,12 +5569,13 @@ class PeopleFacesView(QAbstractScrollArea):
         self.verticalScrollBar().setRange(0, 0)
         self.viewport().update()
 
-    def set_data(self, person_name, all_items, is_ignored=False, reset_scroll=True, suggestions_only=False):
+    def set_data(self, person_name, all_items, is_ignored=False, reset_scroll=True, suggestions_only=False, is_unnamed_group=False):
         prev = self.verticalScrollBar().value()
         self._reset_drag_state()
         self._loading_msg = ''
         self.person_name = person_name or ''
         self.is_ignored_person = bool(is_ignored)
+        self.is_unnamed_group = bool(is_unnamed_group)
         self.suggestions_only_mode = bool(suggestions_only) and (not self.is_ignored_person)
         self.items = list(all_items or [])
         valid = {it['faceId'] for it in self.items}
@@ -5415,6 +5629,9 @@ class PeopleFacesView(QAbstractScrollArea):
             hdr_amber = False
             if self.is_ignored_person:
                 hdr_lbl = f'Faces ({fmt_num(len(self.items))}) · Grouped by date (newest first)'
+            elif self.is_unnamed_group:
+                psug_cnt = sum(1 for it in self.items if it.get('suggestedPid'))
+                hdr_lbl = f'Unnamed People ({fmt_num(len(self.items))}) · {fmt_num(psug_cnt)} suggested match(es) · Timeline (newest first)' if psug_cnt else f'Unnamed People ({fmt_num(len(self.items))}) · Timeline (newest first)'
             elif self.suggestions_only_mode:
                 hdr_lbl = f'Suggestions Only — ? ({fmt_num(len(self.items))}) · Review before Confirm All / Reject All · Grouped by date (newest first)'
                 hdr_amber = True
@@ -5499,13 +5716,19 @@ class PeopleFacesView(QAbstractScrollArea):
                 return
         super().wheelEvent(event)
 
-    def _tile_rects(self, tx, sy):
+    def _tile_rects(self, tx, sy, has_tick=False):
         card_r = QRect(tx, sy, self._cell, self._cell + 32)
         img_r = QRect(tx + 4, sy + 4, self._cell - 8, self._cell - 8)
         bar_y = sy + self._cell
-        combo_r = QRect(tx + 4, bar_y + 1, max(54, self._cell - 42), 24)
-        cross_r = QRect(tx + self._cell - 34, bar_y + 1, 30, 24)
-        return card_r, img_r, combo_r, cross_r
+        if has_tick:
+            tick_r = QRect(tx + self._cell - 62, bar_y + 1, 26, 24)
+            cross_r = QRect(tx + self._cell - 32, bar_y + 1, 28, 24)
+            combo_r = QRect(tx + 4, bar_y + 1, max(44, self._cell - 70), 24)
+        else:
+            tick_r = QRect()
+            combo_r = QRect(tx + 4, bar_y + 1, max(54, self._cell - 42), 24)
+            cross_r = QRect(tx + self._cell - 34, bar_y + 1, 30, 24)
+        return card_r, img_r, combo_r, cross_r, tick_r
 
     def _item_dropdown_global_pos(self, target_idx):
         scroll_y = self.verticalScrollBar().value()
@@ -5517,7 +5740,7 @@ class PeopleFacesView(QAbstractScrollArea):
                 col = target_idx - start
                 tx = self._pad + col * (self._cell + self._gap)
                 sy = row['y'] - scroll_y
-                _, _, combo_r, _ = self._tile_rects(tx, sy)
+                _, _, combo_r, _, _ = self._tile_rects(tx, sy)
                 return self.viewport().mapToGlobal(QPoint(combo_r.left(), combo_r.bottom() + 2))
         return self.viewport().mapToGlobal(QPoint(0, 0))
 
@@ -5536,8 +5759,11 @@ class PeopleFacesView(QAbstractScrollArea):
                     if tx <= mx <= tx + self._cell:
                         item = row['items'][col]
                         idx = row['start'] + col
-                        _, img_r, combo_r, cross_r = self._tile_rects(tx, row['y'])
+                        has_tick = bool(self.is_unnamed_group and item.get('suggestedPid'))
+                        _, img_r, combo_r, cross_r, tick_r = self._tile_rects(tx, row['y'], has_tick=has_tick)
                         if not self.is_ignored_person:
+                            if has_tick and tick_r.contains(mx, my):
+                                return (idx, 'tick', item)
                             if cross_r.contains(mx, my):
                                 return (idx, 'cross', item)
                             if combo_r.contains(mx, my):
@@ -5599,10 +5825,12 @@ class PeopleFacesView(QAbstractScrollArea):
             for col, item in enumerate(row['items']):
                 idx = row['start'] + col
                 tx = self._pad + col * (self._cell + self._gap)
-                card_r, img_r, score_r, cross_r = self._tile_rects(tx, sy)
+                has_tick = bool(self.is_unnamed_group and item.get('suggestedPid'))
+                card_r, img_r, score_r, cross_r, tick_r = self._tile_rects(tx, sy, has_tick=has_tick)
                 hov_part = self._hover_key[1] if (self._hover_key and self._hover_key[0] == idx) else None
                 is_sel = item['faceId'] in self.selected_face_ids
-                is_sug = (not self.is_ignored_person) and (not item.get('confirmed', True))
+                is_sug = (not self.is_ignored_person) and ((not item.get('confirmed', True)) or has_tick)
+                is_hidden_face = HIDDEN_ALBUM_ID in ((item.get('file') or {}).get('albums') or ())
 
                 p.setBrush(QColor(99, 145, 255, 28) if (is_sel and self.dark_theme) else (QColor(37, 99, 235, 20) if is_sel else card_bg))
                 if is_sel:
@@ -5615,23 +5843,26 @@ class PeopleFacesView(QAbstractScrollArea):
                     p.setPen(QPen(border_col, 1.0))
                 p.drawRoundedRect(card_r, 8, 8)
 
-                pm = None
-                if self.zoom_to_faces:
-                    pm = self.face_cache.get(item['faceId'], item['faceThumb'], size=180)
+                if is_hidden_face:
+                    _draw_confidential_mask(p, img_r, dark_theme=self.dark_theme, show_hint=False)
                 else:
-                    rec = item['file']
-                    rinfo = self.roots_map.get(rec['rootId'], {})
-                    full_path = os.path.normpath(os.path.join(rinfo.get('path', ''), rec['relPath'])) if rinfo.get('path') else ''
-                    pm = self.thumb_cache.get(rec['id'], full_path)
+                    pm = None
+                    if self.zoom_to_faces:
+                        pm = self.face_cache.get(item['faceId'], item['faceThumb'], size=180)
+                    else:
+                        rec = item['file']
+                        rinfo = self.roots_map.get(rec['rootId'], {})
+                        full_path = os.path.normpath(os.path.join(rinfo.get('path', ''), rec['relPath'])) if rinfo.get('path') else ''
+                        pm = self.thumb_cache.get(rec['id'], full_path)
 
-                p.save()
-                clip = QPainterPath()
-                clip.addRoundedRect(img_r, 6, 6)
-                p.setClipPath(clip)
-                p.fillRect(img_r, img_bg)
-                if pm and not pm.isNull():
-                    p.drawPixmap(img_r, pm)
-                p.restore()
+                    p.save()
+                    clip = QPainterPath()
+                    clip.addRoundedRect(img_r, 6, 6)
+                    p.setClipPath(clip)
+                    p.fillRect(img_r, img_bg)
+                    if pm and not pm.isNull():
+                        p.drawPixmap(img_r, pm)
+                    p.restore()
 
                 if is_sug:
                     qr = QRect(img_r.right() - 22, img_r.top() + 5, 18, 18)
@@ -5664,7 +5895,13 @@ class PeopleFacesView(QAbstractScrollArea):
                     p.drawRoundedRect(score_r, 6, 6)
 
                     p.setPen(amber if is_sug else (accent if (hov_part == 'dropdown' or is_sel) else sub_col))
-                    lbl_left = f'{pct}% match' if (not is_sug and score_r.width() >= 96) else (f'{pct}% ?' if is_sug else f'{pct}%')
+                    if self.is_unnamed_group:
+                        if has_tick:
+                            lbl_left = f'{item.get("suggestedName", "")}? {pct}%'
+                        else:
+                            lbl_left = 'Add Name'
+                    else:
+                        lbl_left = f'{pct}% match' if (not is_sug and score_r.width() >= 96) else (f'{pct}% ?' if is_sug else f'{pct}%')
                     text_r = score_r.adjusted(6, 0, -16, 0)
                     el_lbl = QFontMetrics(sf).elidedText(lbl_left, Qt.TextElideMode.ElideRight, max(10, text_r.width()))
                     p.drawText(text_r, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, el_lbl)
@@ -5672,6 +5909,18 @@ class PeopleFacesView(QAbstractScrollArea):
                     caret_r = QRect(score_r.right() - 16, score_r.top(), 14, score_r.height())
                     p.setPen(accent if hov_part == 'dropdown' else sub_col)
                     p.drawText(caret_r, Qt.AlignmentFlag.AlignCenter, '▾')
+
+                    if has_tick:
+                        green = QColor('#3ecf8e') if self.dark_theme else QColor('#16a34a')
+                        p.setBrush(QColor(62, 207, 142, 85 if hov_part == 'tick' else 28))
+                        p.setPen(QPen(green if hov_part == 'tick' else QColor(62, 207, 142, 145), 1.1))
+                        p.drawRoundedRect(tick_r, 6, 6)
+                        tf = p.font()
+                        tf.setPointSize(10)
+                        tf.setBold(True)
+                        p.setFont(tf)
+                        p.setPen(green)
+                        p.drawText(tick_r, Qt.AlignmentFlag.AlignCenter, '✓')
 
                     p.setBrush(QColor(240, 101, 101, 80 if hov_part == 'cross' else 24))
                     p.setPen(QPen(red if hov_part == 'cross' else QColor(240, 101, 101, 130), 1.1))
@@ -5716,7 +5965,7 @@ class PeopleFacesView(QAbstractScrollArea):
                 break
             for col, item in enumerate(row['items']):
                 tx = self._pad + col * (self._cell + self._gap)
-                card_r, _, _, _ = self._tile_rects(tx, row['y'])
+                card_r, _, _, _, _ = self._tile_rects(tx, row['y'])
                 if card_r.intersects(sel_doc_r):
                     hit_ids.add(item['faceId'])
                     last_hit_idx = row['start'] + col
@@ -5782,12 +6031,15 @@ class PeopleFacesView(QAbstractScrollArea):
         if new_k != self._hover_key:
             self._hover_key = new_k
             self.viewport().update()
-        if part in ('cross', 'dropdown', 'img', 'card'):
+        if part in ('tick', 'cross', 'dropdown', 'img', 'card'):
             self.viewport().setCursor(Qt.CursorShape.PointingHandCursor)
-            if part == 'cross':
-                self.viewport().setToolTip('Not this person — remove (✕)')
+            if part == 'tick':
+                snm = item.get('suggestedName', 'this person') if item else 'this person'
+                self.viewport().setToolTip(f'Confirm as {snm} (✓)')
+            elif part == 'cross':
+                self.viewport().setToolTip('Ignore face (✕)' if self.is_unnamed_group else 'Not this person — remove (✕)')
             elif part == 'dropdown':
-                self.viewport().setToolTip('Choose a person to reassign this face immediately')
+                self.viewport().setToolTip('Assign to an existing person or create a new person')
             elif item:
                 pct = int(round(max(0.0, min(1.0, float(item.get('matchScore', 1.0)))) * 100))
                 self.viewport().setToolTip(f"{item['file']['name']} ({pct}% match)\n{fmt_datetime(item['file'].get('dateTaken'))}\nClick or drag to select · Double-click to open")
@@ -5824,6 +6076,10 @@ class PeopleFacesView(QAbstractScrollArea):
             self.context_menu_requested.emit(self.viewport().mapToGlobal(pos), item)
             return
         if event.button() != Qt.MouseButton.LeftButton:
+            return
+        if part == 'tick':
+            self._reset_drag_state()
+            self.accept_suggestion.emit(item)
             return
         if part == 'cross':
             self._reset_drag_state()
@@ -6884,6 +7140,187 @@ class PeopleQuickAssignPopup(QFrame):
         self.move(x, y)
         self.show()
         self.search_inp.setFocus()
+
+
+class FaceSuggestionsDialog(QDialog):
+    '''Popup for "? Suggest More" showing suggested faces with instant Tick (✓) and Cross (✕) buttons.'''
+    def __init__(self, title, subtitle, avatar_path, items, on_confirm, on_reject, on_open=None, on_confirm_all=None, on_reject_all=None, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.resize(820, 600)
+        self.setModal(True)
+        self._items = list(items or [])
+        self._on_confirm = on_confirm
+        self._on_reject = on_reject
+        self._on_open = on_open
+        self._on_confirm_all = on_confirm_all
+        self._on_reject_all = on_reject_all
+        self._cards = {}
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 14, 16, 14)
+        lay.setSpacing(12)
+
+        hdr = QHBoxLayout()
+        hdr.setSpacing(12)
+        if avatar_path:
+            av = QLabel()
+            av.setPixmap(make_circle_avatar(avatar_path, 52))
+            av.setFixedSize(52, 52)
+            hdr.addWidget(av)
+        meta_col = QVBoxLayout()
+        meta_col.setSpacing(2)
+        self.lbl_title = QLabel(f'<b style="font-size:15px;">{title}</b>')
+        self.lbl_sub = QLabel(subtitle)
+        self.lbl_sub.setStyleSheet('color: #98a2b3; font-size: 12px;')
+        meta_col.addWidget(self.lbl_title)
+        meta_col.addWidget(self.lbl_sub)
+        hdr.addLayout(meta_col, 1)
+
+        self.btn_confirm_all = QPushButton(f'✓ Confirm All ({fmt_num(len(self._items))})')
+        self.btn_confirm_all.setObjectName('successBtn')
+        self.btn_confirm_all.clicked.connect(self._do_confirm_all)
+        hdr.addWidget(self.btn_confirm_all)
+
+        self.btn_reject_all = QPushButton('✕ Reject All')
+        self.btn_reject_all.setObjectName('dangerBtn')
+        self.btn_reject_all.clicked.connect(self._do_reject_all)
+        hdr.addWidget(self.btn_reject_all)
+
+        b_close = QPushButton('Close')
+        b_close.clicked.connect(self.accept)
+        hdr.addWidget(b_close)
+        lay.addLayout(hdr)
+
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.grid_host = QWidget()
+        self.grid_lay = QGridLayout(self.grid_host)
+        self.grid_lay.setContentsMargins(2, 2, 2, 2)
+        self.grid_lay.setSpacing(12)
+        self.scroll.setWidget(self.grid_host)
+        lay.addWidget(self.scroll, 1)
+
+        self._rebuild_cards()
+
+    def _rebuild_cards(self):
+        while self.grid_lay.count():
+            it = self.grid_lay.takeAt(0)
+            if it.widget():
+                it.widget().deleteLater()
+        self._cards.clear()
+
+        n = len(self._items)
+        self.btn_confirm_all.setEnabled(n > 0)
+        self.btn_reject_all.setEnabled(n > 0)
+        self.btn_confirm_all.setText(f'✓ Confirm All ({fmt_num(n)})')
+        if n == 0:
+            lbl = QLabel('All suggestions reviewed!')
+            lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            lbl.setStyleSheet('color: #3ecf8e; font-size: 14px; font-weight: 600; padding: 48px;')
+            self.grid_lay.addWidget(lbl, 0, 0)
+            return
+
+        cols = 4
+        for idx, item in enumerate(self._items):
+            fid = item['faceId']
+            card = QFrame()
+            card.setObjectName('colCard')
+            card.setFixedWidth(182)
+            vl = QVBoxLayout(card)
+            vl.setContentsMargins(8, 8, 8, 8)
+            vl.setSpacing(6)
+
+            img_lbl = QLabel()
+            img_lbl.setFixedSize(164, 164)
+            img_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            img_lbl.setCursor(Qt.CursorShape.PointingHandCursor)
+            img_lbl.setStyleSheet('background: #1f242e; border-radius: 6px;')
+            is_hid = HIDDEN_ALBUM_ID in ((item.get('file') or {}).get('albums') or ())
+            if is_hid:
+                img_lbl.setPixmap(make_confidential_cover(164, 164, dark_theme=True))
+            else:
+                tp = item.get('faceThumb') or ''
+                if tp and os.path.exists(tp):
+                    qimg = QImage(tp)
+                    if not qimg.isNull():
+                        qimg = auto_lighten_dark_qimage(qimg)
+                        pm = QPixmap.fromImage(qimg).scaled(164, 164, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation)
+                        cx = max(0, (pm.width() - 164) // 2)
+                        cy = max(0, (pm.height() - 164) // 2)
+                        img_lbl.setPixmap(pm.copy(cx, cy, 164, 164))
+            if self._on_open:
+                img_lbl.mouseDoubleClickEvent = lambda _e, it=item: self._open_item(it)
+            vl.addWidget(img_lbl)
+
+            pct = int(round(max(0.0, min(1.0, float(item.get('matchScore', 0.5)))) * 100))
+            dt_txt = fmt_date((item.get('file') or {}).get('dateTaken'))
+            snm = item.get('suggestedName') or ''
+            info_txt = f'<b>{snm}?</b> · {pct}%<br><span style="color:#98a2b3;">{dt_txt}</span>' if snm else f'<b>{pct}% match</b> · <span style="color:#98a2b3;">{dt_txt}</span>'
+            l_meta = QLabel(info_txt)
+            l_meta.setStyleSheet('font-size: 11px;')
+            l_meta.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            vl.addWidget(l_meta)
+
+            btn_row = QHBoxLayout()
+            btn_row.setSpacing(6)
+            b_ok = QPushButton('✓')
+            b_ok.setObjectName('successBtn')
+            b_ok.setFixedHeight(28)
+            b_ok.setToolTip('Confirm match (✓)')
+            b_ok.clicked.connect(lambda _=False, it=item: self._handle_one(it, True))
+            b_no = QPushButton('✕')
+            b_no.setObjectName('dangerBtn')
+            b_no.setFixedHeight(28)
+            b_no.setToolTip('Not this person (✕)')
+            b_no.clicked.connect(lambda _=False, it=item: self._handle_one(it, False))
+            btn_row.addWidget(b_ok, 1)
+            btn_row.addWidget(b_no, 1)
+            vl.addLayout(btn_row)
+
+            self._cards[fid] = card
+            self.grid_lay.addWidget(card, idx // cols, idx % cols, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+        self.grid_lay.setRowStretch((len(self._items) // cols) + 1, 1)
+
+    def _open_item(self, item):
+        if self._on_open:
+            self.accept()
+            self._on_open(item)
+
+    def _handle_one(self, item, confirmed):
+        if confirmed:
+            self._on_confirm(item)
+        else:
+            self._on_reject(item)
+        self._items = [x for x in self._items if x['faceId'] != item['faceId']]
+        self._rebuild_cards()
+        if not self._items:
+            QTimer.singleShot(350, self.accept)
+
+    def _do_confirm_all(self):
+        if not self._items:
+            return
+        if self._on_confirm_all:
+            self._on_confirm_all(list(self._items))
+        else:
+            for it in list(self._items):
+                self._on_confirm(it)
+        self._items = []
+        self._rebuild_cards()
+        QTimer.singleShot(250, self.accept)
+
+    def _do_reject_all(self):
+        if not self._items:
+            return
+        if self._on_reject_all:
+            self._on_reject_all(list(self._items))
+        else:
+            for it in list(self._items):
+                self._on_reject(it)
+        self._items = []
+        self._rebuild_cards()
+        QTimer.singleShot(250, self.accept)
 
 
 class RenamePersonDialog(QDialog):
@@ -8799,6 +9236,8 @@ class PhotoShelfWindow(QMainWindow):
         self.selected_people_ids = set()
         self.selected_people_pid = None
         self._people_face_lock = None
+        self._suggest_popup_pid = None
+        self._unnamed_load_worker = None
         self._people_undo_stack = []
         self._quick_assign_popup = None
         self.people_zoom_to_faces = True
@@ -9309,6 +9748,7 @@ class PhotoShelfWindow(QMainWindow):
 
         self.people_faces_view = PeopleFacesView(self.face_thumb_cache, self.thumb_cache, self.roots_by_id, self)
         self.people_faces_view.open_face.connect(self._on_people_face_open)
+        self.people_faces_view.accept_suggestion.connect(self._on_unnamed_suggestion_accept)
         self.people_faces_view.reject_face.connect(self._on_people_face_reject)
         self.people_faces_view.reassign_dropdown_requested.connect(self._on_people_face_dropdown_requested)
         self.people_faces_view.selection_changed.connect(self._on_people_face_selection_changed)
@@ -10444,34 +10884,47 @@ class PhotoShelfWindow(QMainWindow):
                 self.hdr_actions.addWidget(b_exp)
             elif v == 'personDetail':
                 pid = self.active_person_id
-                is_ignored_p = pid in self.ignored_people_by_id
-                p = self.ignored_people_by_id.get(pid) if is_ignored_p else self.people_by_id.get(pid)
-                if not p:
-                    return self.set_view('people')
-                if is_ignored_p:
-                    self.lbl_view_title.setText(f'{p["name"]} (Ignored)')
-                    p_btns = [
-                        ('← Ignored People', lambda: self._back_to_people('ignored'), ''),
-                        ('Restore Person', lambda: self._restore_people([pid]), 'primaryBtn'),
-                        ('Rename', lambda: self._rename_person(pid), ''),
-                    ]
-                    base = self._query_files_sql(
-                        'trashed = 0 AND id IN (SELECT DISTINCT fileId FROM faces WHERE personId = ?)',
-                        (pid,)
-                    )
+                if pid == UNNAMED_GROUP_PID:
+                    self.lbl_view_title.setText('Unnamed People')
+                    p_btns = [('← People', lambda: self.set_view('people'), '')]
+                    upids = self._unnamed_active_pids()
+                    if upids:
+                        qm = ','.join('?' for _ in upids)
+                        base = self._query_files_sql(
+                            f'trashed = 0 AND id IN (SELECT DISTINCT fileId FROM faces WHERE ignored = 0 AND personId IN ({qm}))',
+                            tuple(upids)
+                        )
+                    else:
+                        base = []
                 else:
-                    self.lbl_view_title.setText(p['name'])
-                    p_btns = [
-                        ('← People', lambda: self.set_view('people'), ''),
-                        ('Rename', lambda: self._rename_person(pid), ''),
-                        ('Categories', lambda: self._open_people_categories_dialog([pid]), ''),
-                        ('Merge Into...', lambda: self._open_merge_into_dialog([pid]), 'tonalBtn'),
-                        ('Ignore Cluster', lambda: self._ignore_people([pid]), 'dangerBtn'),
-                    ]
-                    base = self._query_files_sql(
-                        'trashed = 0 AND id IN (SELECT DISTINCT fileId FROM faces WHERE personId = ? AND ignored = 0)',
-                        (pid,)
-                    )
+                    is_ignored_p = pid in self.ignored_people_by_id
+                    p = self.ignored_people_by_id.get(pid) if is_ignored_p else self.people_by_id.get(pid)
+                    if not p:
+                        return self.set_view('people')
+                    if is_ignored_p:
+                        self.lbl_view_title.setText(f'{p["name"]} (Ignored)')
+                        p_btns = [
+                            ('← Ignored People', lambda: self._back_to_people('ignored'), ''),
+                            ('Restore Person', lambda: self._restore_people([pid]), 'primaryBtn'),
+                            ('Rename', lambda: self._rename_person(pid), ''),
+                        ]
+                        base = self._query_files_sql(
+                            'trashed = 0 AND id IN (SELECT DISTINCT fileId FROM faces WHERE personId = ?)',
+                            (pid,)
+                        )
+                    else:
+                        self.lbl_view_title.setText(p['name'])
+                        p_btns = [
+                            ('← People', lambda: self.set_view('people'), ''),
+                            ('Rename', lambda: self._rename_person(pid), ''),
+                            ('Categories', lambda: self._open_people_categories_dialog([pid]), ''),
+                            ('Merge Into...', lambda: self._open_merge_into_dialog([pid]), 'tonalBtn'),
+                            ('Ignore Cluster', lambda: self._ignore_people([pid]), 'dangerBtn'),
+                        ]
+                        base = self._query_files_sql(
+                            'trashed = 0 AND id IN (SELECT DISTINCT fileId FROM faces WHERE personId = ? AND ignored = 0)',
+                            (pid,)
+                        )
                 for lbl, fn, obj in p_btns:
                     b = QPushButton(lbl)
                     if obj:
@@ -10586,7 +11039,10 @@ class PhotoShelfWindow(QMainWindow):
             vl.setSpacing(6)
             cov = QLabel()
             cov.setFixedSize(218, 136)
-            self.collage_cache.bind(cov, fids, 218, 136)
+            if fids == ['__confidential__']:
+                cov.setPixmap(make_confidential_cover(218, 136, dark_theme=self.dark_theme))
+            else:
+                self.collage_cache.bind(cov, fids, 218, 136)
             cov.setStyleSheet('border-top-left-radius: 9px; border-top-right-radius: 9px;')
             vl.addWidget(cov)
             l_t = QLabel(title)
@@ -10696,11 +11152,12 @@ class PhotoShelfWindow(QMainWindow):
         specs = []
         for alb in sorted(self.albums_by_id.values(), key=lambda a: (1 if a['albumId'] == HIDDEN_ALBUM_ID else 0, a['name'].lower())):
             fids = alb_fids.get(alb['albumId'], [])
-            title = f'🔒 {alb["name"]}' if alb['albumId'] == HIDDEN_ALBUM_ID else alb['name']
+            is_hid_alb = (alb['albumId'] == HIDDEN_ALBUM_ID)
+            title = f'🔒 {alb["name"]}' if is_hid_alb else alb['name']
             specs.append((
                 title,
-                f'{fmt_num(len(fids))} photo(s)',
-                fids[:4],
+                f'{fmt_num(len(fids))} photo(s) · Confidential' if is_hid_alb else f'{fmt_num(len(fids))} photo(s)',
+                ['__confidential__'] if is_hid_alb else fids[:4],
                 lambda aid=alb['albumId']: self.set_view('albumDetail', album_id=aid)
             ))
         self._add_collage_card_grid(specs)
@@ -10923,6 +11380,10 @@ class PhotoShelfWindow(QMainWindow):
 
     def _refresh_people_after_face_action(self, pid):
         '''Update the sidebar row & right panel in-place WITHOUT resetting the left sidebar scroll position.'''
+        if pid == UNNAMED_GROUP_PID or self.selected_people_pid == UNNAMED_GROUP_PID:
+            self._refresh_nav_badges()
+            self._render_unnamed_group_right_panel(reset_scroll=False)
+            return
         is_ign = pid in self.ignored_people_by_id
         left_sb = self.people_list_view.verticalScrollBar()
         prev_left_scroll = left_sb.value()
@@ -10967,11 +11428,13 @@ class PhotoShelfWindow(QMainWindow):
         q = self.people_search_inp.text().strip().lower()
 
         vis = []
+        unnamed_entries = []
         for e in base_entries:
+            if not viewing_ignored and not e['named']:
+                unnamed_entries.append(e)
+                continue
             if not viewing_ignored:
-                if self.people_filter == 'named' and not e['named']:
-                    continue
-                if self.people_filter == 'unnamed' and e['named']:
+                if self.people_filter == 'unnamed':
                     continue
                 if self.people_filter == 'suggested' and e.get('suggested_count', 0) <= 0:
                     continue
@@ -10982,6 +11445,33 @@ class PhotoShelfWindow(QMainWindow):
                 if q not in e['person']['name'].lower() and q not in cats.lower():
                     continue
             vis.append(e)
+
+        if not viewing_ignored and unnamed_entries and self.people_filter in ('all', 'unnamed'):
+            if not q or ('unnamed' in q) or ('other' in q):
+                total_u_faces = sum(len(e.get('faces', ())) for e in unnamed_entries)
+                total_u_photos = len({fid for e in unnamed_entries for fid in e.get('file_ids', ())})
+                first_u = unnamed_entries[0]
+                u_entry = {
+                    'person': {
+                        'personId': UNNAMED_GROUP_PID,
+                        'name': 'Unnamed People',
+                        'categories': [],
+                        'dob': '',
+                        'ignored': False,
+                    },
+                    'faces': [],
+                    'file_ids': [],
+                    'photo_count': total_u_photos,
+                    'confirmed_count': total_u_faces,
+                    'suggested_count': 0,
+                    'cover_face_id': first_u.get('cover_face_id') or UNNAMED_GROUP_PID,
+                    'named': False,
+                    'avatar': first_u.get('avatar') or '',
+                    'centroid': None,
+                    'ignored': False,
+                    'unnamed_pids': [e['person']['personId'] for e in unnamed_entries],
+                }
+                vis.append(u_entry)
 
         left_sb = self.people_list_view.verticalScrollBar()
         prev_left_scroll = left_sb.value()
@@ -11034,7 +11524,8 @@ class PhotoShelfWindow(QMainWindow):
         self.selected_people_pid = pid
         self.people_list_view.setCurrentIndex(index)
         self._render_people_right_panel(pid, reset_scroll=changed)
-        self._on_person_card_menu(self.people_list_view.viewport().mapToGlobal(pos), pid)
+        if pid != UNNAMED_GROUP_PID:
+            self._on_person_card_menu(self.people_list_view.viewport().mapToGlobal(pos), pid)
 
     def _build_right_face_items(self, pid, is_ignored=False, preserve_order=True):
         '''Build ALL face items for pid (both confirmed & suggested — never hiding confirmed),
@@ -11184,6 +11675,9 @@ class PhotoShelfWindow(QMainWindow):
         pid = self.selected_people_pid
         if not pid:
             return
+        if pid == UNNAMED_GROUP_PID:
+            self._rebuild_unnamed_right_header_buttons(self._people_right_all_items or self.people_faces_view.items)
+            return
         is_ign = pid in self.ignored_people_by_id
         self._rebuild_people_right_header_buttons(pid, is_ign, self._people_right_all_items or self.people_faces_view.items)
 
@@ -11246,6 +11740,10 @@ class PhotoShelfWindow(QMainWindow):
             self.lbl_pr_name.setText('No people to display')
             self.lbl_pr_sub.setText('Click "Scan Faces" to detect people or adjust your filter on the left.')
             self.people_faces_view.set_data('', [], is_ignored=False, reset_scroll=True, suggestions_only=False)
+            return
+
+        if pid == UNNAMED_GROUP_PID:
+            self._render_unnamed_group_right_panel(reset_scroll=reset_scroll)
             return
 
         is_ign = pid in self.ignored_people_by_id
@@ -11354,6 +11852,218 @@ class PhotoShelfWindow(QMainWindow):
         }
         self._render_people_right_panel(pid, reset_scroll=reset_scroll)
 
+    def _unnamed_active_pids(self):
+        out = []
+        for pid, p in self.people_by_id.items():
+            nm = p.get('name') or ''
+            if nm.startswith('Person ') and nm[7:].isdigit():
+                out.append(pid)
+        return out
+
+    def _build_unnamed_face_items(self):
+        lock = self._people_face_lock
+        if not (lock and lock.get('pid') == UNNAMED_GROUP_PID):
+            return []
+        unnamed_set = set(self._unnamed_active_pids())
+        by_fid = {}
+        for upid in unnamed_set:
+            for fid in self.faces_by_person.get(upid, ()):
+                fc = self.faces_by_id.get(fid)
+                if not fc or fc.get('ignored'):
+                    continue
+                rec = self.files_by_id.get(fc['fileId'])
+                if not rec or rec['trashed']:
+                    continue
+                sug = (lock.get('suggests') or {}).get(fid)
+                by_fid[fid] = {
+                    'faceId': fid,
+                    'personId': upid,
+                    'face': fc,
+                    'file': rec,
+                    'faceThumb': face_thumb_path_for(fid, fc.get('thumbPath') or ''),
+                    'confirmed': True,
+                    'matchScore': (lock.get('scores') or {}).get(fid, float(fc.get('score') or 0.5)),
+                    'suggestedPid': sug[0] if sug else None,
+                    'suggestedName': sug[1] if sug else '',
+                }
+        ordered = []
+        seen = set()
+        for fid in lock.get('order', ()):
+            it = by_fid.get(fid)
+            if it is not None:
+                ordered.append(it)
+                seen.add(fid)
+        extras = [it for fid, it in by_fid.items() if fid not in seen]
+        if extras:
+            extras.sort(key=lambda x: (-(x['file'].get('dateTaken') or 0), x['faceId']))
+            ordered.extend(extras)
+        lock['order'] = [it['faceId'] for it in ordered]
+        return ordered
+
+    def _rebuild_unnamed_right_header_buttons(self, all_items):
+        self._clear_people_right_actions()
+        sel_items = self.people_faces_view.selected_items()
+        psug_items = [it for it in all_items if it.get('suggestedPid')]
+        btns = []
+        if sel_items:
+            btns.append(('Open Photo', lambda: self._on_people_face_open(sel_items[0]), 'primaryBtn'))
+            btns.append((f'⇄ Assign ({len(sel_items)})', lambda: self._reassign_faces(sel_items), 'tonalBtn'))
+            btns.append(('+ New Person', lambda: self._create_new_person_for_faces(sel_items, ''), 'tonalBtn'))
+            btns.append((f'✕ Ignore ({len(sel_items)})', lambda: self._ignore_faces(sel_items), 'dangerBtn'))
+            btns.append(('Clear', self.people_faces_view.clear_selection, ''))
+        else:
+            if psug_items:
+                btns.append((
+                    f'? Review Suggestions ({fmt_num(len(psug_items))})',
+                    lambda: self._open_unnamed_suggestions_popup(psug_items),
+                    'primaryBtn'
+                ))
+            btns.extend([
+                ('Zoom: Faces' if self.people_zoom_to_faces else 'Zoom: Photos', self._toggle_people_zoom_mode, 'tonalBtn'),
+                ('Timeline View', lambda: self.set_view('personDetail', person_id=UNNAMED_GROUP_PID), ''),
+            ])
+        for lbl, fn, obj in btns:
+            b = QPushButton(lbl)
+            if obj:
+                b.setObjectName(obj)
+            b.clicked.connect(fn)
+            self.people_right_actions.addWidget(b)
+        self.people_right_actions.addStretch(1)
+
+    def _render_unnamed_group_right_panel(self, reset_scroll=True):
+        unnamed_pids = self._unnamed_active_pids()
+        lock = self._people_face_lock
+        has_warm = bool(lock and lock.get('pid') == UNNAMED_GROUP_PID)
+        if not has_warm:
+            self.lbl_pr_avatar.setPixmap(make_circle_avatar('', 78))
+            self.lbl_pr_name.setText('Unnamed People')
+            self.lbl_pr_sub.setText('Loading unnamed faces & Picasa suggestions on timeline...')
+            self.people_sug_toggle_wrap.setVisible(False)
+            self.face_thumb_cache.clear_pending()
+            self.thumb_cache.clear_pending()
+            self.people_faces_view.set_loading('Unnamed People')
+            if self._unnamed_load_worker is not None and self._unnamed_load_worker.isRunning():
+                self._unnamed_load_worker.cancel()
+            self._unnamed_load_worker = UnnamedFacesLoadWorker(
+                unnamed_pids, self.face_threshold, self.files_by_id.keys(), reset_scroll=reset_scroll
+            )
+            self._unnamed_load_worker.loaded.connect(self._on_unnamed_faces_loaded_async)
+            self._unnamed_load_worker.start()
+            return
+
+        all_items = self._build_unnamed_face_items()
+        self._people_right_all_items = all_items
+        psug_cnt = sum(1 for it in all_items if it.get('suggestedPid'))
+        self.people_sug_toggle_wrap.setVisible(False)
+        cov_path = all_items[0]['faceThumb'] if all_items else ''
+        self.lbl_pr_avatar.setPixmap(make_circle_avatar(cov_path, 78))
+        self.lbl_pr_name.setText('Unnamed People')
+        sub_parts = [f'{fmt_num(len(all_items))} face(s)', f'{fmt_num(len(unnamed_pids))} cluster(s)']
+        if psug_cnt:
+            sub_parts.append(f'{fmt_num(psug_cnt)} Picasa suggestion(s)')
+        self.lbl_pr_sub.setText(' · '.join(sub_parts))
+        self.people_faces_view.set_zoom_to_faces(self.people_zoom_to_faces)
+        self.people_faces_view.set_data(
+            'Unnamed People', all_items, is_ignored=False, reset_scroll=reset_scroll,
+            suggestions_only=False, is_unnamed_group=True
+        )
+        self._rebuild_unnamed_right_header_buttons(all_items)
+
+    @Slot(dict, dict, dict, list, bool)
+    def _on_unnamed_faces_loaded_async(self, new_files, scores_map, suggest_map, ordered_fids, reset_scroll):
+        if new_files:
+            for fid, rec in new_files.items():
+                if fid not in self.files_by_id:
+                    self.files_by_id[fid] = rec
+        if self.current_view != 'people' or self.selected_people_pid != UNNAMED_GROUP_PID:
+            return
+        self._people_face_lock = {
+            'pid': UNNAMED_GROUP_PID,
+            'is_ignored': False,
+            'order': list(ordered_fids),
+            'scores': dict(scores_map),
+            'suggests': dict(suggest_map),
+        }
+        self._render_unnamed_group_right_panel(reset_scroll=reset_scroll)
+
+    def _on_unnamed_suggestion_accept(self, item):
+        target_pid = item.get('suggestedPid')
+        if not target_pid or target_pid not in self.people_by_id:
+            return
+        self._reassign_faces_to_target([item], target_pid)
+
+    def _open_unnamed_suggestions_popup(self, sug_items):
+        if not sug_items:
+            QMessageBox.information(self, 'No Suggestions', 'No matching named-person suggestions found for Unnamed People.')
+            return
+        ordered = sorted(sug_items, key=lambda x: -float(x.get('matchScore', 0.0)))
+
+        def _confirm_one(it):
+            tpid = it.get('suggestedPid')
+            if tpid and tpid in self.people_by_id:
+                self._reassign_faces_to_target([it], tpid)
+
+        def _reject_one(it):
+            fid = it['faceId']
+            tpid = it.get('suggestedPid')
+            fc = self.faces_by_id.get(fid)
+            if fc and tpid:
+                rej = list(fc.get('rejectedPids') or [])
+                if tpid not in rej:
+                    rej.append(tpid)
+                fc['rejectedPids'] = rej
+                self.db_writer.enqueue([('UPDATE faces SET rejectedPids = ? WHERE faceId = ?', (json.dumps(rej), fid), False)])
+            if self._people_face_lock and self._people_face_lock.get('pid') == UNNAMED_GROUP_PID:
+                (self._people_face_lock.get('suggests') or {}).pop(fid, None)
+
+        dlg = FaceSuggestionsDialog(
+            title='Unnamed People — Suggested Matches',
+            subtitle=f'{fmt_num(len(ordered))} Picasa-style match(es) against your Named People · Click ✓ to assign or ✕ to dismiss',
+            avatar_path=ordered[0]['faceThumb'] if ordered else '',
+            items=ordered,
+            on_confirm=_confirm_one,
+            on_reject=_reject_one,
+            on_open=self._on_people_face_open,
+            parent=self,
+        )
+        dlg.exec()
+        if self.selected_people_pid == UNNAMED_GROUP_PID:
+            self._render_unnamed_group_right_panel(reset_scroll=False)
+
+    def _open_person_suggestions_popup(self, pid):
+        if not pid or pid not in self.people_by_id:
+            return
+        p = self.people_by_id[pid]
+        all_items = self._build_right_face_items(pid, is_ignored=False, preserve_order=False)
+        sug_items = [it for it in all_items if not it.get('confirmed', True)]
+        if not sug_items:
+            QMessageBox.information(self, f'Suggestions — {p["name"]}', f'No new unconfirmed face suggestions found for {p["name"]}.')
+            return
+        sug_items.sort(key=lambda x: -float(x.get('matchScore', 0.0)))
+        cov_path = ''
+        cov_id = p.get('coverFaceId')
+        for it in all_items:
+            if it['faceId'] == cov_id:
+                cov_path = it['faceThumb']
+                break
+        if not cov_path and all_items:
+            cov_path = all_items[0]['faceThumb']
+
+        dlg = FaceSuggestionsDialog(
+            title=f'Suggestions for {p["name"]}',
+            subtitle=f'{fmt_num(len(sug_items))} suggested face(s) · Click ✓ to confirm or ✕ to reject',
+            avatar_path=cov_path,
+            items=sug_items,
+            on_confirm=self._on_people_face_confirm,
+            on_reject=lambda it: self._on_people_face_reject(it, refresh=True, record_undo=True),
+            on_open=self._on_people_face_open,
+            on_confirm_all=lambda lst: self._confirm_selected_faces(lst),
+            on_reject_all=lambda lst: self._reject_selected_faces(lst),
+            parent=self,
+        )
+        dlg.exec()
+        self._refresh_people_after_face_action(pid)
+
     def _toggle_people_zoom_mode(self):
         self.people_zoom_to_faces = not self.people_zoom_to_faces
         self.people_faces_view.set_zoom_to_faces(self.people_zoom_to_faces)
@@ -11395,6 +12105,9 @@ class PhotoShelfWindow(QMainWindow):
 
     def _on_people_face_reject(self, item, refresh=True, record_undo=True):
         '''Picasa Untick (✕): reject/remove a face from this person and record rejection so it is never re-suggested.'''
+        if self.selected_people_pid == UNNAMED_GROUP_PID:
+            self._ignore_faces([item])
+            return None
         fid = item['faceId']
         pid = item['personId']
         fc = self.faces_by_id.get(fid)
@@ -13640,6 +14353,7 @@ class PhotoShelfWindow(QMainWindow):
     def start_face_suggest(self, target_pid=None):
         if self.suggest_worker and self.suggest_worker.isRunning():
             return
+        self._suggest_popup_pid = target_pid
         self._on_task_progress('suggest', 'Finding Face Suggestions', 'Comparing unnamed faces against named profiles...', 0, 0, '')
         self.suggest_worker = FaceSuggestWorker(threshold=self.face_threshold, target_pid=target_pid)
         self.suggest_worker.progress.connect(lambda t, d, dn, tot, tp: self._on_task_progress('suggest', t, d, dn, tot, tp))
@@ -13736,6 +14450,10 @@ class PhotoShelfWindow(QMainWindow):
         self._hide_task_dock()
         self.statusBar().showMessage(summary, 7000)
         self.load_from_db()
+        if task_key == 'suggest' and self._suggest_popup_pid:
+            popup_pid = self._suggest_popup_pid
+            self._suggest_popup_pid = None
+            QTimer.singleShot(120, lambda p=popup_pid: self._open_person_suggestions_popup(p))
         if self.auto_bg_ai and 'stopped' not in summary.lower():
             QTimer.singleShot(1000, self.maybe_start_bg_ai)
 
